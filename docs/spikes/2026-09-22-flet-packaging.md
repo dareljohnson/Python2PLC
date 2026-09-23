@@ -11,10 +11,11 @@
 
 **`flet pack` works, and it is the route to use.** It produces a self-contained Windows
 executable that launches on a machine with no Flet client cache and no source tree present.
-One-folder (`-D`) is the recommended mode: it starts faster than one-file and costs the same to
-build. Every warm one-file launch measured (1875, 2050, 2096, 2203 ms; n=4) exceeded every warm
-one-folder launch (539, 542 ms; n=2) by at least 1.3 s. The samples are recorded in full under
-Step 5 and summarised in the startup table.
+One-folder (`-D`) is the recommended mode: it starts faster than one-file and was also the
+cheaper of the two to build in the recorded runs (25 s against 90 s; see Step 4). Every warm
+one-file launch measured (1875, 2050, 2096, 2203 ms; n=4) exceeded every warm one-folder launch
+(539, 542 ms; n=2) by at least 1.3 s. The samples are recorded in full under Step 5 and
+summarised in the startup table.
 
 No route failed outright. The two things that *did* break were the brief's sample code and the
 brief's implied non-interactive usage — both are recorded below, because both would have bitten
@@ -156,6 +157,11 @@ flet_hello/            (88 files, 89,407,127 bytes)
   _internal/
 ```
 
+Each mode was built once, and the one-file build was the first `flet pack` run in that checkout,
+so the two `elapsed` figures (90 s and 25 s) are single observations rather than a controlled
+comparison: any one-time cost absorbed by the first build is included in its 90 s and is not
+separated out here.
+
 ### Deviation found: `flet pack` is not non-interactive on a second run
 
 The first `flet pack` invocation succeeded unattended. The **second** one, in the same
@@ -204,6 +210,32 @@ $ uv run pyinstaller --noconfirm --windowed --name flet_hello \
 exit=0
 elapsed=23s
 ```
+
+That build's `dist` listing was not preserved, so the same command was re-run on 2026-09-23
+against the same locked dependencies to record one. The re-run reproduced the earlier totals:
+
+```
+$ uv run python -c "import flet, PyInstaller; print('flet', flet.__version__, '| pyinstaller', PyInstaller.__version__)"
+flet 1.0.1 | pyinstaller 6.22.3
+$ uv run pyinstaller --noconfirm --windowed --name flet_hello \
+    --distpath spikes/dist_raw --workpath spikes/build_raw --specpath spikes \
+    spikes/flet_hello/main.py
+exit=0
+elapsed=45s
+INFO: Build complete! The results are available in: ...\spikes\dist_raw
+---dist_raw---
+flet_hello/            (175 files, 219,219,085 bytes)
+  flet_hello.exe       10,346,330 bytes
+  _internal/
+
+$ powershell -NoProfile -Command "$f=Get-ChildItem -Recurse -File spikes\dist_raw\flet_hello; @($f.Count,(($f|Measure-Object Length -Sum).Sum),(Get-Item spikes\dist_raw\flet_hello\flet_hello.exe).Length)"
+175
+219219085
+10346330
+```
+
+Build time was not being benchmarked on the re-run, so its `elapsed` is not compared with the
+23 s above anywhere in this document.
 
 It builds and it runs — **no `--collect-all flet` was needed**, contrary to the expectation that
 raw PyInstaller would need it. Flet ships its own PyInstaller hooks
@@ -344,7 +376,7 @@ Measured as **time from process launch until Flet's Flutter client process appea
 |---|---|---|---|
 | `flet pack` | one-file | 1875, 2050, 2096, 2203 ms (n=4) | 2189 ms (from `dist/`), 2028 ms (cache deleted) |
 | `flet pack -D` | one-folder | **539, 542 ms (n=2)** | 1816 ms |
-| raw PyInstaller | one-folder | 982 ms (n=1) | 3184 ms (cache deleted) |
+| raw PyInstaller | one-folder | not recorded (item 9) | not recorded (item 9) |
 
 Warm one-file launches are consistently slower than warm one-folder launches: every one of the
 four one-file samples exceeds every one of the two one-folder samples, by at least 1.3 s
@@ -423,9 +455,10 @@ uv run flet pack path/to/app.py -D -y --name python2plc --distpath dist
 
 Notes for the build script:
 
-- `-D` (one-folder) — 539–542 ms warm start vs 1875–2203 ms for one-file, same build cost, and a
-  much friendlier shape for an installer or an MSIX/wizard. One-file buys a single tidy `.exe` at
-  the price of a slower start on every launch.
+- `-D` (one-folder) — 539–542 ms warm start vs 1875–2203 ms for one-file, the cheaper build of
+  the two in the recorded runs (25 s against 90 s; see Step 4), and a much friendlier shape for an
+  installer or an MSIX/wizard. One-file buys a single tidy `.exe` at the price of a slower start
+  on every launch.
 - `-y` is required for any unattended build (see the `EOFError` above).
 - Do **not** hand-roll PyInstaller. It works, but ships 209 MiB instead of 85 MiB.
 - Pass `--product-name`, `--file-description`, `--product-version`, `--company-name`,
@@ -465,6 +498,10 @@ Stated plainly, because this spike's job is to avoid overclaiming:
    bundling behaviour differs. Task 3's editor spike may change the dependency picture.
 8. **Python 3.14.7-specific behaviour.** This is a very new interpreter; PyInstaller support for
    it worked here, but that is one data point.
+9. **Raw PyInstaller's startup time is not backed by any recorded output, so none is reported.**
+   Those launches were probe-tested, but the probe output was not preserved, which is why the
+   startup table carries no figures for that row. The case against raw PyInstaller rests on its
+   bundle size and duplicated DLLs, not on its speed.
 
 ## Housekeeping
 
