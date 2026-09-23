@@ -296,6 +296,24 @@ class _SubsetValidator(ast.NodeVisitor):
             )
         self.generic_visit(node)
 
+    def visit_For(self, node: ast.For) -> None:
+        # `range` is a banned name (E-SYN-037) everywhere except the one place it
+        # means something: the iterable of a for loop, which the builder turns into
+        # a bounded FOR. The arguments are still visited, so a banned name used as
+        # a bound is still reported.
+        self.visit(node.target)
+        if isinstance(node.iter, ast.Call) and decorator_name(node.iter.func) == "range":
+            for arg in node.iter.args:
+                self.visit(arg)
+            for keyword in node.iter.keywords:
+                self.visit(keyword.value)
+        else:
+            self.visit(node.iter)
+        for stmt in node.body:
+            self.visit(stmt)
+        for stmt in node.orelse:
+            self.visit(stmt)
+
     # ── Names ──
 
     def visit_Name(self, node: ast.Name) -> None:

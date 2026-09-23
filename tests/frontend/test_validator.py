@@ -184,3 +184,55 @@ def test_every_diagnostic_has_a_span() -> None:
     tree = ast.parse("x = a and b\n")
     diags = validate_subset(tree, SpanFactory("t.py"))
     assert all(d.span is not None for d in diags.items)
+
+
+# ── Banned names (E-SYN-036/037/038) ──
+#
+# The table had no coverage at all until this fix, which is how `range` came to be
+# banned in the one position it is documented to be valid in: the iterable of a
+# for loop. These four tests pin both halves of the exemption.
+
+_FOR_LOOP = """
+from p2plc import INT, INTERNAL, ST, plc_program, routine
+
+@plc_program(name="P")
+class P:
+    i: INT = INTERNAL(initial=0)
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        for self.i in {iterable}:
+            self.total = self.total + 1
+"""
+
+_RANGE_AS_VALUE = """
+from p2plc import INT, INTERNAL, ST, plc_program, routine
+
+@plc_program(name="P")
+class P:
+    i: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.i = range(0, 3)
+"""
+
+
+def test_a_for_loop_over_range_is_allowed() -> None:
+    """`range` means nothing outside a for loop, but inside one it is the loop."""
+    assert "E-SYN-037" not in codes(_FOR_LOOP.format(iterable="range(0, 10)"))
+
+
+def test_a_for_loop_over_range_with_a_step_is_allowed() -> None:
+    assert "E-SYN-037" not in codes(_FOR_LOOP.format(iterable="range(0, 10, 2)"))
+
+
+def test_range_outside_a_for_loop_is_still_rejected() -> None:
+    """The exemption is exactly one position wide, not a hole in the table."""
+    assert "E-SYN-037" in codes(_RANGE_AS_VALUE)
+
+
+def test_a_banned_name_inside_a_range_bound_is_still_rejected() -> None:
+    """Only the `range` name is exempt; its arguments are still validated."""
+    assert "E-SYN-036" in codes(_FOR_LOOP.format(iterable="range(0, len(self.i))"))

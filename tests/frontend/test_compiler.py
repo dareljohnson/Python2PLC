@@ -2,7 +2,7 @@ import textwrap
 
 from p2plc.diagnostics import CompileResult, Err, Ok
 from p2plc.frontend.compiler import compile_source
-from p2plc.ir.nodes import Assign, Binary, FbInvoke, Member
+from p2plc.ir.nodes import Assign, Binary, FbInvoke, For, Lit, Member
 from p2plc.ir.program import IoKind, Language, PouKind, Project, Scope, TagKind
 from p2plc.ir.types import IEC_BOOL, IEC_INT
 
@@ -224,3 +224,30 @@ def test_diagnostics_survive_as_a_set_and_not_a_traceback() -> None:
         result = compile_source(bad, "x.py")
         assert isinstance(result, Err)
         assert result.diagnostics.has_errors()
+
+
+FOR_LOOP = '''
+from p2plc import INT, INTERNAL, ST, plc_program, routine
+
+@plc_program(name="P")
+class P:
+    i: INT = INTERNAL(initial=0)
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        for self.i in range(0, 10, 2):
+            self.total = self.total + 1
+'''
+
+
+def test_a_for_loop_survives_the_whole_pipeline() -> None:
+    """The builder accepts range() as a loop bound, so the validator must too."""
+    result = compile_example(FOR_LOOP)
+    assert isinstance(result, Ok), result.diagnostics.items
+    (pou,) = result.value.pous
+    (routine,) = pou.routines
+    (stmt,) = routine.body
+    assert isinstance(stmt, For)
+    assert isinstance(stmt.step, Lit)
+    assert stmt.step.value == 2
