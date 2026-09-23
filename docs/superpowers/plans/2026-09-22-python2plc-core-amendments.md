@@ -232,6 +232,31 @@ transferable output of the cycle, so they are recorded as rules:
     with a scan number and a span attached — which is precisely what the plan-global rule ("exceptions
     are for our bugs") means in the inverse direction. The corollary for a reviewer: **an uncaught
     exception is a claim about reachability, so demand the measurement rather than a guard.**
+16. **A brief's mandated replacement text is a claim, under the same evidence standard as the code it
+    describes.** Two sentences this cycle's orchestrator ordered into the docs were false, and the
+    implementer refused both after measuring: the claim that an omitted block input always takes the
+    zero of its declared type (measured false — an omitted `PT` with a declared preset of 5 s gives
+    `ET = 30000000, Q = FALSE`, while an explicit `PT=TIME(s=0)` gives `Q = TRUE, ET = 0`, so the
+    declaration's preset supplies `PT` and `PV`), and the claim that `p2plc.dsl` exports every name in
+    the reference (measured false — 16 of 32 names are bound, and no block or function name among
+    them). A mandated *code shape* can be wrong the same way: the keying this brief specified for the
+    duplicate-channel check would have suppressed the very clash it existed to report, and only
+    measuring the reported case (`E-TYP-096: DI channel 0 is claimed by both 'T.a' and 'U.a'`) showed
+    it. **An implementer is not obliged to land prose or a shape it has measured to be false; the
+    override must be measured and reported, and it is the orchestrator's job to re-measure rather than
+    to re-assert.** A mandate is the one form of instruction that most looks like authority and least
+    resembles evidence.
+17. **A fix scoped by file leaves the identical defect standing elsewhere.** Removing the tautology
+    from the property test left the same one in `tests/sim/test_values.py`: the assertion
+    `trunc_div(a, b) * b + imod(a, b) == a` restates `imod`'s own definition (`a - trunc_div(a, b) *
+    b`), so it cannot fail, and — measured — it also survives the mutation it is named for: rewriting
+    `trunc_div` to floor turns `imod` into Python's `%` and `floor(a/b) * b + (a % b) == a` holds by
+    definition of `//`, so 0 of 60 pairs fail with either implementation. The brief named one file,
+    the implementer stayed in scope and reported the second instance, and that was the right call;
+    the lesson is for whoever writes the brief. **Scope a sweep by the shape, not by the site:
+    `grep -rn "trunc_div" tests/` would have surfaced both at once.** The replacement checks
+    hand-written quotients and remainders instead, and the same probe shows it catching the floored
+    `trunc_div` on 4 of 11 rows.
 
 ## 7. What the plan got right
 
