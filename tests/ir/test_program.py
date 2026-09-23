@@ -169,3 +169,34 @@ def test_fb_instance_tag_takes_no_io_binding() -> None:
     )
     assert isinstance(tag.initial, CounterPreset)
     assert tag.initial.value == 100
+
+
+def test_find_tags_reports_a_controller_tag_and_a_program_tag_that_share_a_name() -> None:
+    """A bare name that two tags answer to must be reported, not silently resolved."""
+    program_tag = Tag(
+        name="sealed",
+        type=IEC_BOOL,
+        kind=TagKind.INTERNAL,
+        scope=Scope.PROGRAM,
+        io=None,
+        initial=None,
+        doc=None,
+        span=sp(),
+    )
+    pou = Pou(
+        name="Conveyor",
+        kind=PouKind.PROGRAM,
+        tags=(program_tag,),
+        routines=(routine(),),
+        doc=None,
+        span=sp(),
+    )
+    project = Project(name="p", tags=(bool_tag("sealed"),), pous=(pou,))
+    assert project.find_tags("sealed") == ("Conveyor.sealed", "sealed")
+    assert project.find_tags("Conveyor.sealed") == ("Conveyor.sealed",)
+
+
+def test_two_tags_reaching_the_same_path_are_an_internal_bug() -> None:
+    """Duplicate tag paths are detected, not only POU-name duplicates."""
+    with pytest.raises(IrInvariantError, match="duplicate tag path"):
+        validate_project(Project(name="p", tags=(bool_tag("x"), bool_tag("x")), pous=()))

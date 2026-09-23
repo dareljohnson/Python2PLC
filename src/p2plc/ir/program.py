@@ -136,8 +136,12 @@ class Project:
         put in a test case. Reporting every candidate rather than choosing one
         keeps the decision — and the diagnostic that explains it — with the
         caller, which is the only place that knows how to phrase it.
+
+        A controller tag's path is its bare name, so a name matching one exactly
+        is reported alongside every program tag whose path ends in ``.<name>`` —
+        both really are spelled that way, and the caller needs both to say which
+        one it means.
         """
         index = self.tag_index()
-        if name in index:
-            return (name,)
-        return tuple(sorted(path for path in index if path.endswith(f".{name}")))
+        matches = {path for path in index if path == name or path.endswith(f".{name}")}
+        return tuple(sorted(matches))
