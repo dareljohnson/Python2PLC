@@ -1,0 +1,64 @@
+# ── Python ──
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# ── Virtual environments ──
+.venv/
+venv/
+ENV/
+
+# ── uv ──
+# uv.lock is intentionally NOT ignored — it belongs in version control.
+
+# ── Testing / coverage ──
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+
+# ── Type checking / linting ──
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
+
+# ── Build tooling ──
+# PyInstaller .spec files are intentionally NOT ignored — they are build inputs.
+
+# ── Editors / OS ──
+.vscode/
+.idea/
+*.swp
+*~
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ── Project-specific ──
+# Generated controller artifacts from local testing
+/out/
+*.L5X
+*.RSS
+*.ccwsln
+!tests/golden/**/*.L5X
