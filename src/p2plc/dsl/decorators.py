@@ -7,6 +7,7 @@ editor can resolve them.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, TypeVar
 
 from ..ir.program import Language
@@ -39,7 +40,7 @@ def routine(
     *,
     language: Language = ST,
     doc: str | None = None,
-) -> Any:
+) -> Callable[[Any], Any]:
     def decorate(fn: Any) -> Any:
         fn.__plc_routine_language__ = language
         if doc is not None:
