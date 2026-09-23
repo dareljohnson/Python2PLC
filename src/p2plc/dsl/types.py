@@ -1,8 +1,8 @@
 """DSL type vocabulary.
 
 The frontend never executes this module. It recognises these names
-syntactically. They are real classes so that editors, ``mypy`` and a plain
-``python my_program.py`` all resolve them.
+syntactically. They are real classes so that this module imports cleanly and an
+editor or ``mypy`` resolves them.
 """
 
 from __future__ import annotations

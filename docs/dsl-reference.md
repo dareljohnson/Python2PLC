@@ -119,8 +119,12 @@ are read as attributes with a capitalised name:
 | `SR` | `INSTANCE()` | `S1`, `R`, `Q` |
 | `RS` | `INSTANCE()` | `S`, `R1`, `Q` |
 
-Every parameter is optional at the call: an omitted input holds its previous
-value, an omitted preset keeps the constructor's. Read the semantics in
+Every parameter is optional at the call: an omitted input takes the zero of its
+declared type on every scan, except `PT` and `PV`, which the declaration's preset
+supplies. IEC also permits an omitted input to retain its previous value, since
+function-block state persists across scans; this simulator resets it
+deliberately, so a call's behaviour never depends on what an earlier scan did.
+Read the semantics in
 `docs/simulator.md`, including two decisions worth knowing in advance: a
 `TON` reaches `PT` on the scan where `ET` equals it, and `F_TRIG` fires on the
 first scan if its input is already false.
@@ -133,7 +137,7 @@ first scan if its input is already false.
 | `TO_REAL` `TO_LREAL` | 1 | A real conversion, exact |
 | `ABS` `SQRT` | 1 | Magnitude, square root |
 | `MIN` `MAX` | 2 | The smaller, the larger |
-| `LIMIT` `SEL` | 3 | `LIMIT(lo, x, hi)` clamps; `SEL(g, a, b)` picks `a` when `g` is true |
+| `LIMIT` `SEL` | 3 | `LIMIT(lo, x, hi)` clamps; `SEL(g, a, b)` picks `a` when `g` is FALSE, `b` when it is TRUE |
 
 ## Operators
 
@@ -149,8 +153,10 @@ first scan if its input is already false.
 | `==` `!=` | Equality | 8 |
 
 On integers, `%` is IEC `MOD`: the remainder takes the sign of the dividend, so
-`-7 % 2` is `-1`. On a `BOOL` operand, `&`, `|`, `^` and `~` are the logical
-operators, and every operand is evaluated on every scan.
+`-7 % 2` is `-1`. Integer arithmetic wraps at the type's width, so `DINT_MIN /
+-1` is `-2147483648` rather than Python's `2147483648`. On a `BOOL` operand, `&`,
+`|`, `^` and `~` are the logical operators, and every operand is evaluated on
+every scan.
 
 ## Statements
 
@@ -182,14 +188,18 @@ bound.
 | `if self.count:` | `E-TYP-081` | `if self.count > 0:` — a condition is a `BOOL` |
 | `self.narrow = self.wide` | `E-TYP-085` | convert explicitly: `TO_INT(self.wide)` |
 | `rate % wide` | `E-TYP-056` | operands of one domain and one width |
-| `range(1, 5, 2)` | `E-TYP-094` | a positive literal step |
+| `range(1, 5, 0)` | `E-TYP-094` | a positive literal step |
+| two tags with `INPUT(di=0)` | `E-TYP-096` | give each tag its own channel |
+| two routines named `run` | `E-TYP-097` | give each routine a distinct name |
 | `FROBNICATE(x)` | `E-TYP-066` | a function from the table above |
 
 Diagnostics come in families: `E-SYN` for syntax and constructs outside the
 profile, `E-TYP` for types and declarations, `E-CAP` for a program that asks for
-something the target cannot do, `E-IR` for an internal inconsistency (always a
-bug in Python2PLC, never in your program), `E-RUN` for a fault during a scan,
-and `E-IO` for reading and writing files.
+something the target cannot do, `E-RUN` for a fault during a scan, and `E-IO` for
+the invocation and the output filesystem. A sixth family, `E-IR`, is reserved for
+inconsistencies in the translator's own intermediate representation: the frontend
+diagnoses every source-level condition that would trip it, so an `E-IR` can only
+mean a bug in Python2PLC, never in your program.
 
 Every diagnostic names a file, a line and a column, states the rule, and
 suggests the replacement. `uv run p2plc inspect SOURCE` prints the whole set.

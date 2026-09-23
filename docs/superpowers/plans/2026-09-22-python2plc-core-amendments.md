@@ -265,3 +265,35 @@ An errata that lists only errors misleads, so, measured:
 - **The design spec's canonical example passes every parameter explicitly** — which is precisely why the
   omitted-parameter `KeyError` survived 396 passing tests until the corpus exercised the omission. The
   defect was found by running the plan, not by reading it, which is the point of running it.
+
+## 8. Plan text the landed code contradicted (found by the final review)
+
+A later review pass read the shipped documentation against the shipped code and found six statements the
+code contradicts — not stale counts this time, but sentences a reader would act on. Each was corrected in
+the `docs:` commit that follows the behavioural one; this table records what was wrong, what the code
+actually does, and the line that shows it.
+
+| Statement, as the plan supplied it | What the landed code does instead | Its own line |
+|---|---|---|
+| `SEL(g, a, b)` picks `a` when `g` is true | Returns the first data argument when the selector is **false** — the IEC reading this cycle litigated twice, and the simulator will not warn a reader who inverts it | `src/p2plc/sim/evaluate.py:176` |
+| "an omitted input holds its previous value" | An omitted input takes its type's zero on **every** scan; nothing is retained from an earlier scan. Two parameters are the exception, which is why the corrected text names them: `PT` and `PV` come from the declaration's preset | `src/p2plc/sim/runtime.py:190` |
+| `range(1, 5, 2)` is rejected as `E-TYP-094` | That program compiles and emits `FOR n := 1 TO 4 BY 2 DO`. The trigger is a step that is not positive, so the corrected example is `range(1, 5, 0)` | `src/p2plc/frontend/builder.py:339` |
+| `E-IR` is a family a user can reach | `E-IR` appears nowhere in `src/`; it is reserved for our own bugs. `E-IO`'s five codes are the invocation and the output filesystem, not "reading and writing files" | `grep -rn 'E-IR' --include=*.py src/` returns no match |
+| The divergence paragraph named `MOD`'s sign and stopped there | Integer arithmetic also wraps at the type's width: `DINT_MIN / -1` is `-2147483648`, not Python's `2147483648` | `src/p2plc/sim/values.py:24` |
+| The README said the reference holds "every type, tag, block, function, operator **and diagnostic** in the dialect" | The reference named 14 codes and `src/` mints 115 distinct. The guard that reads as though it checks this iterates `FB_PARAMS` and `STD_FUNCTIONS` — blocks and functions, never codes | `tests/test_documentation.py:71` |
+
+Two further corrections belong to the same commit without belonging in the table. The rejected table
+gained the two codes the behavioural commit introduced — `E-TYP-096` for a duplicate I/O channel and
+`E-TYP-097` for a duplicate routine name, neither of which the reference could name before the frontend
+minted them — and two module docstrings, `src/p2plc/dsl/__init__.py` and `src/p2plc/dsl/types.py`,
+stopped claiming that a program resolves under a plain `python my_program.py`. It cannot:
+`src/p2plc/__init__.py` re-exports nothing but `__version__`, so the `from p2plc import …` spelling every
+corpus program and the README's quick start use is an `ImportError` at a real interpreter.
+`src/p2plc/dsl/decorators.py` already said the true thing and supplied the wording.
+
+Why the suite could not see any of this: `tests/test_documentation.py` checks that every block and
+function is *mentioned* and that every documented command exists. Both are presence checks, and a
+statement can be present and wrong. Nothing in the suite reads the reference's prose against the
+simulator's behaviour, which is why this half of the fix is six corrections to text rather than a new
+guard — the one behaviour it could pin, the overflow decision, was pinned instead in the behavioural
+commit (`tests/sim/test_values.py`).

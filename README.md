@@ -104,6 +104,6 @@ This is cycle 1 of the project, and it is deliberately narrow:
 
 | Document | What is in it |
 |---|---|
-| `docs/dsl-reference.md` | Every type, tag, block, function, operator and diagnostic in the dialect |
+| `docs/dsl-reference.md` | Every type, tag, block, function and operator in the dialect, and the diagnostic families |
 | `docs/simulator.md` | What each instruction does, scan by scan, and where the simulator deliberately differs from Rockwell |
 | `tests/golden/` | Seven worked programs with their expected output — the shortest path to seeing what the DSL looks like in practice |
