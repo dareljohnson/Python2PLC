@@ -37,6 +37,7 @@ packages = ["src/p2plc"]
 line-length = 100
 target-version = "py314"
 src = ["src", "tests"]
+extend-exclude = ["tests/golden/*/program.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
@@ -55,6 +56,7 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
 python_version = "3.14"
 strict = true
 files = ["src", "tests"]
+exclude = ["tests/golden/.*/program\\.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
