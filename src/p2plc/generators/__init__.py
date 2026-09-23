@@ -10,6 +10,7 @@ from __future__ import annotations
 from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok, error
 from ..ir.program import Language, Project
 from .base import Artifact, Generator
+from .st import StGenerator
 
 GENERATORS: dict[Language, Generator] = {}
 
@@ -79,3 +80,8 @@ __all__ = [
     "generator_for",
     "register",
 ]
+
+# The registry is a mechanism until something is in it. Registering here, after
+# `register` exists, keeps the dependency one-way: a generator module imports
+# `base`, and only the package imports the generator.
+register(StGenerator())
