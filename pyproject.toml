@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "python2plc"
+version = "0.1.0"
+description = "Translate Python to IEC 61131-3 and controller project formats"
+readme = "README.md"
+requires-python = "==3.14.*"
+dependencies = [
+    "typer>=0.15",
+    "rich>=13.9",
+]
+
+[project.optional-dependencies]
+gui = ["flet>=1.0"]
+
+[project.scripts]
+p2plc = "p2plc.cli.main:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "hypothesis>=6.120",
+    "ruff>=0.9",
+    "mypy>=1.14",
+    "pre-commit>=4.0",
+    "pyinstaller>=6.22",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/p2plc"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = ["src", "tests"]
+extend-exclude = ["tests/golden/*/program.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# The DSL module *is* the IEC 61131-3 vocabulary: INPUT, OUTPUT, TIMER, COUNTER
+# and INSTANCE are the names a user writes in their own program, so N802
+# (function names should be lowercase) does not apply to it.
+"src/p2plc/dsl/*.py" = ["N802"]
+# Exceptions here are named for the condition they report rather than with an
+# "Error" suffix — and _Return/_Faulted are private control-flow signals raised
+# to unwind a scan, not errors at all.
+"src/p2plc/sim/*.py" = ["N818"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["src", "tests"]
+exclude = ["tests/golden/.*/program\\.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
