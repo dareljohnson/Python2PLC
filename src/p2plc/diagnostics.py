@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
+from p2plc.ir.nodes import SourceSpan
+
 
 class Severity(StrEnum):
     ERROR = "error"
@@ -17,7 +19,7 @@ class Diagnostic:
     code: str
     severity: Severity
     message: str
-    span: object | None = None
+    span: SourceSpan | None = None
     help: str | None = None
 
 
@@ -41,6 +43,9 @@ class DiagnosticSet:
         return self.has_errors()
 
     def __len__(self) -> int:
+        """Counts every diagnostic, warnings included. Truthiness is error-based
+        instead — see ``__bool__`` — so a warning-only set is falsy but not empty.
+        """
         return len(self.items)
 
     def __add__(self, other: DiagnosticSet) -> DiagnosticSet:
@@ -58,3 +63,21 @@ class Err:
 
 
 type CompileResult[T] = Ok[T] | Err
+
+
+def error(
+    code: str,
+    message: str,
+    span: SourceSpan | None = None,
+    help: str | None = None,
+) -> Diagnostic:
+    return Diagnostic(code, Severity.ERROR, message, span, help)
+
+
+def warning(
+    code: str,
+    message: str,
+    span: SourceSpan | None = None,
+    help: str | None = None,
+) -> Diagnostic:
+    return Diagnostic(code, Severity.WARNING, message, span, help)
