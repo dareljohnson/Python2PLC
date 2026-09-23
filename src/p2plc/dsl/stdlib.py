@@ -1,10 +1,10 @@
 """The IEC 61131-3 standard function-block and function vocabulary.
 
-Parameter lists are ordered as IEC declares them. Outputs appear in the same
-list as inputs, because IEC spells an FB instance's outputs as members of the
-instance (``jam.Q``); the frontend distinguishes them by position in this table
-only when validating invocation arguments, and treats the trailing names as
-read-only members.
+Parameter lists are ordered as IEC declares them, and the frontend carries that
+order into the instance's type. Outputs appear in the same list as inputs,
+because IEC spells an FB instance's outputs as members of the instance
+(``jam.Q``); which names are inputs and which are read-only members is decided
+by ``FB_PARAM_TYPES`` and ``FB_MEMBERS``.
 """
 
 from __future__ import annotations
@@ -35,8 +35,8 @@ FB_PARAMS: dict[str, tuple[str, ...]] = {
     "CTUD": ("CU", "CD", "R", "LD", "PV", "QU", "QD", "CV"),
     "R_TRIG": ("CLK", "Q"),
     "F_TRIG": ("CLK", "Q"),
-    "SR": ("S1", "R", "Q"),
-    "RS": ("S", "R1", "Q"),
+    "SR": ("S1", "R", "Q1"),
+    "RS": ("S", "R1", "Q1"),
 }
 
 # Input parameter -> its IEC type. PT and PV are the only non-BOOL parameters,
@@ -71,11 +71,11 @@ FB_MEMBERS: dict[str, dict[str, IecType]] = {
     "CTUD": {"QU": IEC_BOOL, "QD": IEC_BOOL, "CV": IEC_INT},
     "R_TRIG": {"Q": IEC_BOOL},
     "F_TRIG": {"Q": IEC_BOOL},
-    "SR": {"Q": IEC_BOOL},
-    "RS": {"Q": IEC_BOOL},
+    "SR": {"Q1": IEC_BOOL},
+    "RS": {"Q1": IEC_BOOL},
 }
 
-# function name -> accepted argument counts
+# function name -> accepted argument counts (a floor for names in STD_EXTENSIBLE)
 STD_FUNCTIONS: dict[str, tuple[int, ...]] = {
     "TO_INT": (1,),
     "TO_DINT": (1,),
@@ -91,6 +91,11 @@ STD_FUNCTIONS: dict[str, tuple[int, ...]] = {
     "SEL": (3,),
 }
 
+# Standard functions with an extensible input list: the count in STD_FUNCTIONS is
+# then a floor, not an exact count. IEC 61131-3 Ed. 3 Table 32 marks MAX and MIN
+# extensible; the maximum is an implementation-defined parameter (Annex D).
+STD_EXTENSIBLE: frozenset[str] = frozenset({"MIN", "MAX"})
+
 # The IEC result type of each standard function. Conversions are listed
 # explicitly because their result type is not a function of their argument.
 STD_FUNCTION_RESULTS: dict[str, IecType] = {
@@ -100,6 +105,8 @@ STD_FUNCTION_RESULTS: dict[str, IecType] = {
     "TO_SINT": IEC_SINT,
     "TO_REAL": IEC_REAL,
     "TO_LREAL": IEC_LREAL,
-    # ABS, SQRT, MIN, MAX, LIMIT and SEL take their result type from the
-    # first argument; they are absent here deliberately.
+    # ABS, SQRT, MIN and MAX take their result type from their operands, which
+    # must share one type. SEL and LIMIT do not take it from their first
+    # argument (SEL's is the BOOL selector G), so all six are absent here
+    # deliberately rather than pinned.
 }

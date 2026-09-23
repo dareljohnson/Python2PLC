@@ -11,6 +11,7 @@ from .stdlib import (
     FB_MEMBERS,
     FB_PARAM_TYPES,
     FB_PARAMS,
+    STD_EXTENSIBLE,
     STD_FUNCTION_RESULTS,
     STD_FUNCTIONS,
 )
@@ -59,6 +60,7 @@ __all__ = [
     "SFC",
     "SINT",
     "ST",
+    "STD_EXTENSIBLE",
     "STD_FUNCTIONS",
     "STD_FUNCTION_RESULTS",
     "STRING",

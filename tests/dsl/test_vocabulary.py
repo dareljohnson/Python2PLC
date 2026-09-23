@@ -3,9 +3,11 @@ from p2plc.dsl.stdlib import (
     FB_MEMBERS,
     FB_PARAM_TYPES,
     FB_PARAMS,
+    STD_EXTENSIBLE,
     STD_FUNCTION_RESULTS,
     STD_FUNCTIONS,
 )
+from p2plc.dsl.types import TYPE_BY_NAME
 from p2plc.ir.program import IoKind, Language, TagKind
 from p2plc.ir.types import IEC_BOOL, IEC_INT, IEC_REAL, IEC_TIME
 
@@ -101,3 +103,132 @@ def test_only_conversions_pin_their_result_type() -> None:
     assert STD_FUNCTION_RESULTS["TO_REAL"] is IEC_REAL
     assert "ABS" not in STD_FUNCTION_RESULTS
     assert "MIN" not in STD_FUNCTION_RESULTS
+
+
+def test_every_annotation_maps_to_the_iec_type_its_name_promises() -> None:
+    """Independent of `.iec`: an off-by-one width or a sign slip here would make an
+    unsigned tag signed for the life of the project."""
+    expected = {
+        "BOOL": "BOOL",
+        "SINT": "SINT",
+        "INT": "INT",
+        "DINT": "DINT",
+        "LINT": "LINT",
+        "USINT": "USINT",
+        "UINT": "UINT",
+        "UDINT": "UDINT",
+        "ULINT": "ULINT",
+        "REAL": "REAL",
+        "LREAL": "LREAL",
+        "STRING": "STRING",
+        "TIME": "TIME",
+    }
+    assert {name: iec.name for name, iec in TYPE_BY_NAME.items()} == expected
+
+
+def test_every_fb_pins_its_parameter_list_in_iec_order() -> None:
+    """IEC's declaration order and IEC's own names: a bistable's output is `Q1`,
+    not `Q` (Ed. 2 Tables 34.1/34.2, Ed. 3 Tables 43.1a/43.2a)."""
+    assert FB_PARAMS == {
+        "TON": ("IN", "PT", "Q", "ET"),
+        "TOF": ("IN", "PT", "Q", "ET"),
+        "TP": ("IN", "PT", "Q", "ET"),
+        "CTU": ("CU", "R", "PV", "Q", "CV"),
+        "CTD": ("CD", "LD", "PV", "Q", "CV"),
+        "CTUD": ("CU", "CD", "R", "LD", "PV", "QU", "QD", "CV"),
+        "R_TRIG": ("CLK", "Q"),
+        "F_TRIG": ("CLK", "Q"),
+        "SR": ("S1", "R", "Q1"),
+        "RS": ("S", "R1", "Q1"),
+    }
+
+
+def test_every_fb_input_pins_its_iec_type() -> None:
+    """The types an invocation's arguments are checked against; a wrong value both
+    refuses a legal call and accepts an illegal one."""
+    expected = {
+        "TON": {"IN": "BOOL", "PT": "TIME"},
+        "TOF": {"IN": "BOOL", "PT": "TIME"},
+        "TP": {"IN": "BOOL", "PT": "TIME"},
+        "CTU": {"CU": "BOOL", "R": "BOOL", "PV": "INT"},
+        "CTD": {"CD": "BOOL", "LD": "BOOL", "PV": "INT"},
+        "CTUD": {
+            "CU": "BOOL",
+            "CD": "BOOL",
+            "R": "BOOL",
+            "LD": "BOOL",
+            "PV": "INT",
+        },
+        "R_TRIG": {"CLK": "BOOL"},
+        "F_TRIG": {"CLK": "BOOL"},
+        "SR": {"S1": "BOOL", "R": "BOOL"},
+        "RS": {"S": "BOOL", "R1": "BOOL"},
+    }
+    actual = {fb: {p: t.name for p, t in ps.items()} for fb, ps in FB_PARAM_TYPES.items()}
+    assert actual == expected
+
+
+def test_every_fb_member_pins_its_iec_type() -> None:
+    """The readable outputs of an instance, and their types."""
+    expected = {
+        "TON": {"Q": "BOOL", "ET": "TIME"},
+        "TOF": {"Q": "BOOL", "ET": "TIME"},
+        "TP": {"Q": "BOOL", "ET": "TIME"},
+        "CTU": {"Q": "BOOL", "CV": "INT"},
+        "CTD": {"Q": "BOOL", "CV": "INT"},
+        "CTUD": {"QU": "BOOL", "QD": "BOOL", "CV": "INT"},
+        "R_TRIG": {"Q": "BOOL"},
+        "F_TRIG": {"Q": "BOOL"},
+        "SR": {"Q1": "BOOL"},
+        "RS": {"Q1": "BOOL"},
+    }
+    actual = {fb: {m: t.name for m, t in ms.items()} for fb, ms in FB_MEMBERS.items()}
+    assert actual == expected
+
+
+def test_every_standard_function_pins_its_arity() -> None:
+    """MIN and MAX are extensible, so their count is a floor (Ed. 3 Table 32);
+    SEL and LIMIT are fixed at 3, and every conversion takes one argument."""
+    assert STD_FUNCTIONS == {
+        "TO_INT": (1,),
+        "TO_DINT": (1,),
+        "TO_LINT": (1,),
+        "TO_SINT": (1,),
+        "TO_REAL": (1,),
+        "TO_LREAL": (1,),
+        "ABS": (1,),
+        "SQRT": (1,),
+        "MIN": (2,),
+        "MAX": (2,),
+        "LIMIT": (3,),
+        "SEL": (3,),
+    }
+    assert frozenset({"MIN", "MAX"}) == STD_EXTENSIBLE
+
+
+def test_every_conversion_pins_its_result_type() -> None:
+    assert {name: iec.name for name, iec in STD_FUNCTION_RESULTS.items()} == {
+        "TO_INT": "INT",
+        "TO_DINT": "DINT",
+        "TO_LINT": "LINT",
+        "TO_SINT": "SINT",
+        "TO_REAL": "REAL",
+        "TO_LREAL": "LREAL",
+    }
+
+
+def test_marker_decorators_record_their_keyword_arguments() -> None:
+    """What the existing 'leave definitions untouched' test asserts about identity
+    is not what it asserts about the markers; this pins the markers themselves."""
+
+    @dsl.plc_program(name="P", doc="program doc")
+    class P:
+        @dsl.routine(language=dsl.LD, doc="routine doc")
+        def run(self) -> None: ...
+
+    # mypy applies a function decorator's return type to later references but not
+    # a class decorator's, so `.run` reads as `Any` above while `P` does not.
+    assert P.__plc_program_name__ == "P"  # type: ignore[attr-defined]
+    assert P.__plc_program_doc__ == "program doc"  # type: ignore[attr-defined]
+    assert P.run.__plc_routine_language__ is dsl.LD
+    assert P.run.__plc_routine_doc__ == "routine doc"
