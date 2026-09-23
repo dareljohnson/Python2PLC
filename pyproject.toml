@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "python2plc"
+version = "0.1.0"
+description = "Translate Python to IEC 61131-3 and controller project formats"
+readme = "README.md"
+requires-python = "==3.14.*"
+dependencies = [
+    "typer>=0.15",
+    "rich>=13.9",
+]
+
+[project.optional-dependencies]
+gui = ["flet>=1.0"]
+
+[project.scripts]
+p2plc = "p2plc.cli.main:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "hypothesis>=6.120",
+    "ruff>=0.9",
+    "mypy>=1.14",
+    "pre-commit>=4.0",
+    "pyinstaller>=6.22",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/p2plc"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
