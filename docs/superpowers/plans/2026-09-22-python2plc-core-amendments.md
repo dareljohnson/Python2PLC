@@ -328,3 +328,28 @@ statement can be present and wrong. Nothing in the suite reads the reference's p
 simulator's behaviour, which is why this half of the fix is six corrections to text rather than a new
 guard — the one behaviour it could pin, the overflow decision, was pinned instead in the behavioural
 commit (`tests/sim/test_values.py`).
+
+## 9. Residuals carried to cycle 2
+
+Two results came out of the independent closure verification of this branch and were deliberately left
+open rather than papered over. Both are places where a test looks like coverage it does not provide.
+
+1. **The temp-file cleanup guard is unverified by any instrument.** `write_artifact` wraps its cleanup
+   `unlink` in `contextlib.suppress(OSError)` (`src/p2plc/cli/main.py`). Replacing the guard with the
+   unguarded call leaves the whole CLI module green (44 passed), so no test enters that path. The
+   suppression is defensible on its own terms — the failure it swallows happens on a branch that has
+   already reported `E-IO-002`, so the diagnostic survives and the cost is a leaked dot-temp file — but
+   a silent `except` no test can reach is a claim about behaviour, not a verified one. Cycle 2 should
+   either test it or delete the guard as unnecessary.
+2. **One of the seven tests added in `ceebe2e` is a weaker instrument than its name implies.**
+   `test_two_routines_with_the_same_name_are_rejected` does assert `E-TYP-097` exactly, so it is
+   evidence about today's behaviour; but if the frontend check regresses it fails by *raising*
+   `IrInvariantError` out of `validate_project`, not by a failed code assertion, so the signal is an
+   uncaught internal error that never says the frontend owned the condition. Its sibling for the
+   channel clash does not share this: that test drives the collector directly and fails cleanly.
+   Closing it means giving the routine check the same shape.
+
+The spec's §19 open items are a third category and are not residuals of this cycle's verification:
+two of them (the MicroLogix time base, and whether RSLogix Micro Starter Lite opens an `.L5X` or only
+an `.RSS`) are questions about an installed machine rather than about this repository, and they gate
+cycle 2. See the plan's `:37`.
