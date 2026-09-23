@@ -353,3 +353,24 @@ The spec's §19 open items are a third category and are not residuals of this cy
 two of them (the MicroLogix time base, and whether RSLogix Micro Starter Lite opens an `.L5X` or only
 an `.RSS`) are questions about an installed machine rather than about this repository, and they gate
 cycle 2. See the plan's `:37`.
+
+## 10. The §19 machine questions, answered from the machine (2026-09-23)
+
+§9's closing paragraph named two §19 items as questions about an installed machine rather than about
+this repository. Both were measured on 2026-09-23 against the reference installs; the full record,
+with the evidence each claim rests on, is `docs/rockwell-tooling-survey.md`. In brief:
+
+- **The MicroLogix time base is per timer**, a choice of 1.0 s or 0.01 s for each timer element, with a
+  16-bit preset (so at most 327.67 s at the 0.01 s base). It is not a controller-wide 10 ms-or-1 s
+  setting. §9's `W-CAP-011` sketch is therefore implementable as written, and the vendor pack must
+  additionally warn on presets past the 16-bit limit.
+- **RSLogix Micro does not open an `.L5X`.** Its Open filter is `*.RSS;*.ACH;*.SLC`, its rejection
+  string is "Not a valid RSLogix 500 file format!", and `*.L5X`/`*.L5K` appear in none of its binaries
+  in either encoding and in none of its 814 help pages.
+- **A generated `.L5X` cannot be validated on this machine.** The Studio 5000 IDE and CCW are both
+  uninstalled (CCW's media only sits in `C:\RA`), the installed Logix Designer SDK requires a running
+  Logix Designer plus FactoryTalk activation, and no `.L5X` or `.XSD` exists anywhere to compare a
+  generated file against.
+
+The third of those is a decision for the user rather than for cycle 2: install CCW from `C:\RA`,
+install Studio 5000 with activation, or accept schema-level validation with no product proof.
