@@ -1,0 +1,97 @@
+import pytest
+
+from p2plc.ir.types import (
+    IEC_DINT,
+    IEC_INT,
+    IEC_LREAL,
+    IEC_REAL,
+    IEC_SINT,
+    IEC_UINT,
+    IEC_USINT,
+)
+from p2plc.sim.values import convert, imod, trunc_div, wrap
+
+
+def test_wrapping_keeps_an_in_range_value() -> None:
+    assert wrap(1000, IEC_INT) == 1000
+
+
+def test_an_integer_type_wraps_at_its_width() -> None:
+    assert wrap(32768, IEC_INT) == -32768
+    assert wrap(-32769, IEC_INT) == 32767
+
+
+def test_a_narrow_type_wraps_sooner() -> None:
+    assert wrap(128, IEC_SINT) == -128
+
+
+def test_a_wider_type_holds_more() -> None:
+    assert wrap(32768, IEC_DINT) == 32768
+
+
+def test_a_real_type_is_never_wrapped() -> None:
+    assert wrap(32768, IEC_REAL) == 32768
+
+
+def test_an_unsigned_type_never_holds_a_negative_value() -> None:
+    """A UINT is 0..65535. Wrapping it two's-complement would make 40000 negative."""
+    assert wrap(40000, IEC_UINT) == 40000
+    assert wrap(-1, IEC_UINT) == 65535
+    assert wrap(65536, IEC_UINT) == 0
+
+
+def test_a_narrow_unsigned_type_wraps_at_its_width() -> None:
+    assert wrap(200, IEC_USINT) == 200
+    assert wrap(-1, IEC_USINT) == 255
+    assert wrap(256, IEC_USINT) == 0
+
+
+def test_division_truncates_toward_zero() -> None:
+    """IEC truncates; Python's // floors. -7 / 2 is -3 on a controller."""
+    assert trunc_div(7, 2) == 3
+    assert trunc_div(-7, 2) == -3
+    assert trunc_div(7, -2) == -3
+    assert trunc_div(-7, -2) == 3
+
+
+def test_modulo_takes_the_sign_of_the_dividend() -> None:
+    """Python's % takes the divisor's sign; IEC takes the dividend's."""
+    assert imod(7, 2) == 1
+    assert imod(-7, 2) == -1
+    assert imod(7, -2) == 1
+
+
+def test_modulo_and_division_agree() -> None:
+    for a in range(-7, 8):
+        for b in (-3, -2, 2, 3):
+            assert trunc_div(a, b) * b + imod(a, b) == a
+
+
+def test_division_by_zero_is_a_fault_not_a_wrong_answer() -> None:
+    with pytest.raises(ZeroDivisionError):
+        trunc_div(1, 0)
+
+
+def test_conversion_to_an_integer_truncates_toward_zero() -> None:
+    assert convert(2.9, IEC_INT) == 2
+    assert convert(-2.9, IEC_INT) == -2
+
+
+def test_conversion_to_a_real_is_exact() -> None:
+    assert convert(3, IEC_REAL) == 3.0
+    assert isinstance(convert(3, IEC_LREAL), float)
+
+
+def test_conversion_wraps_into_the_target_width() -> None:
+    """DINT 40000 does not fit an INT, and a controller wraps rather than lying."""
+    assert convert(40000, IEC_INT) == -25536
+
+
+def test_conversion_to_an_unsigned_type_stays_in_range() -> None:
+    assert convert(-1, IEC_UINT) == 65535
+    assert convert(70000, IEC_UINT) == 4464
+
+
+def test_conversion_leaves_a_matching_value_alone() -> None:
+    assert convert(True, IEC_INT) == 1
+    assert convert(-5, IEC_INT) == -5
