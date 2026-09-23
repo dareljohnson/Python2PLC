@@ -4,7 +4,10 @@ from p2plc.diagnostics import (
     Err,
     Ok,
     Severity,
+    error,
+    warning,
 )
+from p2plc.ir.nodes import SourceSpan
 
 
 def test_empty_set_is_falsy() -> None:
@@ -35,3 +38,18 @@ def test_sets_concatenate_preserving_order() -> None:
 def test_ok_and_err_carry_their_payloads() -> None:
     assert Ok(42).value == 42
     assert Err(DiagnosticSet()).diagnostics.has_errors() is False
+
+
+def test_error_helper_builds_an_error_with_a_span() -> None:
+    span = SourceSpan("ex.py", 1, 1, 1, 2)
+    d = error("E-TYP-001", "nope", span=span, help="fix it")
+    assert d.severity is Severity.ERROR
+    assert d.code == "E-TYP-001"
+    assert d.span is span
+    assert d.help == "fix it"
+
+
+def test_warning_helper_is_not_an_error() -> None:
+    d = warning("W-CAP-001", "careful")
+    assert d.severity is Severity.WARNING
+    assert DiagnosticSet((d,)).has_errors() is False
