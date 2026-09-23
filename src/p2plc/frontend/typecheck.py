@@ -327,6 +327,14 @@ class Elaborator:
             widened = common_type(left.type, right.type)
             if widened is not None:
                 return Binary(op, left, right, widened, span)
+        if op is BinaryOp.MOD:
+            self._fail(
+                "E-TYP-056",
+                f"'MOD' needs two integers of one signedness, "
+                f"not {left.type.name} and {right.type.name}",
+                node,
+            )
+            return None
         self._fail(
             "E-TYP-056",
             f"'{op}' needs two numbers, not {left.type.name} and {right.type.name}",

@@ -28,6 +28,7 @@ from p2plc.ir.types import (
     IEC_REAL,
     IEC_STRING,
     IEC_TIME,
+    IEC_UINT,
     FbInstanceType,
     IecType,
 )
@@ -71,6 +72,7 @@ SYMBOLS = SymbolTable(
         "label": tag("label", IEC_STRING, Scope.CONTROLLER),
         "elapsed": tag("elapsed", IEC_TIME, Scope.CONTROLLER),
         "tally": tag("tally", IEC_INT, Scope.CONTROLLER),
+        "total": tag("total", IEC_UINT, Scope.CONTROLLER),
     },
     pou_name="Conveyor",
     pou={
@@ -243,6 +245,26 @@ def test_strings_do_not_compare_with_ordering() -> None:
 def test_modulo_needs_integers() -> None:
     assert value("count % tally").type is IEC_INT
     assert code("rate % wide") == "E-TYP-056"
+
+
+def test_modulo_of_two_signednesses_says_which_rule_it_broke() -> None:
+    """Both operands are numbers, so "needs two numbers" would misname this fault.
+
+    The two ways MOD fails read differently, and the messages are asserted rather
+    than the code alone: the code is the same for both, so a test checking only
+    the code cannot tell them apart or notice either message regressing.
+    """
+    mixed = elab("count % total")
+    assert isinstance(mixed, Err), mixed
+    error = mixed.diagnostics.errors[0]
+    assert error.code == "E-TYP-056"
+    assert error.message == "'MOD' needs two integers of one signedness, not INT and UINT"
+
+    not_integers = elab("rate % wide")
+    assert isinstance(not_integers, Err), not_integers
+    assert not_integers.diagnostics.errors[0].message == (
+        "'MOD' needs two integers, not REAL and LREAL"
+    )
 
 
 def test_floor_division_is_not_structured_text() -> None:
