@@ -12,6 +12,7 @@ from .instructions import (
 )
 from .memory import TagStore, zero_value
 from .runtime import DEFAULT_SCAN_NS, Fault, ScanRuntime
+from .trace import Frame, Trace, TraceRecorder
 from .values import convert, imod, trunc_div, wrap
 
 __all__ = [
@@ -22,10 +23,13 @@ __all__ = [
     "Evaluator",
     "Fault",
     "FbState",
+    "Frame",
     "MissingInput",
     "ScanRuntime",
     "TagAccess",
     "TagStore",
+    "Trace",
+    "TraceRecorder",
     "UnknownFunctionBlock",
     "UnsupportedExpression",
     "convert",
