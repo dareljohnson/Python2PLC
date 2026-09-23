@@ -41,6 +41,16 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# The DSL module *is* the IEC 61131-3 vocabulary: INPUT, OUTPUT, TIMER, COUNTER
+# and INSTANCE are the names a user writes in their own program, so N802
+# (function names should be lowercase) does not apply to it.
+"src/p2plc/dsl/*.py" = ["N802"]
+# Exceptions here are named for the condition they report rather than with an
+# "Error" suffix — and _Return/_Faulted are private control-flow signals raised
+# to unwind a scan, not errors at all.
+"src/p2plc/sim/*.py" = ["N818"]
+
 [tool.mypy]
 python_version = "3.14"
 strict = true
