@@ -41,11 +41,13 @@ answered as written by an agent that cannot see the screen:
    (see the final section). No impression is recorded as a measurement. Where something *could* be
    measured, it was measured and the raw output is pasted.
 
-**Stronger than the sibling spike: rendering was verified from an artifact, not assumed.**
+**Stronger than the sibling spike: rendering was verified from a capture, not assumed.**
 `ft.Screenshot` captured the running editor to PNG, and those PNGs were opened and examined. That
-converts "does it highlight Python?" and "is there a gutter?" from impressions into observations of
-a file. It is still **not** a human looking at a live window, and nothing here establishes
-*interactivity* — no keystroke was ever typed (see "What remains unverified", items 1 and 2).
+converts "does it highlight Python?" and "is there a gutter?" from impressions into observations of a
+file. **The images were not kept** (this commit carries exactly one file), so a reader cannot inspect
+them — the basis is stated at each rendering claim below and in "What remains unverified". It is
+still **not** a human looking at a live window, and nothing here establishes *interactivity* — no
+keystroke was ever typed (see "What remains unverified", items 1 and 2).
 
 ---
 
@@ -72,9 +74,25 @@ Input    -> ['InputBorder', 'InputFilter', 'NoInputBorder', 'NumbersOnlyInputFil
 Field    -> ['CupertinoTextField', 'FormFieldControl', 'TextField']
 ```
 
-That is a name check, so the whole shipped control inventory was enumerated as well — every module
-under `flet/controls/`: **118 control modules, material (55) + cupertino (26) + core (37)**. There
-is no `Code`, `CodeEditor`, `SyntaxHighlighter` or equivalent anywhere in it.
+That is a name check, so the whole shipped control inventory was counted as well — every module
+under `flet/controls/`:
+
+```
+$ uv run python -c "
+import flet, os
+p = os.path.join(os.path.dirname(flet.__file__), 'controls')
+for sub in ('material', 'cupertino', 'core'):
+    d = os.path.join(p, sub)
+    n = [f for f in os.listdir(d) if f.endswith('.py') and f != '__init__.py']
+    print(sub, len(n))
+"
+material 55
+cupertino 26
+core 37
+```
+
+**118 control modules** in total. There is no `Code`, `CodeEditor`, `SyntaxHighlighter` or
+equivalent anywhere in it.
 
 **Conclusion: no first-party Flet control is a code editor, and none offers syntax highlighting for
 editable text.**
@@ -128,7 +146,9 @@ $ uv run python -c "import flet_code_editor; print(flet_code_editor.__file__)"
 C:\development\python_apps\Python2PLC\.venv\Lib\site-packages\flet_code_editor\__init__.py
 ```
 
-Its public surface:
+Its public surface (read from the installed `flet_code_editor/__init__.py` at the path printed
+above, during this spike — the wheel itself is public, so the source is re-checkable even though the
+package is no longer in this venv):
 
 ```
 package attrs: ['CodeEditor', 'CodeLanguage', 'CodeTheme', 'CustomCodeTheme', 'GutterStyle', 'Issue', 'IssueType', 'code_editor', 'types']
@@ -139,6 +159,15 @@ package attrs: ['CodeEditor', 'CodeLanguage', 'CodeTheme', 'CustomCodeTheme', 'G
 PyPI metadata for the package:
 
 ```
+$ curl -s https://pypi.org/pypi/flet-code-editor/json | python -c "
+import sys, json
+i = json.load(sys.stdin)['info']
+print('name:', i['name'])
+print('version:', i['version'])
+print('author_email:', i['author_email'])
+print('project_urls:', i['project_urls'])
+print('requires_dist:', i['requires_dist'])
+"
 name: flet-code-editor
 version: 1.0.1
 author_email: Flet contributors <hello@flet.dev>
@@ -154,9 +183,9 @@ The METADATA also records the lineage:
 
 > It is based on the [flutter_code_editor](https://pub.dev/packages/flutter_code_editor) Flutter package.
 
-### No other candidate exists to test
+### No other candidate was found — backed by a search, not a guess list
 
-The brief asked for a repeat against "any other candidate found (search PyPI for `flet` + editor/codemirror/monaco)". Every plausible name was queried against the PyPI JSON API. `flet-code-editor` is the only one that exists:
+A first pass guessed at 18 plausible names and queried the PyPI JSON API directly for each:
 
 ```
 flet-monaco            -> HTTP 404
@@ -179,21 +208,129 @@ flet-source-editor     -> HTTP 404
 flet-python-editor     -> HTTP 404
 ```
 
-**There is no second candidate to fall back to if `flet-code-editor` were rejected.** This is worth
-knowing before cycle 6 commits to an editor it dislikes.
+Absence of 18 *guessed* names is not absence of alternatives — a differently-named package would not
+appear in that list. So the search the brief actually asked for was then run against PyPI's
+canonical full name index, which lists every package name on PyPI:
+
+```
+$ curl -sI https://pypi.org/simple/ | grep -iE 'content-length|x-pypi-last-serial'
+Content-Length: 46335599
+x-pypi-last-serial: 41343992
+
+$ curl -s https://pypi.org/simple/ | grep -oE '>[^<>]*flet[^<>]*<' | tr -d '<>' | sort -u > /tmp/flet_names.txt
+$ wc -l < /tmp/flet_names.txt
+276
+$ grep -c '^flet-' /tmp/flet_names.txt
+131
+$ grep -E 'edit|code|monaco|codemirror|ace|syntax|highlight|text|src|source|prism|cm' /tmp/flet_names.txt
+djangocms-leaflet
+flet-code-editor
+flet-gradient-text
+flet-textfield-extras
+fletext
+tartiflette-request-context-hooks
+$ grep -E 'editor' /tmp/flet_names.txt
+flet-code-editor
+```
+
+**276 packages on PyPI have a name containing `flet`; 131 are in the `flet-*` extension namespace.
+Exactly one of them is a code editor.**
+
+The other matches are false positives or unrelated: `djangocms-leaflet` and
+`tartiflette-request-context-hooks` merely contain the substring `flet`; `flet-gradient-text` is a
+gradient-text decoration; `fletext` is a layout utility. Metadata for the latter, fetched directly:
+
+```
+$ curl -s https://pypi.org/pypi/fletext/json | python -c "import sys,json; d=json.load(sys.stdin)['info']; print(d['name'], d['version']); print(d['requires_dist'])"
+fletext 0.1.6
+['flet>=0.83']
+```
+
+so it is a pre-1.0-era layout helper, not an editor.
+
+One adjacent name did warrant evaluation. `flet-textfield-extras` (0.1.2) is the only text-input
+package in the namespace, so it was taken to install/import depth as the brief's Step 2 prescribes:
+
+```
+$ uv pip install flet-textfield-extras
+Resolved 13 packages in 175ms
+Prepared 1 package in 264ms
+Installed 1 package in 12ms
+ + flet-textfield-extras==0.1.2
+$ uv run python -c "import flet_textfield_extras"
+Traceback (most recent call last):
+  File "...\site-packages\flet_textfield_extras\flet_textfield_extras.py", line 4, in <module>
+    from flet.core.constrained_control import ConstrainedControl
+ModuleNotFoundError: No module named 'flet.core'
+```
+
+**It does not import against Flet 1.x** — it targets the pre-1.0 `flet.core` module layout. Its
+metadata is also a template artefact, which the registry confirms:
+
+```
+$ curl -s https://pypi.org/pypi/flet-textfield-extras/json | python -c "import sys,json; d=json.load(sys.stdin)['info']; print('author_email:', d['author_email']); print('project_urls:', d.get('project_urls'))"
+author_email: Flet contributors <you@example.com>
+project_urls: {'Documentation': 'https://github.com/MyGithubAccount/flet-textfield-extras', 'Homepage': 'https://mydomain.dev', 'Issues': 'https://github.com/MyGithubAccount/flet-textfield-extras/issues', 'Repository': 'https://github.com/MyGithubAccount/flet-textfield-extras'}
+```
+
+so it is not a maintained Flet package.
+
+**Scoped conclusion.** No alternative code-editor component was found by (a) the 18-name guess
+list, (b) an exhaustive scan of all 276 `flet`-containing names on PyPI, or (c) taking the one
+adjacent text-input package to install/import depth. This is **not** proof that no alternative
+exists anywhere: PyPI's own search endpoint is a JS shell that returned no parseable results, so the
+scan above is **name-based**, and a package whose name does not contain `flet` would not be found by
+it:
+
+```
+$ curl -s "https://pypi.org/search/?q=flet+editor" -o /tmp/pypi_search.html -w "http_code=%{http_code} size=%{size_download}\n"
+http_code=200 size=3038
+$ grep -c '/project/' /tmp/pypi_search.html || echo "0 /project/ links"
+0
+0 /project/ links
+```
+
+A 200 response with 3,038 bytes and **zero** `/project/` links is the search shell rendering
+nothing server-side; there was no result list to parse, which is why the name index was used instead.
+What cycle 6 can rely on is narrower and still useful:
+**nothing is discoverable under a flet-like name, so plan for the fallback to be first-party
+controls rather than a package swap.**
 
 ### The decisive check: does the Flutter side exist without a Flutter toolchain?
 
-The Python wheel ships **Dart source, not a compiled widget**:
+The Python wheel ships **Dart source, not a compiled widget** — verified by listing the published
+wheel, which needs no install and can be re-run against the same artifact:
 
 ```
-flet_code_editor/__init__.py, code_editor.py, types.py
-flutter/flet_code_editor/lib/src/code_editor.dart          (7,932 B)
-flutter/flet_code_editor/lib/src/extension.dart
-flutter/flet_code_editor/lib/src/utils/code_editor.dart
-flutter/flet_code_editor/lib/src/utils/flet_code_controller.dart
-flutter/flet_code_editor/lib/  ...
+$ curl -sL -o fce.whl "$(curl -s https://pypi.org/pypi/flet-code-editor/json | python -c "import sys,json;d=json.load(sys.stdin);print([u['url'] for u in d['urls'] if u['packagetype']=='bdist_wheel'][0])")"
+$ python -c "
+import zipfile
+z = zipfile.ZipFile('fce.whl')
+for i in sorted(z.infolist(), key=lambda x: -x.file_size)[:12]:
+    print(f'{i.file_size:>9}  {i.filename}')
+print('...')
+print('total entries:', len(z.infolist()))
+print('any .so/.dll in wheel:', [i.filename for i in z.infolist() if i.filename.endswith(('.so','.dll','.dylib'))])
+"
+    11357  flet_code_editor-1.0.1.dist-info/licenses/LICENSE
+    11220  flet_code_editor/types.py
+     7932  flutter/flet_code_editor/lib/src/code_editor.dart
+     2801  flet_code_editor/code_editor.py
+     2677  flutter/flet_code_editor/lib/src/utils/code_editor.dart
+     2097  flet_code_editor-1.0.1.dist-info/METADATA
+     1572  flutter/flet_code_editor/lib/src/utils/flet_code_controller.dart
+     1336  flet_code_editor-1.0.1.dist-info/RECORD
+      488  flutter/flet_code_editor/pubspec.yaml
+      358  flutter/flet_code_editor/lib/src/extension.dart
+      330  flet_code_editor/__init__.py
+       91  flet_code_editor-1.0.1.dist-info/WHEEL
+...
+total entries: 14
+any .so/.dll in wheel: []
 ```
+
+There is no compiled artifact of any kind in the wheel — no `.so`, `.dll` or `.dylib` — so the
+Flutter widget it declares **cannot** be coming from the Python side.
 
 There is no system `flutter` on this machine and no Flutter SDK was installed:
 
@@ -209,7 +346,18 @@ If a custom client build were required, this spike would have ended in the fallb
 snapshot (`~/.flet/client/flet-desktop-full-1.0.1/flet/data/app.so`, 20,267,920 B):
 
 ```
-$ uv run python -c "... scan app.so for 'CodeEditor' ..."
+$ uv run python -c "
+import os, re
+p = os.path.expanduser('~/.flet/client/flet-desktop-full-1.0.1/flet/data/app.so')
+d = open(p, 'rb').read()
+print('app.so size:', len(d))
+for m in re.finditer(rb'CodeEditor', d):
+    s = max(0, m.start() - 80); e = min(len(d), m.end() + 80)
+    txt = ''.join(chr(c) if 32 <= c < 127 else '.' for c in d[s:e])
+    print('---', m.start(), '---')
+    print(txt)
+"
+app.so size: 20267920
 --- 4614696 ---
 ....set:proportionalWidth...........Unknown CodeEditor method: ...
 --- 6248336 ---
@@ -225,14 +373,33 @@ package:flutter_math_fork/src/widgets/controller.dart.....CodeEditor build: ...
 ```
 
 `CodeEditorControl`, `_CodeEditorControlState`, the widget's own `"CodeEditor build: "` debug
-string and its `"Unknown CodeEditor method: "` dispatch error are all present, as are 102
-references to `package:flutter_code_editor` and its `code_field`/`gutter`/`search` sources.
-
-The highlighting engine is compiled in too — the Dart `highlight` package (a highlight.js port),
-with its per-language files, **190 of them**:
+string and its `"Unknown CodeEditor method: "` dispatch error are all present. So are the
+`flutter_code_editor` sources (`code_field`, `gutter`, `search`) and the highlighting engine — the
+Dart `highlight` package, a highlight.js port, compiled in with its per-language files:
 
 ```
-$ uv run python -c "... extract package:highlight/languages/*.dart from app.so ..."
+$ uv run python -c "
+import os, re
+d = open(os.path.expanduser('~/.flet/client/flet-desktop-full-1.0.1/flet/data/app.so'), 'rb').read()
+for pat in ('CodeEditor', 'flutter_code_editor', 'package:highlight/languages/'):
+    print(pat, len(re.findall(re.escape(pat).encode(), d)))
+"
+CodeEditor 6
+flutter_code_editor 102
+package:highlight/languages/ 190
+```
+
+and the languages themselves, extracted by name:
+
+```
+$ uv run python -c "
+import os, re
+d = open(os.path.expanduser('~/.flet/client/flet-desktop-full-1.0.1/flet/data/app.so'), 'rb').read()
+langs = sorted(set(m.group(1).decode() for m in re.finditer(rb'package:highlight/languages/([a-z0-9_\-]+)\.dart', d)))
+print('bundled highlight languages count:', len(langs))
+print(langs)
+print('python present:', 'python' in langs)
+"
 bundled highlight languages count: 190
 ['1c', 'abnf', 'accesslog', 'actionscript', 'ada', 'all', 'angelscript', 'apache', ... 'python', ... 'zephir']
 python present: True
@@ -246,7 +413,9 @@ that is inferred from the mechanism, and this spike did not test it (item 8 belo
 
 ### What it actually provides (the four Step-4 questions, answered from the API)
 
-Read from `flet_code_editor/code_editor.py` and `types.py`:
+Read from the wheel's `flet_code_editor/code_editor.py` and `types.py` (both shipped as plain source
+files — see the wheel listing above — so every field below is re-checkable from the published
+artifact):
 
 | Step 4 question | Answer | Source |
 |---|---|---|
@@ -288,12 +457,53 @@ mapping layer.
 the DSL *is* a Python subset:
 
 ```
+$ uv run python -c "
+import sys
+sys.path.insert(0, r'<dir with the extracted wheel>')
+from flet_code_editor.types import CodeLanguage
+vals = [m.value for m in CodeLanguage]
+print('CodeLanguage member count:', len(vals))
+print('PYTHON value:', CodeLanguage.PYTHON.value)
+for name in ('iec','iecst','st','structured-text','plc','ladder','ld','fbd','sfc','il'):
+    print(f'  {name!r} present={name in vals}')
+"
 CodeLanguage member count: 189
-python in langs: True
-  'iec' present=False       'iecst' present=False    'st' present=False
-  'structured-text' False   'plc' present=False      'ladder' present=False
-  'ld' present=False        'fbd' present=False      'sfc' present=False      'il' present=False
+PYTHON value: python
+  'iec' present=False
+  'iecst' present=False
+  'st' present=False
+  'structured-text' present=False
+  'plc' present=False
+  'ladder' present=False
+  'ld' present=False
+  'fbd' present=False
+  'sfc' present=False
+  'il' present=False
 ```
+
+(Run against the extracted wheel rather than the installed package, so it reproduces without adding
+anything to the venv.)
+
+### What it does not provide (the consolidated gaps)
+
+The brief's Step 5 asks for what the editor *lacks*, not only what it offers. Collected in one place
+so cycle 6 can plan against it rather than rediscovering it:
+
+| Gap | Basis |
+|---|---|
+| **No IEC 61131-3 grammar.** No `iec`, `iecst`, `st`, `structured-text`, `plc`, `ladder`, `ld`, `fbd`, `sfc` or `il` member exists among the 189 `CodeLanguage` values, so PLC keywords in the DSL are highlighted as ordinary Python identifiers, not as keywords. | `types.py`, counted above |
+| **No diagnostics engine.** `issues: list[Issue]` is a *display* list — the package renders what you hand it and computes nothing. Cycle 6 must produce the `Issue` objects from this project's own analysis. | `code_editor.py` field docstring |
+| **No completion engine.** `autocomplete` is a bool over a static `autocomplete_words: list[str]`. There is no context-aware suggestion, so DSL-aware completion is out of scope for this package. | `code_editor.py` |
+| **Folding is one-way and narrow.** `fold_imports()`, `fold_comment_at_line_zero()` and `fold_at(line_number)` exist; no unfold counterpart and no fold-all was found in the inspected surface. | `code_editor.py` |
+| **Issues are line-granular only.** `Issue.line: int` — there is no column or range, so a diagnostic that points mid-line degrades to its line. | `types.py` |
+| **Hard coupling to one Flet version.** The package pins `flet==1.0.1` exactly, so it cannot be upgraded independently of Flet, and a Flet bump is blocked until the editor follows. | package metadata |
+| **Typing was never exercised.** No keystroke was sent in any probe; typing latency, undo/redo, selection handling and autocomplete-popup behaviour are all unmeasured. | probe design (see items 1–2) |
+| **Large-document cost is real.** 20,000 lines cost ~29.2 s of client render work before a frame was available; the visible-viewport captures say nothing about scrolling behaviour deep into such a document. | Run A/B table |
+
+Two further gaps are *absences in the surface inspected* rather than proven omissions, and are
+recorded as such: no find/replace API and no export/print API were found in `code_editor.py` or
+`types.py`. Absence of evidence in the surface this spike read is not proof the package lacks them —
+the Flutter widget behind it may expose more than the Flet wrapper forwards.
 
 ## Step 3 — The probe app
 
@@ -380,8 +590,14 @@ Exit 0 in 7 s: the app built the editors, captured twice, and terminated itself.
 
 ### What the captured PNGs showed
 
-Both PNGs were opened and examined. **This is the rendering evidence, and it is deliberately
-summarised in text because the commit carries exactly one file — the images were throwaway.**
+**Basis of every claim in this section, stated plainly.** Each observation below was made by the
+implementer examining the PNG that the probe wrote during Run 5, on the machine that ran it. Those
+images were **not retained**: this commit carries exactly one file, so no image is in the repository
+and none exists elsewhere for a reader to consult. These rendering claims therefore rest on the
+implementer's observation of the images and **not on an artifact a reader can re-examine** — they
+cannot be independently checked from this document, and should be weighted accordingly. What *is*
+reproducible is the probe source and the API facts; the pixels are not. (Also listed under "What
+remains unverified".)
 
 From `editor_initial.png` (2123×1218, `pixel_ratio=2.0`; two 50%-width panes, 1100×700 window):
 
@@ -395,9 +611,10 @@ From `editor_initial.png` (2123×1218, `pixel_ratio=2.0`; two 50%-width panes, 1
 - **`Issue` markers render in the gutter**: a red error badge at gutter row **5** and gutter row
   **25**. The `Issue`s were constructed with `line=4` and `line=24`, so the marker for `line=N`
   appears on the row the human numbers `N+1`.
-  **This empirically confirms the documented 0-indexed semantics of `Issue.line`** — a
+  **This is consistent with the documented 0-indexed semantics of `Issue.line`** — a
   one-off-by-one that would otherwise be discovered the hard way when cycle 6 wires `E-SYN` codes
-  to line numbers.
+  to line numbers. It is one observation from one image that has since been deleted, not a
+  controlled test; a second image would have made it stronger.
 - **Both panes rendered identically** though the right one is `read_only=True` — consistent with a
   preview pane, though read-only *behaviour* was not exercised (no typing, see item 2).
 
@@ -415,8 +632,11 @@ hold independent state.
 mounting, then `await`s `Screenshot.capture()`, which cannot complete until the client has a frame
 to give.
 
+**Run A** — three sizes, the probe's full output:
+
 ```
 === lines=500 ===
+PROBE_RESULT lines_requested=500
 PROBE_RESULT doc_lines=500
 PROBE_RESULT doc_chars=20670
 PROBE_RESULT mount_ms=1017
@@ -424,41 +644,71 @@ PROBE_RESULT construct_ms=0
 PROBE_RESULT page_add_ms=6
 PROBE_RESULT capture_ms=50
 PROBE_RESULT png_bytes=69966
+PROBE_RESULT total_to_capture_ms=5076
 PROBE_RESULT alive_at_end=True
 exit=0 wall_ms=5893
 
 === lines=5000 ===
+PROBE_RESULT lines_requested=5000
 PROBE_RESULT doc_lines=5000
 PROBE_RESULT doc_chars=210420
+PROBE_RESULT mount_ms=820
+PROBE_RESULT construct_ms=0
+PROBE_RESULT page_add_ms=7
 PROBE_RESULT capture_ms=50
 PROBE_RESULT png_bytes=69966
+PROBE_RESULT total_to_capture_ms=4880
 PROBE_RESULT alive_at_end=True
+exit=0 wall_ms=5535
 
+=== lines=20000 ===
+PROBE_RESULT lines_requested=20000
+PROBE_RESULT doc_lines=20000
+PROBE_RESULT doc_chars=851670
+PROBE_RESULT mount_ms=517
+PROBE_RESULT construct_ms=0
+PROBE_RESULT page_add_ms=8
+PROBE_RESULT capture_ms=28950
+PROBE_RESULT png_bytes=69966
+PROBE_RESULT total_to_capture_ms=33480
+PROBE_RESULT alive_at_end=True
+exit=0 wall_ms=34267
+```
+
+**Run B** — 10,000 lines and two further 20,000-line runs. These were piped through a filter that
+selected only the fields shown, so `construct_ms`, `page_add_ms`, `mount_ms` and `png_bytes` are
+**not recorded** for these three runs (which is why every `construct_ms`/`page_add_ms` figure quoted
+in this document comes from Run A):
+
+```
 === lines=10000 ===
 PROBE_RESULT doc_lines=10000
 PROBE_RESULT capture_ms=2116
+PROBE_RESULT total_to_capture_ms=7558
 PROBE_RESULT alive_at_end=True
 
 === lines=20000 ===
 PROBE_RESULT doc_lines=20000
-PROBE_RESULT doc_chars=851670
 PROBE_RESULT capture_ms=30230
-PROBE_RESULT png_bytes=69966
+PROBE_RESULT total_to_capture_ms=34997
 PROBE_RESULT alive_at_end=True
 
-=== lines=20000 (repeat) ===
+=== lines=20000 ===
 PROBE_RESULT doc_lines=20000
 PROBE_RESULT capture_ms=28373
+PROBE_RESULT total_to_capture_ms=32899
 PROBE_RESULT alive_at_end=True
 ```
 
 | Doc lines | Doc chars | `capture_ms` | Approx. time from mount to a rendered frame |
 |---|---|---|---|
-| 500 | 20,670 | 50 | ≤ ~4.1 s |
-| 5,000 | 210,420 | 50 | ≤ ~4.1 s |
-| 10,000 | — | 2,116 | ~6.1 s |
-| 20,000 | 851,670 | 30,230 / 28,373 (n=2) | ~34.2 s / ~32.4 s |
-| fallback probe (short doc) | — | 46 | ≤ ~4.05 s |
+| 500 | 20,670 | 50 | ~4.05 s |
+| 5,000 | 210,420 | 50 | ~4.05 s |
+| 10,000 | not recorded | 2,116 | ~6.12 s |
+| 20,000 | 851,670 | 28,950 / 30,230 / 28,373 (n=3) | ~32.95 / ~34.23 / ~32.37 s |
+| fallback probe (short doc) | not recorded | 46 | ~4.05 s |
+
+All derived figures use the same rounding (2 dp).
 
 How to read this, precisely:
 
@@ -469,8 +719,9 @@ How to read this, precisely:
 - **500 and 5,000 lines were ready before the capture was even attempted.** The identical
   `capture_ms=50` at both sizes means the measurement is saturated at the sleep, not that the two
   sizes cost the same.
-- **There is a real, reproducible cliff between 10k and 20k lines.** 20,000 lines cost ~29 s of
-  client work (n=2, 30,230 and 28,373 ms), reproducible across runs.
+- **There is a real, reproducible cliff between 10k and 20k lines.** 20,000 lines cost ~29.2 s of
+  client work on average (n=3: 28,950 / 30,230 / 28,373 ms, a spread of 1.86 s), reproducible across
+  runs.
 - **The Python side is free.** `construct_ms=0` everywhere it was recorded, and `page_add_ms` of 6, 7
   and 8 ms in the three runs that printed it, up to 851,670 characters — the cost is entirely in the
   Flutter client.
@@ -482,10 +733,14 @@ How to read this, precisely:
   correctly; **they say nothing about the rest of it** (item 3).
 - **This is not keystroke latency.** It measures layout/render work pending at capture time.
 
-For calibration: a PLC routine in this DSL is tens of lines, and even a large generated program is
-unlikely to approach 10,000. At realistic sizes the editor is not the bottleneck.
+**Calibration — an expectation, not a measurement.** A PLC routine in this DSL is expected to run to
+tens of lines rather than thousands, and the spec defines no target program size. That expectation is
+**the implementer's, unsupported by any measurement or by a figure in the spec**, and it is recorded
+here only to say that the 10k/20k numbers were chosen as stress points well beyond the expected case,
+not as the expected case. If cycle 6 discovers generated programs that large, this section's
+conclusion does not cover them.
 
-## Step 5 — The fallback, render-verified
+## The fallback (the brief's Step 3 alternative), render-verified
 
 The brief's fallback is "a multiline `ft.TextField` beside a read-only syntax-highlighted preview".
 `spikes/editor_probe/fallback_probe.py` builds exactly that from first-party controls only —
@@ -501,7 +756,9 @@ PROBE_RESULT png_bytes=33938
 PROBE_RESULT alive_at_end=True
 ```
 
-`fallback.png` was examined:
+`fallback.png` was examined — same basis as the Step 4 captures: the image was observed by the
+implementer and then deleted with the rest of `spikes/`, so these are observations of a file a
+reader cannot reopen, not a re-checkable artifact:
 
 - **The `ft.Markdown` preview arm does highlight Python correctly** — keywords, string literals,
   numeric literals and decorators all colourised on a dark code-block background. The fallback is
@@ -512,14 +769,19 @@ PROBE_RESULT alive_at_end=True
 
 ## Recommendation for cycle 6
 
-**Adopt `flet-code-editor`'s `CodeEditor` as the DSL editor.** Add it to the `gui` extra, pinned to
-match the Flet version (its own metadata pins `flet==1.0.1` exactly, so the two must move together).
-Exact install for the cycle-6 dependency change:
+**Adopt `flet-code-editor`'s `CodeEditor` as the DSL editor.** Add it to the `gui` extra, **pinned to
+the same version as Flet** — its own metadata pins `flet==1.0.1` exactly, so the two must move
+together and a loose range on either side invites a resolver fight. The dependency change for
+cycle 6:
 
 ```toml
 [project.optional-dependencies]
-gui = ["flet>=1.0", "flet-code-editor>=1.0"]
+gui = ["flet==1.0.1", "flet-code-editor==1.0.1"]
 ```
+
+Note this tightens the existing `flet>=1.0`. That is deliberate: the editor's exact pin means the
+resolver will hold `flet` at 1.0.1 anyway, so stating it in `pyproject.toml` documents the coupling
+rather than leaving it implicit in a lock file.
 
 Concrete guidance carried out of this spike:
 
@@ -530,21 +792,27 @@ Concrete guidance carried out of this spike:
 - **Turn on the gutter explicitly** — `GutterStyle(show_line_numbers=True, show_errors=True)`.
 - **Wire frontend diagnostics through `Issue` / `IssueType`.** This is the package's best fit with
   this project: `E-SYN`/`E-TYP`/`E-CAP` map onto `ERROR`, and `W-SYN` onto `WARNING`. Remember
-  `Issue.line` is **0-indexed** while the gutter numbers from 1 (verified above).
+  `Issue.line` is **0-indexed** while the gutter numbers from 1 (the gutter observation in Step 4 is
+  consistent with this, but was a single deleted capture — treat the index base as a thing to
+  re-check on the first wiring, not as settled).
 - **Feed `autocomplete_words`** with the DSL's builtins (`plc_program`, `routine`, `INPUT`, `OUTPUT`,
   `INTERNAL`, `RETAIN`, `TON`, `CTU`, `R_TRIG`, …) — the API takes a plain `list[str]`.
-- **Use `read_only=True`** if a preview pane is ever wanted; it is the same widget, so it keeps the
-  gutter and the highlighting.
+- **Use `read_only=True` if a preview pane is ever wanted.** This is the preferred second-arm
+  option, and it is part of *this* recommendation rather than a fallback: the same package supplies
+  both panes, so a preview keeps the gutter and the highlighting. That arm was render-verified in
+  the same probe (see Step 4 — the right-hand pane).
 - **Mind these three API traps**, all hit above: `capture(pixel_ratio=…)` needs a float;
   `ft.Screenshot` needs bounded size and has no `height`/`width`, only `expand`; `page.window.destroy()`
   must be awaited and raises a benign `RuntimeError: Session closed`.
-- **Do not plan on a second candidate.** Every other plausible PyPI name is a 404.
+- **Do not plan on a second candidate.** No alternative was found by an 18-name query plus an
+  exhaustive name-based scan of all 276 `flet`-containing PyPI packages (see Step 2).
 
-**Fallback, if `flet-code-editor` is ever rejected:** multiline `ft.TextField` beside `ft.Markdown`
-with a `python` fence, `MarkdownExtensionSet.GITHUB_WEB` and a `MarkdownCodeTheme`. Render-verified,
-first-party, dependency-free — but no gutter, and editing and colourisation live in separate panes.
-A better fallback is a read-only `CodeEditor` beside an editable one, since the same package then
-supplies both; that arm was render-verified too.
+**Fallback, if `flet-code-editor` is ever rejected outright** (i.e. the package cannot be used at
+all, so a read-only `CodeEditor` is not available either): multiline `ft.TextField` beside
+`ft.Markdown` with a `python` fence, `MarkdownExtensionSet.GITHUB_WEB` and a `MarkdownCodeTheme`.
+Render-verified, first-party, dependency-free — but no gutter, and editing and colourisation live in
+separate panes. This is the only fallback that survives the package being unavailable, which is why
+it is the one recorded here.
 
 **Confidence:** high on the recommendation. The package installs, imports, is first-party, has its
 widget precompiled into the shipped client, and was observed rendering the project's own worked
@@ -583,15 +851,39 @@ Stated plainly, because this spike's job is to avoid overclaiming:
    *official* extensions), not from an experiment. No such package was installed.
 9. **The two-observation `capture_ms` (129 ms, 598 ms) is not a timing characterisation.** No
    timing in this document is a benchmark, and none was run to a repeat count.
-10. **The scale figures are single observations except 20,000 lines (n=2).** Machine load, disk and
+10. **The scale figures are single observations except 20,000 lines (n=3).** Machine load, disk and
     first-run client warm-up were not controlled.
-11. **Packaging interaction is untested.** The sibling spike's item 7 asked whether a heavier
+11. **The rendering observations cannot be re-examined.** Every visual claim (highlighting, gutter,
+    folding chevrons, theme, `Issue` marker rows, the re-render after `value` changed) was made by
+    examining PNGs the probe wrote, and those images were not retained — the commit carries exactly
+    one file. The claims rest on the implementer's observation of them, not on an artifact a reader
+    can reopen. The probe that produced them is described in this document; the pictures are gone.
+12. **Packaging interaction is untested.** The sibling spike's item 7 asked whether a heavier
     control changes the `flet pack` picture. This spike did not re-run packaging with
     `flet-code-editor` present, so whether its extension assets survive PyInstaller bundling is
     **unknown** and should be re-checked in cycle 7.
 
 ## Housekeeping
 
+**Section-to-brief mapping, so the numbering is not read as a gap.** The brief's Step 1 → this
+document's "Step 1"; Step 2 → "Step 2"; Step 3 → "Step 3" (probe app) and "The fallback" (the
+brief's Step-3 alternative, used only if no candidate worked — it did, so the fallback is recorded
+as an evidenced option, not as the outcome); Step 4 → "Step 4"; **Step 5 is this document itself**
+(the brief's Step 5 asks for the findings write-up); Step 6 is the deletion and commit below.
+
+- Versions in the header, verified by output rather than asserted:
+
+  ```
+  $ uv run python -c "import platform, flet; print('python', platform.python_version()); print('flet', flet.__version__); print('os', platform.system(), platform.version())"
+  python 3.14.7
+  flet 1.0.1
+  os Windows 10.0.26200
+  $ uv --version
+  uv 0.7.19 (38ee6ec80 2025-07-02)
+  ```
+
+  (`platform` reports the Windows version string as `10.0.26200`; the OS is Windows 11 Pro, build
+  26200 — `platform.release()` returns the `10` that Windows 11 keeps for compatibility.)
 - Throwaway tree `spikes/` deleted after the measurements above (3 probe scripts, 7 PNG capture
   files). `docs/spikes/` is tracked and untouched; `uv.lock` is byte-identical to its committed
   state.
@@ -614,6 +906,22 @@ Stated plainly, because this spike's job is to avoid overclaiming:
 
   `flet 1.0.1` is present, the probe package is gone, and `uv.lock` is unchanged by the whole spike —
   which is the check the brief asked for, and it passes.
+- The candidate search (Step 2) installed one further package, `flet-textfield-extras==0.1.2`, purely
+  to test whether it imported. It was removed the same way, and the final state was re-verified:
+
+  ```
+  $ uv pip freeze | grep -i flet
+  flet==1.0.1
+  $ uv run python -c "import flet_textfield_extras" 2>&1 | tail -1
+  ModuleNotFoundError: No module named 'flet_textfield_extras'
+  $ uv run python -c "import flet_code_editor" 2>&1 | tail -1
+  ModuleNotFoundError: No module named 'flet_code_editor'
+  $ git diff --quiet uv.lock && echo "uv.lock UNCHANGED (byte-identical)"
+  uv.lock UNCHANGED (byte-identical)
+  ```
+
+  So `flet==1.0.1` is the only Flet-related distribution left in the venv, neither probe package
+  survives, and the lock file is untouched.
 - Side effect worth recording: that sync also pruned `flet-cli`, `flet-desktop` and
   `flet-platform-assets`, which were present in the venv but are not lock-declared dependencies.
   Flet re-installs `flet-desktop` on demand at first desktop run (the sibling spike observed exactly
