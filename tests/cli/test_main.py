@@ -175,6 +175,25 @@ def test_build_refuses_to_clobber_an_existing_artifact(
     assert existing.read_text(encoding="utf-8") == "mine\n"
 
 
+def test_build_reports_a_destination_it_cannot_write_without_a_traceback(
+    conveyor: Path, tmp_path: Path
+) -> None:
+    """A directory sitting where the artifact belongs: the rename cannot land.
+
+    `--force` is what reaches the write: without it the earlier `destinations`
+    check refuses the clash as `E-IO-001`. The branch this test enters exists to
+    guarantee three things — the code, the path in the message, and no traceback
+    escaping — and the rest of the suite never makes the write fail.
+    """
+    out = tmp_path / "out"
+    (out / "Conveyor.st").mkdir(parents=True)
+    result = run("build", str(conveyor), "--out", str(out), "--force")
+    assert result.exit_code == 1
+    assert "E-IO-002" in result.stderr
+    assert str(out / "Conveyor.st") in result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
+
+
 def test_build_overwrites_with_force(conveyor: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
@@ -188,6 +207,20 @@ def test_build_refuses_a_language_it_cannot_emit(conveyor: Path, tmp_path: Path)
     result = run("build", str(conveyor), "--language", "IL", "--out", str(tmp_path / "out"))
     assert result.exit_code == 1
     assert "E-CAP-001" in result.stderr
+
+
+def test_build_refuses_a_source_with_no_program_organisation_unit(
+    tmp_path: Path,
+) -> None:
+    """A build that would write nothing is not a success."""
+    empty = written(tmp_path, "empty.py", "from p2plc import ST\n")
+    out = tmp_path / "out"
+    result = run("build", str(empty), "--out", str(out))
+    assert result.exit_code == 1
+    assert "E-SYN-052" in result.stderr
+    assert str(empty) in result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
+    assert not out.exists()
 
 
 def test_build_reports_a_missing_source_as_a_diagnostic(tmp_path: Path) -> None:

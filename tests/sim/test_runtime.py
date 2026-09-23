@@ -2,6 +2,23 @@ import textwrap
 
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
+from p2plc.ir.types import (
+    IEC_BOOL,
+    IEC_DINT,
+    IEC_INT,
+    IEC_LINT,
+    IEC_LREAL,
+    IEC_REAL,
+    IEC_SINT,
+    IEC_STRING,
+    IEC_TIME,
+    IEC_UDINT,
+    IEC_UINT,
+    IEC_ULINT,
+    IEC_USINT,
+    IecType,
+)
+from p2plc.sim.memory import zero_value
 from p2plc.sim.runtime import ScanRuntime
 
 S = 1_000_000_000
@@ -292,6 +309,43 @@ def test_a_snapshot_is_a_copy() -> None:
     set_in(rt, "Conveyor.stop_btn", False)
     scan(rt)
     assert snapshot["Conveyor.run_motor"] is True  # unaffected by later scans
+
+
+def test_every_type_powers_up_holding_a_zero_of_its_own_type() -> None:
+    """The store's one zero helper, asked once per IEC type.
+
+    TIME and STRING are not numeric types, so a fallback of ``False`` reaches
+    them — and a boolean standing in for a duration or a string propagates: it
+    surfaces later as a nonsense comparison or a wrong trace column, where a
+    wrong type raised at the moment it appeared would have been caught the same
+    day. The store holds nanoseconds for a TIME (``TIME(s=5)`` lands as
+    ``5_000_000_000``) and text for a STRING, so an integer zero and an empty
+    string are what those representations power up holding. The comparison is
+    type-strict on purpose: ``False == 0`` in Python, so a loose ``==`` would
+    let the bug through on every integer row.
+    """
+    zeros: tuple[tuple[IecType, object], ...] = (
+        (IEC_BOOL, False),
+        (IEC_SINT, 0),
+        (IEC_INT, 0),
+        (IEC_DINT, 0),
+        (IEC_LINT, 0),
+        (IEC_USINT, 0),
+        (IEC_UINT, 0),
+        (IEC_UDINT, 0),
+        (IEC_ULINT, 0),
+        (IEC_REAL, 0.0),
+        (IEC_LREAL, 0.0),
+        (IEC_TIME, 0),
+        (IEC_STRING, ""),
+    )
+    wrong = [
+        f"{iec.name}: {zero_value(iec)!r} ({type(zero_value(iec)).__name__}), "
+        f"expected {want!r} ({type(want).__name__})"
+        for iec, want in zeros
+        if zero_value(iec) != want or type(zero_value(iec)) is not type(want)
+    ]
+    assert not wrong, "; ".join(wrong)
 
 
 # ── Declared presets ──

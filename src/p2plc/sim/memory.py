@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from ..dsl.stdlib import FB_MEMBERS
 from ..ir.program import CounterPreset, IoKind, Project, Tag, TimerPreset
-from ..ir.types import FbInstanceType, IecType, NumType
+from ..ir.types import FbInstanceType, IecType, NumType, StringType, TimeType
 from .instructions import FbState
 from .values import convert, wrap
 
@@ -27,9 +27,15 @@ def zero_value(iec: IecType) -> object:
 
     A controller starts with defined values, not undefined ones, so the store
     seeds every tag rather than leaving a hole that later reads would trip over.
+    Each type gets a zero of its own: the store holds nanoseconds for a TIME and
+    text for a STRING, so both would otherwise power up holding ``False``.
     """
     if isinstance(iec, NumType):
         return 0.0 if iec.is_real else 0
+    if isinstance(iec, TimeType):
+        return 0
+    if isinstance(iec, StringType):
+        return ""
     return False
 
 

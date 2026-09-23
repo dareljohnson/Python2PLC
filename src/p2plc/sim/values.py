@@ -29,7 +29,11 @@ def wrap(value: object, iec: IecType) -> object:
     ``65535`` and no unsigned tag ever holds a negative value. Real types are
     returned unchanged: they are floats, and a float has no controller-defined
     wrap. A value that is not an integer under a non-real numeric type is ours
-    to reject, so it raises rather than truncating silently.
+    to reject, so it raises rather than truncating silently. Nothing a user can
+    write reaches that raise: a REAL assigned to an integer tag is rejected at
+    ``E-TYP-085`` and a REAL function-block argument at ``E-TYP-091`` (both
+    measured), so it is our own invariant asserting itself, not a fault to
+    report as one.
     """
     if not isinstance(iec, NumType) or iec.is_real or iec.bits <= 0:
         return value

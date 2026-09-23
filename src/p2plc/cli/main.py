@@ -312,6 +312,21 @@ def build(
     if project is None:
         raise typer.Exit(EXIT_USER_ERROR)
 
+    if not project.pous:
+        refuse(
+            DiagnosticSet(
+                (
+                    error(
+                        "E-SYN-052",
+                        f"{source} declares no program organisation unit",
+                        None,
+                        "a build writes one file per POU, so declare one with "
+                        "@plc_program and a @routine",
+                    ),
+                )
+            )
+        )
+
     emitted = emit_project(project, language)
     if isinstance(emitted, Err):
         refuse(emitted.diagnostics)
