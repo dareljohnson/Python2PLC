@@ -119,9 +119,11 @@ are read as attributes with a capitalised name:
 | `SR` | `INSTANCE()` | `S1`, `R`, `Q` |
 | `RS` | `INSTANCE()` | `S`, `R1`, `Q` |
 
-Every parameter is optional at the call: an omitted input takes the zero of its
+Every parameter is optional at the call — an omitted input takes the zero of its
 declared type on every scan, except `PT` and `PV`, which the declaration's preset
-supplies. IEC also permits an omitted input to retain its previous value, since
+supplies — but a call that passes *nothing* is rejected (`E-TYP-092`), so
+`self.stir()` is an error and `self.stir(IN=self.start)` is not. IEC also permits
+an omitted input to retain its previous value, since
 function-block state persists across scans; this simulator resets it
 deliberately, so a call's behaviour never depends on what an earlier scan did.
 Read the semantics in
@@ -187,7 +189,8 @@ bound.
 | `import os` | `E-SYN-012` | only `p2plc` may be imported |
 | `if self.count:` | `E-TYP-081` | `if self.count > 0:` — a condition is a `BOOL` |
 | `self.narrow = self.wide` | `E-TYP-085` | convert explicitly: `TO_INT(self.wide)` |
-| `rate % wide` | `E-TYP-056` | operands of one domain and one width |
+| `rate % wide` | `E-TYP-056` | two integers of one signedness: `INT % DINT` is fine, `INT % UINT` is not |
+| `self.stir()` | `E-TYP-092` | pass at least one parameter: `self.stir(IN=self.start)` |
 | `range(1, 5, 0)` | `E-TYP-094` | a positive literal step |
 | two tags with `INPUT(di=0)` | `E-TYP-096` | give each tag its own channel |
 | two routines named `run` | `E-TYP-097` | give each routine a distinct name |

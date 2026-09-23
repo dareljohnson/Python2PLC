@@ -238,8 +238,14 @@ transferable output of the cycle, so they are recorded as rules:
     zero of its declared type (measured false — an omitted `PT` with a declared preset of 5 s gives
     `ET = 30000000, Q = FALSE`, while an explicit `PT=TIME(s=0)` gives `Q = TRUE, ET = 0`, so the
     declaration's preset supplies `PT` and `PV`), and the claim that `p2plc.dsl` exports every name in
-    the reference (measured false — 16 of 32 names are bound, and no block or function name among
-    them). A mandated *code shape* can be wrong the same way: the keying this brief specified for the
+    the reference (measured false — against the 35 names the reference's own three tables print,
+    `p2plc.dsl` binds the 13 type names and none of the 10 blocks or 12 functions, while `p2plc`
+    binds none of the 35: `from p2plc.dsl import BOOL` succeeds, `from p2plc.dsl import TON`,
+    `from p2plc import BOOL` and `from p2plc import TON` each raise `ImportError`). **The first
+    published form of this measurement was itself a claim of the kind this rule is about**: it read
+    "16 of 32 names", a ratio taken from a report rather than measured, against a set no document
+    defined — so it could not be reproduced. That ratio is superseded by the sentence above; the
+    commit message that carried it (`27fdbf2`) is left as it stands rather than rewritten. A mandated *code shape* can be wrong the same way: the keying this brief specified for the
     duplicate-channel check would have suppressed the very clash it existed to report, and only
     measuring the reported case (`E-TYP-096: DI channel 0 is claimed by both 'T.a' and 'U.a'`) showed
     it. **An implementer is not obliged to land prose or a shape it has measured to be false; the
