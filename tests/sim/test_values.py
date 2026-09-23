@@ -61,10 +61,34 @@ def test_modulo_takes_the_sign_of_the_dividend() -> None:
     assert imod(7, -2) == 1
 
 
-def test_modulo_and_division_agree() -> None:
-    for a in range(-7, 8):
-        for b in (-3, -2, 2, 3):
-            assert trunc_div(a, b) * b + imod(a, b) == a
+def test_division_and_modulo_match_a_known_table() -> None:
+    """The pair checked against quotients and remainders written out by hand.
+
+    Asserting ``trunc_div(a, b) * b + imod(a, b) == a`` would prove nothing:
+    ``imod`` is *defined* as ``a - trunc_div(a, b) * b``, so the two sides differ
+    by substitution alone and the assertion cannot fail. The table is the oracle
+    instead. It covers all four sign combinations, a zero quotient with a
+    non-zero remainder, and both extremes of DINT.
+    """
+    table = (
+        (7, 2, 3, 1),
+        (-7, 2, -3, -1),
+        (7, -2, -3, 1),
+        (-7, -2, 3, -1),
+        (6, 3, 2, 0),
+        (-6, 3, -2, 0),
+        (0, 5, 0, 0),
+        (1, 4, 0, 1),
+        (-1, 4, 0, -1),
+        (2147483647, 3, 715827882, 1),
+        (-2147483647, 3, -715827882, -1),
+    )
+    for a, b, quotient, remainder in table:
+        assert trunc_div(a, b) == quotient
+        assert imod(a, b) == remainder
+        # Checks the table itself: q * b + r == a is what defines the pair, so a
+        # mis-transcribed row is caught here rather than passing silently.
+        assert quotient * b + remainder == a
 
 
 def test_the_most_negative_dint_divided_by_minus_one_wraps() -> None:
