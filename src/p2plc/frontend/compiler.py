@@ -13,6 +13,7 @@ user caused it.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok, error
@@ -34,13 +35,28 @@ def _build_pous(decls: Declarations, spans: SpanFactory) -> CompileResult[tuple[
             pou={tag.name: tag for tag in decl.tags},
         )
         routines: list[Routine] = []
+        seen_routines: set[str] = set()
         for statement in decl.node.body:
-            if not isinstance(statement, __import__("ast").FunctionDef):
+            if not isinstance(statement, ast.FunctionDef):
                 continue
             header = routine_header(statement, spans)
             if isinstance(header, Err):
                 return header
             name, language, doc = header.value
+            if name in seen_routines:
+                return Err(
+                    DiagnosticSet(
+                        (
+                            error(
+                                "E-TYP-097",
+                                f"routine '{decl.name}.{name}' is declared twice",
+                                spans.span(statement),
+                                "give each routine a distinct name",
+                            ),
+                        )
+                    )
+                )
+            seen_routines.add(name)
             body = build_routine_body(statement, symbols, spans)
             if isinstance(body, Err):
                 return body

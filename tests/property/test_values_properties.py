@@ -43,12 +43,34 @@ def range_of(iec: NumType) -> tuple[int, int]:
     return -(2 ** (iec.bits - 1)), 2 ** (iec.bits - 1) - 1
 
 
+def truncated_pair(a: int, b: int) -> tuple[int, int]:
+    """Truncated division and remainder, derived from Python's floored pair.
+
+    Deliberately not a restatement of the implementation: this derives the
+    truncated forms from ``divmod``, which floors, so agreement is evidence
+    rather than arithmetic identity.
+    """
+    quotient, remainder = divmod(a, b)
+    if remainder != 0 and (a < 0) != (b < 0):
+        return quotient + 1, remainder - b
+    return quotient, remainder
+
+
 @PROPERTIES
 @given(OPERANDS)
 def test_division_and_modulo_agree(pair: tuple[int, int]) -> None:
-    """q * b + r == a, which is the invariant a controller guarantees."""
+    """Both halves match a truncated pair derived from Python's floored divmod.
+
+    ``trunc_div(a, b) * b + imod(a, b) == a`` held here until this test replaced
+    it, and it held by construction: ``imod`` is *defined* as
+    ``a - trunc_div(a, b) * b``, so the identity restates the definition and
+    passes for any ``trunc_div`` at all. It cannot fail, so it is not evidence,
+    and it must not be reinstated as the oracle.
+    """
     a, b = pair
-    assert trunc_div(a, b) * b + imod(a, b) == a
+    quotient, remainder = truncated_pair(a, b)
+    assert trunc_div(a, b) == quotient
+    assert imod(a, b) == remainder
 
 
 @PROPERTIES

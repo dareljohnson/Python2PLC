@@ -93,6 +93,17 @@ def test_an_out_of_range_scan_raises() -> None:
     raise AssertionError("expected an IndexError")
 
 
+def test_a_scan_before_the_first_frame_raises() -> None:
+    """`at` guards the low end too: a negative offset indexes from the end."""
+    trace = alternating().trace
+    for scan in (-1, -6, -99):
+        try:
+            trace.at(scan)
+        except IndexError:
+            continue
+        raise AssertionError(f"expected an IndexError for scan {scan}")
+
+
 def test_columns_are_the_tags_in_declaration_order() -> None:
     assert alternating().trace.columns == ("P.step_input", "P.count", "P.steady")
 

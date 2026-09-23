@@ -46,6 +46,11 @@ def _check_io_bindings(tag: Tag) -> None:
 
 
 def _check_channels_unique(project: Project) -> None:
+    """Two tags must not claim one channel.
+
+    The frontend reports a source-level clash as ``E-TYP-096``, so this asserts
+    the API-level guarantee for a Project built by hand.
+    """
     used: set[tuple[IoKind, int]] = set()
     for tag in project.all_tags():
         if tag.io is None:
@@ -60,6 +65,12 @@ def _check_channels_unique(project: Project) -> None:
 
 
 def _check_routines(pou: Pou) -> None:
+    """A POU's routines are uniquely named and non-empty.
+
+    The frontend reports a duplicate name as ``E-TYP-097`` and an empty body as
+    ``E-SYN-049``, so these assert the API-level guarantee for a Project built
+    by hand.
+    """
     seen: set[str] = set()
     for routine in pou.routines:
         if routine.name in seen:

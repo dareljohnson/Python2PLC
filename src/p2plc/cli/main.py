@@ -9,6 +9,7 @@ was malformed — the last being typer's own usage error.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 from collections.abc import Sequence
@@ -246,7 +247,8 @@ def write_artifact(destination: Path, artifact: Artifact) -> CompileResult[Path]
             stream.write(artifact.text)
         os.replace(temporary, destination)
     except OSError as exc:
-        Path(temporary).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            Path(temporary).unlink(missing_ok=True)
         return Err(_cannot_write(destination, exc))
     return Ok(destination)
 
@@ -268,6 +270,29 @@ def compile_or_report(source: Path) -> Project | None:
         report(result.diagnostics)
         return None
     return result.value
+
+
+def require_a_pou(project: Project, source: Path) -> None:
+    """Refuse a source that declares no program organisation unit.
+
+    A build writes one file per POU and a simulation runs one, so a source with
+    none is not a program — and succeeding while doing nothing is the most
+    misleading outcome either command could have.
+    """
+    if project.pous:
+        return
+    refuse(
+        DiagnosticSet(
+            (
+                error(
+                    "E-SYN-052",
+                    f"{source} declares no program organisation unit",
+                    None,
+                    "declare one with @plc_program and a @routine",
+                ),
+            )
+        )
+    )
 
 
 def table(header: Sequence[str], rows: Sequence[Sequence[str]], *, indent: str) -> list[str]:
@@ -312,20 +337,7 @@ def build(
     if project is None:
         raise typer.Exit(EXIT_USER_ERROR)
 
-    if not project.pous:
-        refuse(
-            DiagnosticSet(
-                (
-                    error(
-                        "E-SYN-052",
-                        f"{source} declares no program organisation unit",
-                        None,
-                        "a build writes one file per POU, so declare one with "
-                        "@plc_program and a @routine",
-                    ),
-                )
-            )
-        )
+    require_a_pou(project, source)
 
     emitted = emit_project(project, language)
     if isinstance(emitted, Err):
@@ -402,6 +414,8 @@ def sim(
     project = compile_or_report(source)
     if project is None:
         raise typer.Exit(EXIT_USER_ERROR)
+
+    require_a_pou(project, source)
 
     runtime = ScanRuntime(project, scan_ns=scan_ms * 1_000_000)
     for spec in assignments or []:

@@ -136,6 +136,24 @@ def test_duplicate_pou_names_are_an_internal_bug() -> None:
         validate_project(Project(name="p", tags=(), pous=(one(), one())))
 
 
+def test_duplicate_routine_names_are_an_internal_bug() -> None:
+    """`run` twice in one POU: the API guarantee, now that source cannot reach it.
+
+    The frontend reports a duplicate name as ``E-TYP-097``, so this asserts the
+    invariant for a ``Project`` built by hand rather than through a compile.
+    """
+    pou = Pou(
+        name="P",
+        kind=PouKind.PROGRAM,
+        tags=(),
+        routines=(routine("run"), routine("run")),
+        doc=None,
+        span=sp(),
+    )
+    with pytest.raises(IrInvariantError, match="routine"):
+        validate_project(Project(name="p", tags=(), pous=(pou,)))
+
+
 def test_timer_tag_carries_a_preset_and_an_fb_instance_type() -> None:
     """A timer is a tag whose type is FbInstanceType and whose initial is a preset."""
     tag = Tag(

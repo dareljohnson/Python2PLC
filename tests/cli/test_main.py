@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import tempfile
 import textwrap
 from pathlib import Path
 
@@ -194,6 +195,27 @@ def test_build_reports_a_destination_it_cannot_write_without_a_traceback(
     assert "Traceback" not in result.stdout + result.stderr
 
 
+def test_build_reports_a_temp_file_it_cannot_create_without_a_traceback(
+    conveyor: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A different branch from the rename test: the temp file never gets made.
+
+    `mkdir` and `mkstemp` share one `except OSError`, and this enters it from
+    `mkstemp` — so it pins the same three things on the other side of the pair:
+    the code, the path in the message, and no traceback escaping.
+    """
+
+    def refuse_mkstemp(*args: object, **kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tempfile, "mkstemp", refuse_mkstemp)
+    result = run("build", str(conveyor), "--out", str(tmp_path / "out"))
+    assert result.exit_code == 1
+    assert "E-IO-002" in result.stderr
+    assert str(tmp_path / "out" / "Conveyor.st") in result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
+
+
 def test_build_overwrites_with_force(conveyor: Path, tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir()
@@ -221,6 +243,23 @@ def test_build_refuses_a_source_with_no_program_organisation_unit(
     assert str(empty) in result.stderr
     assert "Traceback" not in result.stdout + result.stderr
     assert not out.exists()
+
+
+def test_sim_refuses_a_source_with_no_program_organisation_unit(
+    tmp_path: Path,
+) -> None:
+    """A simulation that runs nothing is not a success either.
+
+    `sim` and `build` share one refusal, so they cannot answer this input
+    differently again: before, `sim` printed an empty tag table and exited 0.
+    """
+    empty = written(tmp_path, "empty.py", "from p2plc import ST\n")
+    result = run("sim", str(empty), "--scans", "1")
+    assert result.exit_code == 1
+    assert "E-SYN-052" in result.stderr
+    assert str(empty) in result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
+    assert result.stdout == ""
 
 
 def test_build_reports_a_missing_source_as_a_diagnostic(tmp_path: Path) -> None:

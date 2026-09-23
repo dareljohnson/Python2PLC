@@ -193,6 +193,27 @@ def test_a_routine_with_no_statements_is_a_user_error_not_a_crash() -> None:
     ) == "E-SYN-049"
 
 
+def test_two_routines_with_the_same_name_are_rejected() -> None:
+    """Two methods the decorator names alike are one name, not two routines."""
+    assert first_error(
+        """
+        from p2plc import BOOL, INTERNAL, plc_program, routine, ST
+
+        @plc_program(name="P")
+        class P:
+            a: BOOL = INTERNAL(initial=False)
+
+            @routine(language=ST)
+            def run(self):
+                self.a = True
+
+            @routine(language=ST)
+            def run(self):
+                self.a = False
+        """
+    ) == "E-TYP-097"
+
+
 def test_the_project_name_defaults_to_the_file_stem() -> None:
     result = compile_source("x = 1\n", "C:/work/MyProgram.py")
     assert isinstance(result, Err)  # module-level assignment is rejected

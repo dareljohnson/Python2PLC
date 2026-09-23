@@ -197,6 +197,44 @@ def test_duplicate_tag_names_are_rejected() -> None:
     )
 
 
+def test_two_tags_claiming_one_controller_channel_are_rejected() -> None:
+    """A channel belongs to the controller, not to a scope.
+
+    So a module-level tag and a program-level one collide exactly as two
+    program-level ones do, and the collector has to see both at once. Two
+    program-level tags in *different* POUs collide too, even when they share a
+    short name — that pair is why the clash is keyed on the qualified path.
+    """
+    assert "E-TYP-096" in failures(
+        """
+        @plc_program(name="P")
+        class P:
+            a: BOOL = INPUT(di=0)
+            b: BOOL = INPUT(di=0)
+        """
+    )
+    assert "E-TYP-096" in failures(
+        """
+        clash: BOOL = INPUT(di=0)
+
+        @plc_program(name="P")
+        class P:
+            a: BOOL = INPUT(di=0)
+        """
+    )
+    assert "E-TYP-096" in failures(
+        """
+        @plc_program(name="P")
+        class P:
+            a: BOOL = INPUT(di=0)
+
+        @plc_program(name="Q")
+        class Q:
+            a: BOOL = INPUT(di=0)
+        """
+    )
+
+
 def test_reserved_words_are_not_valid_identifiers() -> None:
     assert is_iec_identifier("Conveyor_1") is True
     assert is_iec_identifier("IF") is False

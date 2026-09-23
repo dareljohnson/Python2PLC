@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from ..diagnostics import CompileResult, Diagnostic, DiagnosticSet, Err, Ok, error
@@ -513,6 +513,35 @@ def _collect_tags(
     return tuple(tags)
 
 
+def _report_channel_clashes(
+    tags: Iterable[tuple[str, Tag]], diags: list[Diagnostic]
+) -> None:
+    """Two tags may not claim one controller channel.
+
+    The IR asserts this too, but the user wrote it, so it is a diagnostic — the
+    same boundary the collector already draws for a duplicate tag or POU name.
+    Tags arrive as ``(qualified path, tag)`` pairs rather than bare tags: two
+    tags in different POUs may share a short name, and a clash between them must
+    not read as one tag claiming a channel twice.
+    """
+    claimed: dict[tuple[IoKind, int], str] = {}
+    for path, tag in tags:
+        if tag.io is None:
+            continue
+        key = (tag.io.kind, tag.io.channel)
+        first = claimed.setdefault(key, path)
+        if first != path:
+            diags.append(
+                error(
+                    "E-TYP-096",
+                    f"{tag.io.kind} channel {tag.io.channel} is claimed by both "
+                    f"'{first}' and '{path}'",
+                    tag.span,
+                    "give each tag its own channel",
+                )
+            )
+
+
 def collect_declarations(
     tree: ast.Module,
     spans: SpanFactory,
@@ -565,6 +594,16 @@ def collect_declarations(
                 tags=_collect_tags(stmt.body, Scope.PROGRAM, spans, diags),
             )
         )
+
+    # One pass over every tag in the project, exactly as ``Project.all_tags``
+    # walks them: a channel is a controller resource, so a clash between a
+    # module-level tag and a program-level one is the same defect as two
+    # module-level tags colliding.
+    every_tag: list[tuple[str, Tag]] = [(tag.name, tag) for tag in controller_tags]
+    every_tag += [
+        (f"{decl.name}.{tag.name}", tag) for decl in pous for tag in decl.tags
+    ]
+    _report_channel_clashes(every_tag, diags)
 
     if diags:
         return Err(DiagnosticSet(tuple(diags)))

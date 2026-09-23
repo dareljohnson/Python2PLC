@@ -67,6 +67,22 @@ def test_modulo_and_division_agree() -> None:
             assert trunc_div(a, b) * b + imod(a, b) == a
 
 
+def test_the_most_negative_dint_divided_by_minus_one_wraps() -> None:
+    """A decision, not an accident: the wrap is silent and deliberate.
+
+    IEC 61131-3 leaves integer overflow implementation-defined, and a
+    fixed-width controller wraps here too — so the simulator wraps, because
+    being faithful to the target is what makes it a usable oracle. Python would
+    have returned 2147483648, one past DINT's maximum, and inventing a fault a
+    real controller does not raise would be the wrong direction. The intermediate
+    is a Python int, so it is the assignment back to a DINT that wraps.
+    """
+    quotient = trunc_div(-2147483648, -1)
+    assert quotient == 2147483648
+    assert wrap(quotient, IEC_DINT) == -2147483648
+    assert imod(-2147483648, -1) == 0
+
+
 def test_division_by_zero_is_a_fault_not_a_wrong_answer() -> None:
     with pytest.raises(ZeroDivisionError):
         trunc_div(1, 0)
