@@ -122,7 +122,10 @@ in a DINT). Studio 5000 is not installed, so nothing above asserts it.
    5000 with activation, or accept schema-level validation of generated L5X and no product proof.
 3. **O3 stays open.** No schema exists on the machine to target, but the SDK's
    `L5XContentNotSupportedNoVersion` establishes that L5X content is version-bearing: a generated
-   file that declares no software revision is a specific, named failure mode.
+   file that declares no software revision is a specific, named failure mode. What the vendor's own
+   reference manual says about the version-bearing root element, and about the ST routine's structure,
+   is recorded in `docs/l5x-format-notes.md` — a different class of evidence from this survey, and
+   labelled as such there.
 
 ## What this method cannot see
 
