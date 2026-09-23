@@ -20,7 +20,7 @@ from ..ir.nodes import Assign, Expr, FbInvoke, For, If, Return, SourceSpan, Stmt
 from ..ir.program import CounterPreset, Project, TimerPreset
 from .evaluate import Evaluator, as_int
 from .instructions import execute
-from .memory import TagStore
+from .memory import TagStore, zero_value
 
 DEFAULT_SCAN_NS = 10_000_000
 
@@ -185,9 +185,9 @@ class ScanRuntime:
             name: self._value(value) for name, value in statement.args
         }
         preset = self._presets.get(path, {})
-        for name in FB_PARAM_TYPES[statement.fb_name]:
+        for name, iec in FB_PARAM_TYPES[statement.fb_name].items():
             if name not in inputs:
-                inputs[name] = preset[name]
+                inputs[name] = preset.get(name, zero_value(iec))
         outputs = execute(
             statement.fb_name,
             self._store.instance_state(path),
@@ -205,8 +205,11 @@ def _presets_of(project: Project) -> dict[str, dict[str, object]]:
     """The parameter values a declaration supplies when a call omits them.
 
     `jam: TON = TIMER(preset=TIME(s=5))` means every `self.jam(IN=...)` without a
-    `PT` runs on five seconds. Without this the call would be missing an input,
-    which is why the frontend requires the preset to be declared.
+    `PT` runs on five seconds. Only `PT` and `PV` have a declaration form, so
+    this covers the whole of what a preset can say. The frontend does not
+    require one: a call has to pass at least one keyword and nothing more, so
+    every other parameter a call omits — `R`, `LD`, a bistable's inputs — takes
+    its type's zero in `_invoke`.
     """
     presets: dict[str, dict[str, object]] = {}
     for path, tag in project.tag_index().items():

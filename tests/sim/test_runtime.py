@@ -80,6 +80,21 @@ class P:
         self.out = self.timer.Q
 """
 
+OMITTED_INPUT = """
+from p2plc import BOOL, INT, CTU, COUNTER, INPUT, INTERNAL, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    a: BOOL = INPUT(di=0)
+    count: INT = INTERNAL(initial=0)
+    parts: CTU = COUNTER(preset=2)
+
+    @routine(language=ST)
+    def run(self):
+        self.parts(CU=self.a)
+        self.count = self.parts.CV
+"""
+
 DIVIDE = """
 from p2plc import INT, INPUT, OUTPUT, plc_program, routine, ST
 
@@ -298,6 +313,22 @@ def test_a_passed_preset_overrides_the_declaration() -> None:
     set_in(rt, "P.a")
     scan(rt, 2)
     assert rt.store.hardware_output("P.out") is True
+
+
+def test_an_omitted_parameter_with_no_declared_preset_reads_zero() -> None:
+    """`parts(CU=...)` with no R counts, because an unsupplied R reads FALSE.
+
+    A declaration presets PT and PV and nothing else, so `R`, `LD` and the
+    bistable inputs have no declared value to fall back on. IEC's alternative —
+    an omitted input keeping whatever it held on the previous scan, since an FB
+    instance persists — is not what this simulator implements: its omission
+    model is declaration-supplied constants, and the type's zero completes that
+    model instead of needing per-instance parameter state that does not exist.
+    """
+    rt = runtime_for(OMITTED_INPUT)
+    set_in(rt, "P.a")
+    scan(rt)
+    assert rt.store.value("P.count") == 1
 
 
 # ── Faults ──
