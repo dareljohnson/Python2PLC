@@ -1,0 +1,380 @@
+import textwrap
+
+from p2plc.diagnostics import Ok
+from p2plc.frontend.compiler import compile_source
+from p2plc.sim.runtime import ScanRuntime
+
+S = 1_000_000_000
+
+# The worked example from the design spec, verbatim.
+CONVEYOR = """
+from p2plc import (
+    BOOL, INT, TIME, TON, CTU, R_TRIG, TIMER, COUNTER, INSTANCE,
+    INPUT, OUTPUT, INTERNAL, RETAIN, plc_program, routine, ST, LD,
+)
+
+E_Stop_Healthy: BOOL = INPUT(di=0, doc="Safety chain, True = healthy")
+
+@plc_program(name="Conveyor", doc="Conveyor start/stop with seal-in and jam timer")
+class Conveyor:
+    start_btn:  BOOL = INPUT(di=1,  doc="Start PB (NO)")
+    stop_btn:   BOOL = INPUT(di=2,  doc="Stop PB (NC, wired inverted)")
+    motion_ok:  BOOL = INPUT(di=3,  doc="Shaft proximity sensor")
+    run_motor:  BOOL = OUTPUT(do=0, doc="Motor contactor")
+    jam_lamp:   BOOL = OUTPUT(do=1)
+
+    sealed:     BOOL = INTERNAL(initial=False)
+    part_count: INT  = RETAIN(initial=0, doc="Survives power cycle")
+
+    edge:  R_TRIG = INSTANCE()
+    jam:   TON    = TIMER(preset=TIME(s=5))
+    parts: CTU    = COUNTER(preset=100)
+
+    @routine(language=ST, doc="Seal-in latch")
+    def latch(self):
+        self.edge(CLK=self.start_btn)
+        self.sealed = (self.edge.Q | self.sealed) & self.stop_btn & E_Stop_Healthy
+        self.run_motor = self.sealed
+
+    @routine(language=ST, doc="Jam detection")
+    def jam_detect(self):
+        self.jam(IN=self.run_motor & ~self.motion_ok, PT=TIME(s=5))
+        self.jam_lamp = self.jam.Q
+
+    @routine(language=LD, doc="Part counting")
+    def count(self):
+        self.parts(CU=self.edge.Q & self.sealed, R=False, PV=100)
+        self.part_count = self.parts.CV
+"""
+
+IMAGE = """
+from p2plc import BOOL, INPUT, OUTPUT, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    a: BOOL = INPUT(di=0)
+    first: BOOL = OUTPUT(do=0)
+    second: BOOL = OUTPUT(do=1)
+
+    @routine(language=ST)
+    def one(self):
+        self.first = self.a
+
+    @routine(language=ST)
+    def two(self):
+        self.second = self.first
+"""
+
+DEFAULT_PRESET = """
+from p2plc import BOOL, TON, TIME, TIMER, INPUT, OUTPUT, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    a: BOOL = INPUT(di=0)
+    out: BOOL = OUTPUT(do=0)
+    timer: TON = TIMER(preset=TIME(s=5))
+
+    @routine(language=ST)
+    def run(self):
+        self.timer(IN=self.a)
+        self.out = self.timer.Q
+"""
+
+DIVIDE = """
+from p2plc import INT, INPUT, OUTPUT, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    divisor: INT = INPUT(ai=0)
+    ratio: INT = OUTPUT(ao=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.ratio = 100 / self.divisor
+"""
+
+LOOP = """
+from p2plc import INT, INTERNAL, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    i: INT = INTERNAL(initial=0)
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        for self.i in range(0, 10, 2):
+            self.total = self.total + 1
+"""
+
+EARLY_RETURN = """
+from p2plc import INT, INTERNAL, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.total = 1
+        return
+        self.total = 2
+"""
+
+
+def runtime_for(source: str, scan_ns: int = S) -> ScanRuntime:
+    result = compile_source(textwrap.dedent(source), "t.py")
+    assert isinstance(result, Ok), result.diagnostics.items
+    return ScanRuntime(result.value, scan_ns=scan_ns)
+
+
+def set_in(rt: ScanRuntime, path: str, value: object = True) -> None:
+    rt.store.set_hardware_input(path, value)
+
+
+def scan(rt: ScanRuntime, scans: int = 1) -> None:
+    for _ in range(scans):
+        fault = rt.step()
+        assert fault is None, fault
+
+
+def conveyor() -> ScanRuntime:
+    return runtime_for(CONVEYOR)
+
+
+def running_conveyor() -> ScanRuntime:
+    rt = conveyor()
+    set_in(rt, "Conveyor.stop_btn")
+    set_in(rt, "E_Stop_Healthy")
+    set_in(rt, "Conveyor.motion_ok")
+    set_in(rt, "Conveyor.start_btn")
+    scan(rt)
+    set_in(rt, "Conveyor.start_btn", False)
+    scan(rt)
+    assert rt.store.hardware_output("Conveyor.run_motor") is True
+    return rt
+
+
+# ── The seal-in latch ──
+
+
+def test_a_closed_start_button_latches_the_motor() -> None:
+    rt = running_conveyor()
+    scan(rt, 3)
+    assert rt.store.hardware_output("Conveyor.run_motor") is True
+
+
+def test_the_stop_button_breaks_the_seal() -> None:
+    rt = running_conveyor()
+    set_in(rt, "Conveyor.stop_btn", False)
+    scan(rt)
+    assert rt.store.hardware_output("Conveyor.run_motor") is False
+
+
+def test_the_emergency_stop_is_authoritative() -> None:
+    rt = running_conveyor()
+    set_in(rt, "E_Stop_Healthy", False)
+    scan(rt)
+    assert rt.store.hardware_output("Conveyor.run_motor") is False
+    set_in(rt, "Conveyor.start_btn", True)
+    scan(rt)
+    set_in(rt, "Conveyor.start_btn", False)
+    scan(rt)
+    assert rt.store.hardware_output("Conveyor.run_motor") is False
+
+
+def test_the_seal_survives_a_power_cycle_because_the_flag_is_retained() -> None:
+    """`sealed` is INTERNAL and clears; `part_count` is RETAIN and does not."""
+    rt = running_conveyor()
+    rt.reset()
+    assert rt.store.value("Conveyor.sealed") is False
+
+
+# ── The jam timer ──
+
+
+def test_no_jam_while_the_shaft_is_turning() -> None:
+    rt = running_conveyor()
+    scan(rt, 10)
+    assert rt.store.hardware_output("Conveyor.jam_lamp") is False
+
+
+def test_a_jam_raises_the_lamp_after_the_preset() -> None:
+    rt = running_conveyor()
+    set_in(rt, "Conveyor.motion_ok", False)
+    scan(rt, 4)
+    assert rt.store.hardware_output("Conveyor.jam_lamp") is False
+    scan(rt)
+    assert rt.store.hardware_output("Conveyor.jam_lamp") is True
+
+
+# ── The counter ──
+
+
+def test_parts_are_counted_one_per_start_press() -> None:
+    rt = conveyor()
+    set_in(rt, "Conveyor.stop_btn")
+    set_in(rt, "E_Stop_Healthy")
+    set_in(rt, "Conveyor.motion_ok")
+    for _ in range(2):
+        set_in(rt, "Conveyor.start_btn", True)
+        scan(rt)
+        set_in(rt, "Conveyor.start_btn", False)
+        scan(rt)
+    assert rt.store.value("Conveyor.part_count") == 2
+
+
+# ── The scan image ──
+
+
+def test_a_write_is_visible_to_the_rest_of_the_same_scan() -> None:
+    """Rung order matters inside a scan; the second routine sees the first's write."""
+    rt = runtime_for(IMAGE)
+    set_in(rt, "P.a")
+    scan(rt)
+    assert rt.store.hardware_output("P.first") is True
+    assert rt.store.hardware_output("P.second") is True
+
+
+def test_the_input_image_is_refreshed_once_per_scan() -> None:
+    rt = runtime_for(IMAGE)
+    set_in(rt, "P.a")
+    assert rt.store.value("P.a") is False
+    scan(rt)
+    assert rt.store.value("P.a") is True
+
+
+def test_outputs_reach_the_hardware_image_only_at_the_scan_boundary() -> None:
+    rt = runtime_for(IMAGE)
+    assert rt.store.hardware_output("P.first") is False
+    set_in(rt, "P.a")
+    scan(rt)
+    assert rt.store.hardware_output("P.first") is True
+
+
+def test_instance_members_are_defined_before_the_first_scan() -> None:
+    """A controller's instance outputs have defined values at power-up."""
+    rt = conveyor()
+    assert rt.store.member("Conveyor.jam", "Q") is False
+    assert rt.store.member("Conveyor.jam", "ET") == 0
+    assert rt.store.member("Conveyor.parts", "CV") == 0
+
+
+def test_a_snapshot_flattens_tags_and_members() -> None:
+    rt = conveyor()
+    snapshot = rt.store.snapshot()
+    assert snapshot["Conveyor.sealed"] is False
+    assert snapshot["Conveyor.jam.Q"] is False
+    assert snapshot["E_Stop_Healthy"] is False
+
+
+def test_a_snapshot_is_a_copy() -> None:
+    rt = running_conveyor()
+    snapshot = rt.store.snapshot()
+    scan(rt)
+    assert snapshot["Conveyor.run_motor"] is True
+
+    set_in(rt, "Conveyor.stop_btn", False)
+    scan(rt)
+    assert snapshot["Conveyor.run_motor"] is True  # unaffected by later scans
+
+
+# ── Declared presets ──
+
+
+def test_an_omitted_timer_preset_uses_the_declaration() -> None:
+    """`timer(IN=...)` with no PT falls back to TIMER(preset=TIME(s=5))."""
+    rt = runtime_for(DEFAULT_PRESET)
+    set_in(rt, "P.a")
+    scan(rt, 4)
+    assert rt.store.hardware_output("P.out") is False
+    scan(rt)
+    assert rt.store.hardware_output("P.out") is True
+
+
+def test_a_passed_preset_overrides_the_declaration() -> None:
+    source = DEFAULT_PRESET.replace("self.timer(IN=self.a)", "self.timer(IN=self.a, PT=TIME(s=2))")
+    rt = runtime_for(source)
+    set_in(rt, "P.a")
+    scan(rt, 2)
+    assert rt.store.hardware_output("P.out") is True
+
+
+# ── Faults ──
+
+
+def test_division_by_zero_faults_rather_than_raising() -> None:
+    rt = runtime_for(DIVIDE)
+    fault = rt.step()
+    assert fault is not None
+    assert fault.code == "E-RUN-001"
+    assert fault.span is not None
+    assert fault.scan == 0
+
+
+def test_a_faulted_controller_stops_executing() -> None:
+    rt = runtime_for(DIVIDE)
+    first = rt.step()
+    assert rt.faulted is not None
+    set_in(rt, "P.divisor", 5)
+    assert rt.step() == first
+    assert rt.scan_count == 1
+    assert rt.store.value("P.ratio") == 0
+
+
+def test_a_fault_holds_the_last_latched_outputs() -> None:
+    rt = runtime_for(DIVIDE)
+    rt.store.set("P.ratio", 99)
+    rt.step()
+    assert rt.store.hardware_output("P.ratio") == 0
+
+
+def test_reset_clears_a_fault_and_restarts_the_program() -> None:
+    rt = runtime_for(DIVIDE)
+    rt.step()
+    rt.reset()
+    set_in(rt, "P.divisor", 5)
+    assert rt.step() is None
+    assert rt.store.value("P.ratio") == 20
+    assert rt.scan_count == 1
+
+
+def test_a_for_loop_runs_its_body_once_per_value() -> None:
+    rt = runtime_for(LOOP)
+    scan(rt)
+    assert rt.store.value("P.total") == 5
+
+
+def test_a_for_loop_assigns_the_counter_each_pass() -> None:
+    """The counter is a real tag afterwards, holding the last value it took."""
+    rt = runtime_for(LOOP)
+    scan(rt)
+    assert rt.store.value("P.i") == 8
+
+
+# ── Driving the program from outside ──
+
+
+def test_drive_writes_a_wired_input_to_the_hardware_image() -> None:
+    rt = conveyor()
+    rt.store.drive("Conveyor.start_btn", True)
+    assert rt.store.hardware_input("Conveyor.start_btn") is True
+
+
+def test_drive_survives_the_latch_a_program_write_would_not() -> None:
+    """The reason `drive` exists: `set` on a wired input is erased by the latch."""
+    erased = conveyor()
+    erased.store.set("Conveyor.start_btn", True)
+    scan(erased)
+    assert erased.store.value("Conveyor.start_btn") is False
+
+    kept = conveyor()
+    kept.store.drive("Conveyor.start_btn", True)
+    scan(kept)
+    assert kept.store.value("Conveyor.start_btn") is True
+
+
+def test_drive_writes_an_unwired_tag_to_the_program_image() -> None:
+    rt = conveyor()
+    rt.store.drive("Conveyor.sealed", True)
+    assert rt.store.value("Conveyor.sealed") is True

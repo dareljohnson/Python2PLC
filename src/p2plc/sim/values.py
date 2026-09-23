@@ -21,17 +21,20 @@ from __future__ import annotations
 from ..ir.types import IecType, NumType
 
 
-def wrap(value: int, iec: IecType) -> int:
-    """Reduce an integer to the width of its IEC type.
+def wrap(value: object, iec: IecType) -> object:
+    """Reduce a value to the width of its IEC type.
 
     A signed type wraps two's-complement, so ``32767 + 1`` in an INT is
     ``-32768``. An unsigned type wraps modulo its width, so ``-1`` in a UINT is
     ``65535`` and no unsigned tag ever holds a negative value. Real types are
     returned unchanged: they are floats, and a float has no controller-defined
-    wrap.
+    wrap. A value that is not an integer under a non-real numeric type is ours
+    to reject, so it raises rather than truncating silently.
     """
     if not isinstance(iec, NumType) or iec.is_real or iec.bits <= 0:
         return value
+    if not isinstance(value, int):
+        raise TypeError(f"expected an integer value for {iec.name}, got {value!r}")
     modulus = 1 << iec.bits
     if not iec.signed:
         return value % modulus

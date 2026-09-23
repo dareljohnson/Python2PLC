@@ -52,7 +52,7 @@ def _num(iec: IecType) -> bool:
     return isinstance(iec, NumType) and iec.is_real
 
 
-def _int(value: object) -> int:
+def as_int(value: object) -> int:
     """An IR value as an integer.
 
     The IR carries every expression's resolved type, so a value that is not
@@ -101,11 +101,11 @@ class Evaluator:
             case UnaryOp.NOT:
                 if isinstance(value, bool):
                     return not value
-                return wrap(~_int(value), iec)
+                return wrap(~as_int(value), iec)
             case UnaryOp.NEG:
                 if _num(iec):
                     return -_real(value)
-                return wrap(-_int(value), iec)
+                return wrap(-as_int(value), iec)
         raise UnsupportedExpression(f"no rule for {op}")
 
     def _binary(
@@ -132,7 +132,7 @@ class Evaluator:
                 case BinaryOp.DIV:
                     return a / b
             raise UnsupportedExpression(f"no real arithmetic rule for {op}")
-        a, b = _int(left), _int(right)
+        a, b = as_int(left), as_int(right)
         match op:
             case BinaryOp.ADD:
                 return wrap(a + b, iec)
@@ -152,22 +152,22 @@ class Evaluator:
         if func == "ABS":
             if _num(iec):
                 return abs(_real(args[0]))
-            return wrap(abs(_int(args[0])), iec)
+            return wrap(abs(as_int(args[0])), iec)
         if func == "SQRT":
             return math.sqrt(_real(args[0]))
         if func == "MIN":
             if _num(iec):
                 return min(_real(a) for a in args)
-            return wrap(min(_int(a) for a in args), iec)
+            return wrap(min(as_int(a) for a in args), iec)
         if func == "MAX":
             if _num(iec):
                 return max(_real(a) for a in args)
-            return wrap(max(_int(a) for a in args), iec)
+            return wrap(max(as_int(a) for a in args), iec)
         if func == "LIMIT":
             if _num(iec):
                 low, value, high = (_real(a) for a in args)
             else:
-                low, value, high = (_int(a) for a in args)
+                low, value, high = (as_int(a) for a in args)
             return max(low, min(value, high))
         if func == "SEL":
             selector = args[0]
