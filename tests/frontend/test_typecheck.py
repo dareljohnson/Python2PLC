@@ -70,11 +70,11 @@ SYMBOLS = SymbolTable(
         "wide": tag("wide", IEC_LREAL, Scope.CONTROLLER),
         "label": tag("label", IEC_STRING, Scope.CONTROLLER),
         "elapsed": tag("elapsed", IEC_TIME, Scope.CONTROLLER),
+        "tally": tag("tally", IEC_INT, Scope.CONTROLLER),
     },
     pou_name="Conveyor",
     pou={
         "sealed": tag("sealed", IEC_BOOL, Scope.PROGRAM),
-        "tally": tag("tally", IEC_INT, Scope.PROGRAM),
         "jam": fb("jam", "TON"),
         "parts": fb("parts", "CTU"),
     },
