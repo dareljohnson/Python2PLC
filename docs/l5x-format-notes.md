@@ -119,6 +119,25 @@ and the machine survey's conclusion stands, that no Rockwell product can confirm
 here. Community schemas exist (a GitHub `l5x-schema` project, and the L5Sharp .NET library, which cites
 this same manual) but they are unofficial, version-dependent, and not what Logix Designer uses.
 
+## Additions read from the real file (E2), 2026-09-23
+
+Found while reviewing cycle 2's design, when the generator's skeleton needed the controller,
+program and task elements named. Not previously recorded here because nothing had needed them.
+
+- **`<Controller Use="Target" Name="EXAMPLE_FACTORY" ProcessorType="1769-L33ER" MajorRev="30"
+  MinorRev="1" TimeSlice="20" …>`.** So the manual's `Use` attribute (E1, "Specify context or
+  target") is real, spelled with capitals, and carries **`Target`** for the component being
+  exported — not `Context`. `ProcessorType` is a hardware fact, and the firmware revisions pair
+  with the root's `SoftwareRevision="30.00"`.
+- **`<Program Name="dancer" TestEdits="false" MainRoutineName="MainRoutine" Disabled="false"
+  UseAsFolder="false">`.** A program names its **main routine** — the routine its task actually
+  runs — as an attribute. A generated program without it would import and execute nothing.
+  `Use` does not appear on `<Program>`; it is the controller that carries it.
+- **`<Task Name="MainTask" Type="CONTINUOUS" Priority="10" Watchdog="500"
+  DisableUpdateOutputs="false" InhibitTask="false">`.** The task type is **uppercase** here, where
+  the manual's prose writes "Continuous" (E1). One of the few places the two evidence classes
+  disagree on a literal, and the file — an artifact a product wrote — is the one to follow.
+
 ## What is still open (E3)
 
 1. Whether a *minimal* file imports. The manual documents every component you can export and import; it
