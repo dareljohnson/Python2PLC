@@ -47,6 +47,10 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF"]
 # and INSTANCE are the names a user writes in their own program, so N802
 # (function names should be lowercase) does not apply to it.
 "src/p2plc/dsl/*.py" = ["N802"]
+# The stub is the same vocabulary seen by a type checker, so the rule that does not
+# apply to the module does not apply to its declarations either: N801/N802 would have
+# it rename TON, CTU and R_TRIG, which are the names a user writes.
+"src/p2plc/dsl/vocabulary.pyi" = ["N801", "N802"]
 # Exceptions here are named for the condition they report rather than with an
 # "Error" suffix — and _Return/_Faulted are private control-flow signals raised
 # to unwind a scan, not errors at all.

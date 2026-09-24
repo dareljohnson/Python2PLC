@@ -1144,7 +1144,10 @@ class Target(Protocol):
         ...
 
 
-__all__ = ["Capabilities", "ControllerFacts", "IoModel", "Target"]
+# `Artifact` is here because `Target.write` returns one and a target's own test
+# imports it from this module: `no_implicit_reexport` is on, so a name another
+# module imports from here has to be listed rather than merely bound.
+__all__ = ["Artifact", "Capabilities", "ControllerFacts", "IoModel", "Target"]
 ```
 
 - [ ] **Step 4: Run it and make it pass**
@@ -1191,7 +1194,7 @@ from collections.abc import Mapping
 
 from p2plc.diagnostics import Err, Ok
 from p2plc.generators.base import Artifact
-from p2plc.generators.dialect import IEC
+from p2plc.generators.dialect import IEC, Dialect
 from p2plc.ir.program import Language, Project
 from p2plc.targets import TARGETS, available_targets, register, target_for
 from p2plc.targets.base import Capabilities, ControllerFacts, IoModel
@@ -1215,7 +1218,13 @@ class Stub:
             unspellable_literals=frozenset(),
             time_limit_ns=None,
         )
-        self.dialect = IEC
+        # Annotated, and not as a matter of style: `Target.dialect` is a Protocol
+        # variable member, which is invariant, so an unannotated assignment infers
+        # `IecDialect` — the concrete class `IEC` happens to be — and every call
+        # that hands this stub to `register` or `negotiate` becomes an `arg-type`
+        # error against `Target` (13 of them in Task 7's own file). The annotation
+        # is what makes the member's type the protocol's.
+        self.dialect: Dialect = IEC
 
     def identifier(self, raw: str) -> str:
         return raw
@@ -1504,7 +1513,10 @@ class Conveyor:
 # Every shape above is the accepted DSL, measured against the real compiler:
 # `compile_source(SOURCE, project_name="Conveyor")` is `Ok`. Every declaration in
 # it is load-bearing for a test below — the TON instance (NEED.blocks, and the
-# FbInstanceType in NEED.types that a target has to be able to spell), the TIME
+# FbInstanceType in NEED.types, which is there because the instance *is* the
+# structure the document declares, not because a target has to spell it:
+# `negotiate`'s type loop skips an `FbInstanceType` on purpose, and the block —
+# `NEED.blocks` — is the fact a target must be able to express), the TIME
 # tag (the only route to a TAG-kind time use, because a tag's own type is what
 # produces one), the INPUT tag (nonzero NEED.io_tags), the RETAIN tag, the DINT
 # in NEED.types, two controller-scoped tags (a CONTROLLER name with an empty
@@ -1591,7 +1603,11 @@ def test_names_carry_their_kind_and_scope() -> None:
 def test_retains_and_io_bindings_are_carried_whole() -> None:
     need = need_of()
     assert [tag.name for tag in need.retains] == ["sealed"]
-    assert [tag.io.channel for tag in need.io_tags] == [0]
+    # The `io is not None` guard is the writer's own (`writer._io_note`), and the
+    # line under it is what keeps the guard from quietly skipping a tag: this
+    # program has one I/O-bound tag, and it must carry its binding.
+    assert [tag.io.channel for tag in need.io_tags if tag.io is not None] == [0]
+    assert all(tag.io is not None for tag in need.io_tags)
 
 
 def test_texts_carry_every_doc_and_string() -> None:
@@ -2449,6 +2465,15 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
             )
 
     for iec in sorted(requirement.types, key=lambda item: item.name):
+        if isinstance(iec, FbInstanceType):
+            # A declared FB instance appears in `types` only because the instance
+            # *is* the structure the document declares. It is not a type a pack can
+            # claim: `FbInstanceType`'s generated equality includes `params`, so a
+            # matching one cannot be written into `Capabilities.types` without
+            # knowing every tag's declared parameters. The fact is the *block*; the
+            # blocks loop below owns it and is the only loop that can carry the
+            # pack's reason. One fact, one diagnostic.
+            continue
         if iec not in capabilities.types:
             problems.append(
                 error(
@@ -2539,13 +2564,17 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
                     )
                 )
 
-    for use in requirement.literals:
-        if use.kind in capabilities.unspellable_literals:
+    # Not `use`: that name is the `time_uses` loop variable above, and reusing it
+    # makes `mypy` read this loop's uses as `TimeUse`s (assignment and
+    # comparison-overlap), which is a true statement about the name and a false
+    # one about the code.
+    for literal in requirement.literals:
+        if literal.kind in capabilities.unspellable_literals:
             problems.append(
                 error(
                     "E-CAP-003",
-                    f"target {target.name!r} cannot spell a {use.kind.value} literal",
-                    use.span,
+                    f"target {target.name!r} cannot spell a {literal.kind.value} literal",
+                    literal.span,
                     "the vendor manual this pack was written from does not document "
                     "this spelling, so the pack refuses rather than guesses",
                 )
@@ -2566,6 +2595,11 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
 
     if capabilities.io_model is IoModel.TAG_BASED:
         for tag in requirement.io_tags:
+            if tag.io is None:
+                # Not an I/O-bound tag. The writer's `_io_note` reads the same
+                # fact behind the same guard; a warning here would name a channel
+                # that does not exist.
+                continue
             problems.append(
                 warning(
                     "W-CAP-013",
@@ -2661,7 +2695,7 @@ def _namespace(name: Name) -> tuple[str, str]:
     raise AssertionError(f"unhandled name kind {name.kind!r}")
 ```
 
-with the imports `from ..diagnostics import Diagnostic, DiagnosticSet, error, warning`, `from ..ir.needs import Name, NameKind, Requirement, TimeUseKind`, `from ..ir.types import TimeType`, `from .base import IoModel, Target, quantize`.
+with the imports `from ..diagnostics import Diagnostic, DiagnosticSet, error, warning`, `from ..ir.needs import Name, NameKind, Requirement, TimeUseKind`, `from ..ir.types import FbInstanceType, TimeType`, `from .base import IoModel, Target, quantize`.
 
 One thing to fix as the test run names it: the `W-CAP-012` loop above is written awkwardly around a set of spans (a set can hold `None` and lose the duplicates the message needs). Rewrite it as a straight loop over the `TimeUseKind.TAG` uses, one warning each, which is what the docstring should then say:
 
@@ -3047,13 +3081,13 @@ Spec §4's dialect, implemented for Logix from Task 1's table and from nothing e
 - Test: `tests/targets/l5x/test_dialect.py`
 
 **Interfaces:**
-- Consumes: `Dialect` from `generators/dialect.py`; `format_time` from `generators/dialect.py` (tests only); `LiteralKind` from `ir/needs.py`; `identifier` from `targets/l5x/capabilities.py`; `quantize` from `targets/base.py` (Task 4 — the same rule `negotiate` rounds with); `CAPABILITIES` from `targets/l5x/capabilities.py` (tests only); `FB_PARAMS` from `dsl/stdlib.py` (tests only).
+- Consumes: `Dialect` from `generators/dialect.py`; `format_time` from `generators/dialect.py` (tests only); `LiteralKind` from `ir/needs.py`; `identifier` from `targets/l5x/capabilities.py`; `quantize` from `targets/base.py` (Task 4 — the same rule `negotiate` rounds with); `CAPABILITIES` from `targets/l5x/capabilities.py` (`duration_ticks` reads `time_base_ns` off it, and the tests read the rest); `FB_PARAMS` from `dsl/stdlib.py` (tests only).
 - Produces:
   - `p2plc.targets.l5x.dialect.Spelling` — frozen, slots: `text: str`, `source: str`.
   - `p2plc.targets.l5x.dialect.Invocation` — frozen, slots: `operands: tuple[str, ...]`, `feeds: Mapping[str, str]`, `source: str`.
   - `p2plc.targets.l5x.dialect.Duration` — frozen, slots: `unit_ns: int`, `template: str`, `source: str`.
   - `p2plc.targets.l5x.dialect.INVOCATIONS: Mapping[str, Invocation]`, `MEMBERS: Mapping[str, Mapping[str, Spelling]]`, `CONVERSIONS: Mapping[str, Spelling]`, `LITERALS: Mapping[LiteralKind, Spelling]`, `COMMENT: Spelling`, `DURATION: Duration | None`, `PRESET_BLOCKS: frozenset[str]`
-  - `p2plc.targets.l5x.dialect.duration_ticks(ns: int) -> int` — the target's count for a duration in nanoseconds: `quantize` on `DURATION.unit_ns`, and the one place a duration is rounded. Raises when `DURATION` is `None`, like `time_literal`.
+  - `p2plc.targets.l5x.dialect.duration_ticks(ns: int) -> int` — the target's count for a duration in nanoseconds: `quantize(ns, CAPABILITIES.time_base_ns)`, *literally the same call* `negotiate` makes to compute the value `W-CAP-011` announces, and the one place a duration is rounded. It consults no spelling and raises for nothing: the count is a known fact about the controller, so it answers in every world — including the one where `DURATION` is `None` and every block that takes a preset is refused. Only the *text* needs a spelling, and that is `time_literal`'s raise.
   - `p2plc.targets.l5x.dialect.LogixDialect` — implements `Dialect`, exactly the seven methods Task 3 declared.
   - `p2plc.targets.l5x.dialect.LOGIX = LogixDialect()`
 
@@ -3096,6 +3130,7 @@ import pytest
 
 from p2plc.generators.dialect import format_time
 from p2plc.ir.needs import LiteralKind
+from p2plc.ir.types import TimeType
 from p2plc.targets.base import quantize
 from p2plc.targets.l5x.capabilities import CAPABILITIES, REFUSALS, identifier
 from p2plc.targets.l5x.dialect import (
@@ -3108,6 +3143,7 @@ from p2plc.targets.l5x.dialect import (
     MEMBERS,
     PRESET_BLOCKS,
     Spelling,
+    duration_ticks,
 )
 
 
@@ -3226,18 +3262,55 @@ def test_every_operand_is_fed_by_exactly_one_parameter() -> None:
 def test_a_duration_and_a_preset_stand_or_fall_together() -> None:
     """One question, not two: either a preset can be written, or every block that
     takes one is refused. There is no third state — the alternative is a routine
-    body that reads `jam.PT := <something>` and means nothing."""
+    body that reads `jam.PT := <something>` and means nothing.
+
+    The first two implications are the state the pack is in. The last two are the
+    *safety* direction, and they are why this test is total: a preset block the
+    capabilities support — or a `TIME`-typed tag, the other way a duration reaches
+    a dialect — needs a spelling, because `time_literal` raises when `DURATION` is
+    `None` and that raise would leave `build_target` as a traceback rather than as
+    an `Err`. Both are vacuous today. The reverse implication is deliberately not
+    asserted: spelling a duration while refusing every preset harms nothing, so
+    this test must not forbid it."""
     if DURATION is None:
         assert frozenset(REFUSALS) >= PRESET_BLOCKS
     else:
         assert frozenset(CAPABILITIES.blocks) >= PRESET_BLOCKS
+    if CAPABILITIES.blocks & PRESET_BLOCKS:
+        assert DURATION is not None
+    if TimeType() in CAPABILITIES.types:
+        assert DURATION is not None
 
 
 def test_the_duration_unit_is_the_capability_time_base() -> None:
-    """`W-CAP-011` rounds to `time_base_ns` and the pack counts in `unit_ns`.
-    Two numbers, one fact — so this test is what keeps them one."""
+    """One number read in two places: the count in the routine's text and the
+    count in the `PRE` member. Both come from `duration_ticks` on
+    `CAPABILITIES.time_base_ns`; `DURATION.unit_ns` is what the *spelling* claims
+    about its own number — so this is where the spelling's claim and the
+    controller's base are compared rather than assumed equal."""
     if DURATION is not None:
         assert DURATION.unit_ns == CAPABILITIES.time_base_ns
+
+
+def test_duration_ticks_counts_on_the_time_base_in_every_world() -> None:
+    """The one rounding rule, pinned to numbers a reader can check by hand.
+
+    This runs in every world on purpose: `duration_ticks` reads the capability
+    table and never `DURATION`, so a target that spells no duration — because it
+    refuses every block that takes a preset — still answers with a count.
+    `quantize` rounds half away from zero, which is why 1_500_000 ns on this
+    pack's 1 ms base is 2 ticks and -1_500_000 ns is -2.
+    """
+    assert CAPABILITIES.time_base_ns == 1_000_000
+    for ns, ticks in (
+        (0, 0),
+        (1_400_000, 1),
+        (1_500_000, 2),
+        (2_500_000, 3),
+        (-1_500_000, -2),
+        (5_000_000_000, 5000),
+    ):
+        assert duration_ticks(ns) == ticks, ns
 
 
 def test_a_duration_is_a_count_in_the_targets_unit() -> None:
@@ -3343,7 +3416,7 @@ from typing import Any, TypeVar
 
 from ...ir.needs import LiteralKind
 from ..base import quantize
-from .capabilities import identifier
+from .capabilities import CAPABILITIES, identifier
 
 # The three tables `_lookup` reads are keyed alike but valued differently —
 # `INVOCATIONS` holds `Invocation`, the rest hold `Spelling` — so the returned
@@ -3380,13 +3453,25 @@ class Invocation:
 
 @dataclass(frozen=True, slots=True)
 class Duration:
-    """How a duration is written: a count in the target's own time base.
+    """How a duration is *spelled*: the text, and where it was read.
 
-    `DURATION` being ``None`` means the target has no spelling for a duration at
-    all, which is only coherent when every block that takes a preset is also
-    refused — separately they are a file that imports and a routine that does not
-    mean anything, so `test_a_duration_and_a_preset_stand_or_fall_together` holds
-    the two together.
+    ``unit_ns`` is the unit of the number ``template`` prints — a fact about the
+    spelling and nothing more. The number itself is not this dataclass's business:
+    `duration_ticks` computes every count a document carries from
+    `CAPABILITIES.time_base_ns`, the unit the controller stores and the unit
+    `W-CAP-011` announces, so the two are one number by construction.
+    `test_the_duration_unit_is_the_capability_time_base` holds the equality that
+    construction implies: on every target today the spelled unit *is* the time
+    base, and a target where it were not would fail that test loudly rather than
+    write two numbers silently.
+
+    `DURATION` being ``None`` means the target has no *spelling* for a duration —
+    every block that takes a preset is refused in that world, and
+    `test_a_duration_and_a_preset_stand_or_fall_together` holds the two together.
+    It does not mean a count cannot be computed: `PRE` is a count in the time base,
+    which is a known fact about the controller, so `duration_ticks` answers in
+    every world. What that state cannot produce is the text, which is where
+    `time_literal` raises.
     """
 
     unit_ns: int
@@ -3443,10 +3528,11 @@ PRESET_BLOCKS = frozenset({"TON", "TOF", "TP"})
 DURATION: Duration | None = None
 ```
 
-Two of those need a word:
+Three of those need a word:
 
 - **`PRESET_BLOCKS`** is the names in `FB_PARAMS` that take a time preset. It is written here rather than read from `dsl/stdlib.py` because that table records each block's parameters but not which of them is a duration. It exists only to bind a duration's spellability to the blocks that need one, and `test_a_duration_and_a_preset_stand_or_fall_together` is what would catch it being wrong.
 - **`COMMENT`'s source and text both come from Task 1's comment row**, and neither is filled here. This is the one row the plan deliberately leaves owed rather than transcribed, because the notes have no comment evidence in them at all yet — Task 1's term list greps for both `//` and `(*`, and its table has a `<!-- -->` in the Comment cell, so the measurement is Task 1's to make. Until it is made, `COMMENT`'s source is `"unmeasured"` and `test_every_spelling_cites_its_source` fails on it by name. **Do not make that test pass by editing this row to something citation-shaped**: fill it from the notes, or leave it red and say so. A row that fails loudly is a task not yet done; a row that passes and is wrong is a routine the controller rejects at its first comment.
+- **`DURATION` is `None` today, and `None` is a designed state rather than an owed row.** The pack refuses every block that takes a preset until Task 1 settles the enable row, and a target that refuses every preset needs no duration *text* — which is exactly what `None` records, and why `time_literal` raises rather than guessing and why the two tests that spell one skip. Nothing here is waiting for an implementer to fill in: the only thing that clears it is the notes settling `IN`, and Task 1 owns that. A *count* is a different matter and is not owed: `PRE` is a count in the target's own time base (§7, and the notes' preset row — milliseconds, DINT), which is known, so `duration_ticks` answers in every world, spelling or no spelling.
 
 Then the dialect itself, whose body is dispatch and nothing else. The one rule that is not dispatch comes first, because two writers need it and neither may own it:
 
@@ -3454,23 +3540,27 @@ Then the dialect itself, whose body is dispatch and nothing else. The one rule t
 def duration_ticks(ns: int) -> int:
     """A duration as a count in the target's time base — the one rounding rule.
 
-    `quantize` *is* the rule, and this is the same call `negotiate` makes to
-    compute the value `W-CAP-011` announces. That identity is the point: a
-    second rounding here would be a second answer, and for every duration in the
-    upper half of a tick the two answers differ — the warning would announce
-    2_000_000 ns about a document that holds 1_000_000 ns, which is a false
-    statement in the one user-facing product of this cycle.
+    `quantize` *is* the rule, and this is *literally the same call* `negotiate`
+    makes to compute the value `W-CAP-011` announces:
+    `quantize(ns, capabilities.time_base_ns)`. The identity is the point, and it
+    is an identity rather than a coincidence to keep in step: a second rounding
+    here would be a second answer, and for every duration in the upper half of a
+    tick the two answers differ — the warning would announce 2_000_000 ns about a
+    document that holds 1_000_000 ns, which is a false statement in the one
+    user-facing product of this cycle.
+
+    Nothing here consults `DURATION`. `PRE` is a count in the target's time base
+    (§7, and the notes' preset row: milliseconds, DINT) — a known fact about the
+    controller rather than an owed measurement — so the count is available in
+    every world, including the one where `DURATION` is ``None`` because every
+    preset block is refused. What that state cannot produce is the *text*:
+    `time_literal` raises, and the negotiation is what makes that safe.
 
     `writer._timer_structure` calls this rather than dividing by a millisecond of
-    its own, because `PRE` is a count in the same unit (§7) and the preset, the
-    body literal and the tag's own value must be one value.
+    its own, because the preset, the body literal and the tag's own value must be
+    one value.
     """
-    if DURATION is None:
-        raise AssertionError(
-            "a duration reached the pack with no spelling; the negotiation "
-            "should have refused every block that takes a preset"
-        )
-    return quantize(ns, DURATION.unit_ns)
+    return quantize(ns, CAPABILITIES.time_base_ns)
 
 
 class LogixDialect:
@@ -3591,7 +3681,7 @@ Four things in that file are decisions worth naming rather than leaving to be re
 - **`invoke` requires every operand to be fed by exactly one parameter.** That is stronger than a lookup, and it is the point: the manual's operand list is the shape, and a block whose shape our IR cannot fill is refused rather than half-filled. It is also what makes the enable question impossible to paper over — a `TON` row whose `IN` had no operand would leave the enable unused, and the timer would never run.
 - **A member of a block is *only* spelled from `MEMBERS`.** `LOGIX.member("TON", "t", "PRE")` raises if the notes did not settle `.PRE`, rather than falling through to `t.PRE` because that happens to look plausible. Same rule as everywhere else in this cycle, applied where it is easiest to forget.
 - **`literal` dispatches on the Python type, not on a caller-supplied kind.** The traversal has the value, not its kind, and the two cannot disagree if there is only one of them.
-- **A duration is rounded once, by `duration_ticks`, and only there.** `W-CAP-011` announces `quantize`'s answer and this pack writes it; a floor at either writer would make the two disagree for half of all inexact durations, silently, in the direction of the file being wrong rather than the warning.
+- **A duration is rounded once, by `duration_ticks`, and only there.** It rounds on `CAPABILITIES.time_base_ns` — *the same argument* `negotiate` hands `quantize` to compute the value `W-CAP-011` announces — so the warning and the document agree by construction rather than by two implementations being kept in step. Do not put a `DURATION` check back into it: the count is a known fact about the controller in every world, and only the *spelling* depends on the notes. A floor at either writer would make the two disagree for half of all inexact durations, silently, in the direction of the file being wrong rather than the warning.
 
 If `LITERALS` needs a `STRING` row whose escaping differs from IEC's, write the pack's own escape here rather than calling `generators/dialect.py`'s `string_literal`: a shared escaping helper would be a second place the two dialects could diverge, and the manual's rule belongs in this table.
 
@@ -4133,6 +4223,18 @@ def _value_element(iec: IecType, value: object, tag_name: str) -> str:
     `isinstance` is not decoration: without it `enumerate` is handed an `object`
     and the check that would have caught a malformed IR is a `# type: ignore`
     instead.
+
+    The last branch is the raw one, and a `TIME` tag never reaches it today: no
+    target's `Capabilities.types` holds `TIME`, so `negotiate` refuses the tag
+    (E-CAP-003) and the writer never runs. A target that does accept `TIME` must
+    route this value through `duration_ticks` first, because as written the branch
+    would put raw nanoseconds in the file where `W-CAP-012` says the same tag "is
+    written as whole milliseconds" — and `generators/st.py::_declare` writes a
+    TIME tag's integer initial raw too, so the two artifacts would then disagree
+    about one tag with no spec sentence to arbitrate. Parked rather than fixed:
+    the routed branch would be reachable and testable only against a hand-built
+    `Capabilities` that no shipped pack has, and the price of ever adding such a
+    target is the fixture that exercises this branch plus the assertion on it.
     """
     data_type, _ = _data_type(iec)
     if isinstance(value, TimerPreset):
@@ -4398,7 +4500,7 @@ def artifact_name(project: Project) -> str:
 
 `facts.processor or None` is deliberate and is the §6 rule in one expression: `--processor ""` and `--processor` absent are the same fact — the user did not say — and both leave the attribute out.
 
-One thing the first run will name, and it is expected: `IecType`'s `element`/`length`/`type_name`/`fb_name` attribute names, which come from `ir/types.py` and are worth confirming rather than assuming. The array branch above needs no ignore comment: `isinstance(value, Sequence)` is what gives `enumerate` its argument type, and it is also what raises on an array whose value is not a sequence — narrowing it away would trade a loud check for a quiet one.
+One thing the first run will *not* name, measured rather than assumed: `IecType`'s `element`/`length`/`type_name`/`fb_name` attribute names. All four already exist in `ir/types.py` (lines 65, 66, 35 and 77), and `mypy` over the assembled fences reports nothing at all for this task's two files — so the four names are confirmed before the run rather than discovered by it. The array branch above needs no ignore comment: `isinstance(value, Sequence)` is what gives `enumerate` its argument type, and it is also what raises on an array whose value is not a sequence — narrowing it away would trade a loud check for a quiet one.
 
 - [ ] **Step 4: Run the tests, then the whole suite**
 
@@ -4545,7 +4647,7 @@ def test_the_supported_languages_are_what_the_writer_emits() -> None:
 
 `test_the_target_is_its_own_identifier_policy` asserts identity on *bound methods*, which is true only if `identifier` is assigned rather than wrapped. Two ways to be right: make `L5xTarget.identifier = staticmethod(identifier)` and `LogixDialect.name = staticmethod(identifier)` so both lookups produce the same function object, or weaken the test to compare results over a list of names. Take the second if the first reads badly — the property that matters is that the two agree, not that they are the same object.
 
-Two lines in that file are wrong on purpose and should be deleted before the run: the `ArtifactAlias` import (there is one `Artifact`, in `generators/base.py`, and `targets/base.py` re-exports nothing) and the `ArrayType`/`IEC_BOOL` import (this file never uses them). They are here to be recognised as noise, not to be kept.
+Two lines in that file are wrong on purpose and should be deleted before the run: the `ArtifactAlias` import (there is one `Artifact`, in `generators/base.py`, and it is already imported from there two lines above; `targets/base.py` re-exports that same class — it is in its `__all__` — so the alias is legal but unused, which is `F401`) and the `ArrayType`/`IEC_BOOL` import (this file never uses them). They are here to be recognised as noise, not to be kept.
 
 - [ ] **Step 2: Run it and watch it fail**
 
@@ -4888,7 +4990,9 @@ def test_routine_texts_goes_through_the_targets_dialect() -> None:
     assert iec[("Conveyor", "run")].startswith("//")
 ```
 
-Three fixes the run will name: `build_target`'s `target=` keyword is not in the signature this step's Interfaces block declares, so either add it (`target: Target | None = None`, resolving through `target_for` when it is `None`) or drop those two tests. **Add it** — it is what makes the ordering testable without a registry, and a caller who wants to hold a target already built should not have to re-resolve it by name. A target that is not the singleton is a local subclass of `L5xTarget`, with `capabilities` overridden in the class body: a class attribute is assignable, a *method* is not — `target.write = never` is `method-assign` to `mypy`, so the ordering test overrides `write` in the subclass instead and writes out its signature. And `TO_INT` in the fourth test's source: measured, `dsl/stdlib.py` exports it and `self.motor = TO_INT(self.start) > 0` compiles to `Ok` with a `Call(func='TO_INT')` in the routine's body, so it stays.
+Two things about those tests, both measured. A target that is not the singleton is a local subclass of `L5xTarget`, with `capabilities` overridden in the class body: a class attribute is assignable, a *method* is not — `target.write = never` is `method-assign` to `mypy`, so the ordering test overrides `write` in the subclass instead and writes out its signature. And `TO_INT` in the fourth test's source: measured, `dsl/stdlib.py` exports it and `self.motor = TO_INT(self.start) > 0` compiles to `Ok` with a `Call(func='TO_INT')` in the routine's body, so it stays.
+
+`target` **is** in the Interfaces block above (`target: Target | None = None`), and Step 3's fence resolves it *before* it calls `target_for`: a bare `Target` has no `.value`, so a fence that read `chosen.value` unconditionally would raise `AttributeError: 'L5xTarget' object has no attribute 'value'` for the one caller this parameter exists for, and would be a `union-attr` error to `mypy` besides.
 
 - [ ] **Step 2: Run it and watch it fail**
 
@@ -4980,10 +5084,18 @@ def build_target(
     because that is the order the user would meet them in: their own program's
     warnings, then what the controller will do differently.
     """
-    chosen = target if target is not None else target_for(target_name)
-    if isinstance(chosen, Err):
-        return chosen
-    selected = chosen.value
+    if target is not None:
+        # A caller who already holds a target passes it here, and it is a `Target`
+        # rather than a `CompileResult`: there is nothing to resolve and nothing to
+        # refuse. Reading `.value` off it — as the branch below does, where it is a
+        # `CompileResult[Target]` — raises `AttributeError` for exactly the caller
+        # this parameter exists for.
+        selected = target
+    else:
+        chosen = target_for(target_name)
+        if isinstance(chosen, Err):
+            return chosen
+        selected = chosen.value
 
     problems = negotiate(requirement_of(compiled.project), selected)
     if problems.has_errors():
@@ -5006,7 +5118,7 @@ def build_target(
 
 The dialect is passed to `emit_routine` as its fourth argument and is set nowhere else: Task 3 declares `emit_routine(project, pou, routine, dialect) -> str`, and a generator that also held a dialect attribute would have two ways to say the same thing — one of which a caller would forget. `StGenerator` keeps `emit`'s IEC default and gains no state.
 
-`target` is a keyword-only override that the Interfaces block above does not list, deliberately: without it, the two ordering tests in Step 1 would have to reach through the registry to build a target that refuses, which would make them tests of the registry rather than of the order. A caller who already holds a target should not have to re-resolve it by name.
+`target` is a keyword-only override, declared in the Interfaces block above and resolved by the branch in Step 3's fence: without it, the two ordering tests in Step 1 would have to reach through the registry to build a target that refuses, which would make them tests of the registry rather than of the order. A caller who already holds a target should not have to re-resolve it by name — and what they pass is a `Target`, not a `CompileResult`, so only the name branch has an `Err` to check or a `.value` to read.
 
 - [ ] **Step 4: Run the tests, then the whole suite**
 
@@ -5401,6 +5513,7 @@ The fix is a binding and a stub. The binding exists so the import resolves; the 
 - Create: `src/p2plc/dsl/vocabulary.pyi`
 - Modify: `src/p2plc/dsl/__init__.py`
 - Modify: `src/p2plc/__init__.py`
+- Modify: `pyproject.toml` — the `.pyi` is the vocabulary, so it needs the per-file ignore Step 4 carries
 - Test: `tests/dsl/test_vocabulary.py`
 
 **Interfaces:**
@@ -5473,7 +5586,10 @@ def test_the_stub_declares_nothing_the_tables_do_not_know() -> None:
         for node in ast.parse(STUB.read_text(encoding="utf-8")).body
         if isinstance(node, (ast.ClassDef, ast.FunctionDef))
     }
-    unknown = declared - (set(BLOCK_NAMES) | set(FUNCTION_NAMES))
+    # `_Block` is the helper base class the block classes inherit, so it is a
+    # declaration for the checker rather than a vocabulary name — measured, it is
+    # the one entry this reports without the exclusion.
+    unknown = declared - (set(BLOCK_NAMES) | set(FUNCTION_NAMES)) - {"_Block"}
     assert not unknown, f"the stub declares names the vocabulary does not have: {sorted(unknown)}"
 
 
@@ -5644,10 +5760,20 @@ and a name here that the tables do not have is worse — an editor would approve
 program this compiler rejects.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 from .types import BOOL, TIME
 from .types import INT as INT
+
+# The names `dsl/__init__.py` and `tests/dsl/test_vocabulary.py` import from this
+# module, and `__all__` itself: a `.pyi` shadows its `.py`, so what a type checker
+# sees is only what is declared here.
+__all__: list[str]
+BLOCK_NAMES: tuple[str, ...]
+FUNCTION_NAMES: tuple[str, ...]
+block: Callable[[str], type]
+function: Callable[[str], Any]
 
 class _Block:
     def __init__(self, **kwargs: Any) -> None: ...
@@ -5729,17 +5855,43 @@ def SEL(selector: BOOL, when_false: Any, when_true: Any) -> Any: ...
 
 `MIN` and `MAX` take `*values` because `STD_EXTENSIBLE` marks them extensible — the count in `STD_FUNCTIONS` is a floor, not an exact count. The `Any` returns are honest: `STD_FUNCTION_RESULTS` gives ABS, SQRT, MIN, MAX, SEL and LIMIT a result type that depends on their operands, which a stub cannot express without generics this vocabulary does not need. `TO_INT` is spelled out because it is the one conversion whose result is fixed and common enough to be worth the editor knowing.
 
-The `from .types import INT as INT` line is redundant to `from .types import BOOL, TIME` — collapse them into one import; it is written separately here only because `INT` shadows nothing and reads better on its own line. If `ruff`'s `__all__` rules complain about the missing `__all__` in a stub, add the two names rather than suppressing.
+The `from .types import INT as INT` line is redundant to `from .types import BOOL, TIME` — collapse them into one import; it is written separately here only because `INT` shadows nothing and reads better on its own line.
+
+**Three things about this stub, all measured on the fence above.**
+
+First, the five declarations the fence now carries — `__all__`, `BLOCK_NAMES`, `FUNCTION_NAMES`, `block` and `function`. They are not padding: a `.pyi` shadows its `.py`, so a type checker sees only what is declared here. Measured, without the four name declarations `tests/dsl/test_vocabulary.py:15`'s import is **4 `attr-defined` errors**, and without `__all__` Step 5's loop is **2 more** (`Module has no attribute "__all__"` at `dsl/__init__.py`, once for `for _name in _vocabulary.__all__` and once for the concatenation) — adding all five took a 29-error run to 23, and the two `__all__` errors were the last dsl-related ones.
+
+Second, `_Block` is a helper base class rather than a vocabulary name, so the test that walks the stub's declarations excludes it by name — measured, it is the one entry that is otherwise "declared and not in the tables".
+
+Third, the ignore **in `pyproject.toml`, not here**: this file cannot pass `uv run ruff check .` as it stands. Measured on the fence above, the project's `select` and the existing per-file-ignores give **14 errors — 12 × `N802` (`TO_INT`, `ABS`, `MIN`, `SEL`, …) and 2 × `N801` (`R_TRIG`, `F_TRIG`)** — and the existing glob (`"src/p2plc/dsl/*.py" = ["N802"]`) does not match a `.pyi`. Renaming is not available (these are the names a user writes) and 14 inline `# noqa`s are worse than one documented ignore, so add a **second entry directly after the DSL line at `pyproject.toml:49`**, above the `sim` one, in the same voice as its neighbours — and do **not** widen the existing glob to `*.py*`:
+
+```toml
+# The stub is the same vocabulary seen by a type checker, so the rule that does not
+# apply to the module does not apply to its declarations either: N801/N802 would have
+# it rename TON, CTU and R_TRIG, which are the names a user writes.
+"src/p2plc/dsl/vocabulary.pyi" = ["N801", "N802"]
+```
+
+Measured: with that entry the fence reports `All checks passed!`; without it, the 14 errors above. This is why `pyproject.toml` is in this task's Files list.
 
 - [ ] **Step 5: Wire the exports**
 
-In `src/p2plc/dsl/__init__.py`, export the vocabulary alongside the tables:
+In `src/p2plc/dsl/__init__.py`, export the vocabulary alongside the tables — and export *every* name in it, not only the two tables' names: `p2plc/__init__.py` below copies `dsl.__all__`, so a name that is not in it is a name `from p2plc import TON` cannot resolve. `vocabulary.__all__` stays the single list:
 
 ```python
-from .vocabulary import BLOCK_NAMES, FUNCTION_NAMES
+from . import vocabulary as _vocabulary
+
+# The names themselves, bound here too, so that `dsl.__all__` is the whole list a
+# reader can import from either module. The loop is what keeps the tables the one
+# definition: a name added to `FB_PARAMS` appears in both without a second edit.
+for _name in _vocabulary.__all__:
+    globals()[_name] = getattr(_vocabulary, _name)
+__all__ = [*__all__, *_vocabulary.__all__]
 ```
 
-and add `"BLOCK_NAMES"` and `"FUNCTION_NAMES"` to `__all__`. Then **correct the module docstring**, which currently says the opposite:
+Measured, because the difference is the whole of this step: exporting only `BLOCK_NAMES`/`FUNCTION_NAMES` leaves `dsl.__all__` at 42 names and `from p2plc import TON` an `ImportError` for every one of the 22 vocabulary names — which is what `test_the_public_package_exports_the_vocabulary` exists to catch. With the loop above, `dsl.__all__` is 64 names and all 22 resolve.
+
+Then **correct the module docstring**, which currently says the opposite:
 
 > the block and function names are table entries here rather than Python names, so `from p2plc.dsl import TON` is an `ImportError` too, and they exist only inside a program's source, where the frontend reads them syntactically.
 
