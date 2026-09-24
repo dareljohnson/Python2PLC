@@ -428,7 +428,7 @@ def compile_or_report(source: Path) -> Compiled | None:
     return result.value
 ```
 
-and its two callers change from `project = compile_or_report(source)` to `compiled = compile_or_report(source)` / `if compiled is None:` / `project = compiled.project`. `tests/golden/harness.py`'s `compile_case` returns `result.value.project`.
+and its **three** callers — `src/p2plc/cli/main.py:336`, `:360` and `:414`, all three with the identical shape `project = compile_or_report(source)` / `if project is None:` / `raise typer.Exit(EXIT_USER_ERROR)` — change to `compiled = compile_or_report(source)` / `if compiled is None:` / then `project = compiled.project`. `tests/golden/harness.py`'s `compile_case` returns `result.value.project`.
 
 - [ ] **Step 5: Run the whole suite**
 
