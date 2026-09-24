@@ -58,6 +58,53 @@ database to the ASCII CSV format", and "Binary File import/export into N Data Fi
 `.L5X`.** Choosing `All Files (*.*)` in its Open dialog would let a user select one, and it would be
 refused with the rejection string above — the format is not parseable by this product.
 
+## O2 — what CCW does with an `.L5X`: HMI tag import, nothing else
+
+Measured from the CCW 23.00.00 media without installing it. The payload is
+`C:\RA\23.00.00-CCW-INT-Std-DVD\23.00.00-CCW\Setup\CCW\CCWCore.cab`; one of its members,
+`ccw.cab1`, holds exactly one file, `CCW.mshc` (32,523,138 bytes, dated **2018-12-12**) — the compiled
+help. Unpacked, it yields **3002 help pages**, of which exactly **two** mention `.l5x` (five other
+matches are chance byte sequences inside PNG/JPG files, the same false-positive class as the
+"`L5X` inside `ccw.cab1`" hit, which proved to be compressed bytes with `dr416w` either side rather
+than the filename my first reading assumed).
+
+Both pages are about a **PanelView 800** terminal, not controller logic:
+
+> **Import tags from a controller** — You can import tags from a CompactLogix 5370 or Micro800
+> controller into your PanelView800 application. … To import tags from a CompactLogix 5370
+> controller: The tags are imported from a CompactLogix 5370 controller in a Logix Designer project
+> file. In the Tag Editor tab, click the Import button. In the submenu, select CompactLogix 5370. …
+> Select a file with the extension ".l5x", then click Open. … An error message appears if one of the
+> following conditions is true: The file does not have the extension ".l5x". The file is damaged. The
+> file is from a non-supported version of Logix Designer. The file is a non-supported Logix Designer
+> project type.
+>
+> **Assign tags from a CompactLogix 5370 controller** — Under Communication settings in the Settings
+> tab, click the ellipses (…) button for Offline File Path. Select a file with the ".l5x" extension,
+> then click OK. … (same four error conditions)
+
+The Micro800 half of that first page imports tags from "the same project file as your PanelView800
+terminal" — that is, from the CCW project, not from an `.L5X`.
+
+**Answer: CCW's L5X support is HMI tag import, and it does not carry controller routine content.** So
+CCW cannot validate a generated `.L5X` that contains Micro800 or Logix 5000 logic. What it can do is
+narrower and still worth knowing: its PanelView 800 tag import reads the **tag table** out of an
+`.L5X`, checks the file's extension, integrity, Logix Designer version and project type, and reports
+per-tag results — a partial end-to-end oracle for the `<Tags>` part of a generated file. Note it says
+"CompactLogix 5370" specifically; whether it accepts a Logix 5000 controller's tag table is
+**untested** and only an install can settle it.
+
+Two provenance caveats: this help blob is dated 2018-12-12 and so is older than the 23.00.00 media it
+ships in — the installed product's help may say more — and, as with every claim here, none of this was
+observed by running CCW.
+
+**Also measured, and relevant to the CCW/Micro800 target beyond L5X:** CCW's logic engine is
+**ISaGRAF** — 587 files in the payload carry that name (`isagraf.isagraf5.dll`, `isagraf.acf.dll`,
+`isagraf.acf.vsx.dll`, `plci.exe`, plus the `dci`/`dbr`/`ddb`/`dxml` family). CCW's own schema registry
+(`validationschemaconf`) lists four XSDs, all internal to it (module profiles, package manifests,
+config data, XAML resources) — so a CCW/Micro800 backend is a target on ISaGRAF's model, not on
+Logix's, and its native interchange is not L5X.
+
 ## O4 — is a generated `.L5X` verifiable here? Not with what is installed
 
 No `.L5X` file and no `.XSD` schema exists anywhere under `C:\Program Files (x86)\Rockwell
@@ -118,8 +165,13 @@ in a DINT). Studio 5000 is not installed, so nothing above asserts it.
    documented ASCII export is the database, not the logic. An `.RSS` writer would be reverse
    engineering, which the project's design decisions do not authorize. O1's realistic answers are
    therefore "ASCII symbol database only" or "not a program-export target".
-2. **O4 needs a decision that only the user can make** — install CCW from `C:\RA`, install Studio
-   5000 with activation, or accept schema-level validation of generated L5X and no product proof.
+2. **O4 is now the only route to routine-level proof, and O2 has narrowed what CCW can offer.** CCW's
+   L5X support is HMI tag import (O2 above), so installing it cannot validate generated controller
+   logic — it can only exercise the tag table, for a CompactLogix 5370 project type, which is a partial
+   oracle worth having and not the one this project needs. Routine-level proof therefore requires
+   Studio 5000 with FactoryTalk activation, or the installed SDK with a Logix Designer session. Until
+   one of those exists, a generated `.L5X` rests on the manual, on structural tests, and on the
+   simulator as the behavioural oracle — and every claim about it should say so.
 3. **O3 stays open.** No schema exists on the machine to target, but the SDK's
    `L5XContentNotSupportedNoVersion` establishes that L5X content is version-bearing: a generated
    file that declares no software revision is a specific, named failure mode. What the vendor's own
@@ -135,3 +187,10 @@ anyway is that three independent sources agree — the dialog filters, the 814 h
 registry — and that the product's own rejection message names the formats it does accept. The
 MicroLogix time-base conclusion rests on the vendor's instruction help, which is the same document
 its own users read.
+
+The O2 conclusion rests on a similar agreement, plus one lesson this survey learned the hard way: a
+string match inside compressed data is not evidence of anything. The scan that found "`L5X`" in
+`ccw.cab1` looked like a filename because CAB headers store names uncompressed — but the bytes turned
+out to be raw compressed payload (`dr416w` either side), and the cab's actual member list contains no
+such name. The two real help pages were found by extracting and decompressing first, then searching
+text. Five of the seven "matches" in the extracted help were the same false positive in image files.

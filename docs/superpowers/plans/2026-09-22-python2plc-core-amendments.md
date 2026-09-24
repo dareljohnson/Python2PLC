@@ -367,10 +367,18 @@ with the evidence each claim rests on, is `docs/rockwell-tooling-survey.md`. In 
 - **RSLogix Micro does not open an `.L5X`.** Its Open filter is `*.RSS;*.ACH;*.SLC`, its rejection
   string is "Not a valid RSLogix 500 file format!", and `*.L5X`/`*.L5K` appear in none of its binaries
   in either encoding and in none of its 814 help pages.
+- **CCW's L5X support is HMI tag import, not controller logic.** Measured from its own media without
+  installing it: of the 3002 help pages in `CCW.mshc`, exactly two mention `.l5x`, and both import
+  tags into a **PanelView 800** terminal from a CompactLogix 5370 Logix Designer project file. So CCW
+  cannot validate generated routine content; the tag table it does read is a partial oracle. Its logic
+  engine is **ISaGRAF**, not Logix — relevant to the CCW/Micro800 target whenever that is planned.
 - **A generated `.L5X` cannot be validated on this machine.** The Studio 5000 IDE and CCW are both
   uninstalled (CCW's media only sits in `C:\RA`), the installed Logix Designer SDK requires a running
   Logix Designer plus FactoryTalk activation, and no `.L5X` or `.XSD` exists anywhere to compare a
-  generated file against.
+  generated file against. With O2 answered, routine-level proof requires Studio 5000.
 
-The third of those is a decision for the user rather than for cycle 2: install CCW from `C:\RA`,
-install Studio 5000 with activation, or accept schema-level validation with no product proof.
+The last of those is a decision for the user rather than for cycle 2, and O2 has narrowed it: because
+CCW reads `.L5X` only for PanelView 800 tag import, installing it would buy a tag-table check and
+nothing about generated logic. So the real options are Studio 5000 with FactoryTalk activation, or
+accepting that a generated `.L5X` rests on the manual, structural tests and the simulator until such a
+product is available.
