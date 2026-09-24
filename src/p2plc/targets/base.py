@@ -61,6 +61,21 @@ class Capabilities:
     time_limit_ns: int | None
 
 
+def quantize(ns: int, base_ns: int) -> int:
+    """``ns`` rounded to the nearest multiple of ``base_ns``, ties away from zero.
+
+    Ties away from zero rather than to even, because this number is a *preset*
+    somebody chose: 2.5 ms on a 1 ms base becomes 3 ms, which is the value a PLC
+    programmer expects and the value that keeps a timer's stated intent visible.
+
+    A base of zero or one is the identity, and is how a target says "no rounding".
+    """
+    if base_ns <= 1:
+        return ns
+    magnitude = (abs(ns) + base_ns // 2) // base_ns
+    return -magnitude if ns < 0 else magnitude
+
+
 @dataclass(frozen=True, slots=True)
 class ControllerFacts:
     """What only the user knows about the controller the file is for.
@@ -115,4 +130,4 @@ class Target(Protocol):
 # `Artifact` is here because `Target.write` returns one and a target's own test
 # imports it from this module: `no_implicit_reexport` is on, so a name another
 # module imports from here has to be listed rather than merely bound.
-__all__ = ["Artifact", "Capabilities", "ControllerFacts", "IoModel", "Target"]
+__all__ = ["Artifact", "Capabilities", "ControllerFacts", "IoModel", "Target", "quantize"]
