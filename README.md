@@ -70,7 +70,10 @@ the output to the tags you care about.
 | `uv run p2plc sim SOURCE [-n SCANS] [--scan-ms MS] [--set NAME=VALUE] [--watch TAG] [--trace]` | Run the program in the soft PLC |
 
 ```bash
-# Write a Rockwell Studio 5000 project instead of an IEC file
+# Write a Rockwell Studio 5000 project instead of an IEC file.
+# The quick start's program uses R_TRIG and CTU, which this target refuses for
+# now — run `p2plc targets` to see the constructs it can spell. The line below
+# is the command's shape; on a program it accepts it writes the project.
 uv run p2plc build conveyor.py --target l5x --processor 1769-L33ER
 
 # See which controller targets this build can write, and what they refuse
@@ -107,7 +110,7 @@ The build is deliberately narrow, and this list is what it does not do:
   Function Chart and Instruction List are cycle 3.
 - **`.L5X` for Studio 5000 only, and only for what that target can spell.**
   `build --target l5x` writes a Rockwell Studio 5000 project, and `p2plc targets`
-  lists exactly what that target refuses: a construct the pack cannot express
+  lists the constructs that target cannot spell: one the pack cannot express
   (most timers, counters, edge blocks and conversion functions, for now) is
   refused with a reason rather than guessed at. The CCW/Micro800 and MicroLogix
   targets are not here yet, and the format study says which language/target
