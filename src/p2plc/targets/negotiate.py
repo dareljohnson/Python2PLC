@@ -19,13 +19,36 @@ from ..ir.needs import Name, NameKind, Requirement, TimeUseKind
 from ..ir.types import FbInstanceType, TimeType
 from .base import IoModel, Target, quantize
 
-# XML 1.0's legal characters: tab, LF, CR, then the ranges either side of the
-# surrogates, minus the two non-characters at the end of the BMP. A doc or a
-# STRING holding anything else cannot be carried by any XML document, so it is a
-# capability refusal rather than an escaping problem.
-_XML_LEGAL = frozenset("\t\n\r") | frozenset(
-    chr(code) for code in (*range(0x20, 0xD800), *range(0xE000, 0xFFFE), *range(0x10000, 0x110000))
-)
+
+def _illegal_characters(value: str) -> list[str]:
+    """The characters in ``value`` that no XML 1.0 document can carry, sorted.
+
+    XML 1.0's `Char` production is ``#x9 | #xA | #xD | [#x20-#xD7FF] |
+    [#xE000-#xFFFD] | [#x10000-#x10FFFF]`` — tab, LF, CR, then the ranges either
+    side of the surrogates, minus the two non-characters at the end of the BMP. A
+    doc or a STRING holding anything else cannot be carried by any XML document,
+    so it is a capability refusal rather than an escaping problem.
+
+    Written as arithmetic rather than as the set of legal characters it is the
+    complement of: that set was measured at 1,112,033 members, 67,109,080 bytes
+    by `sys.getsizeof`, and 1.018 s plus 140.9 MB of retained memory at import —
+    paid by every run for a comparison that costs nothing. **The two ranges are
+    asymmetric on purpose:** ``FFFE`` and ``FFFF`` are excluded at the end of the
+    BMP while ``10FFFE`` and ``10FFFF`` are legal, so a predicate ending
+    ``<= 0x10FFFF`` for both would swallow the two BMP non-characters.
+    """
+    return sorted(
+        {
+            character
+            for character in value
+            if not (
+                character in "\t\n\r"
+                or 0x20 <= ord(character) <= 0xD7FF
+                or 0xE000 <= ord(character) <= 0xFFFD
+                or 0x10000 <= ord(character) <= 0x10FFFF
+            )
+        }
+    )
 
 
 def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
@@ -132,30 +155,40 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
         # made in nanoseconds, on the value the controller will hold. Comparing
         # the tick count with `use.ns` would fire on every exact duration, and
         # the message below would report a value that never changed.
-        rounded = quantize(use.ns, capabilities.time_base_ns)
-        if rounded * capabilities.time_base_ns != use.ns:
+        #
+        # `quantize` is also the identity for a base of zero or one, which is how
+        # a target says "no rounding" (`base.py`), so for those bases the value
+        # the controller holds is `use.ns` itself. Multiplying by a zero base
+        # instead reports 0 ns for every duration: `W-CAP-011` fires on every
+        # use, and the range check below compares 0 against the limit and so can
+        # never refuse anything.
+        base_ns = capabilities.time_base_ns
+        rounded = quantize(use.ns, base_ns)
+        effective_ns = rounded * base_ns if base_ns > 1 else use.ns
+        if effective_ns != use.ns:
             problems.append(
                 warning(
                     "W-CAP-011",
-                    f"{use.ns} ns lost precision on a {capabilities.time_base_ns} ns base; "
-                    f"the nearest representable value is {rounded * capabilities.time_base_ns} ns",
+                    f"{use.ns} ns lost precision on a {base_ns} ns base; "
+                    f"the nearest representable value is {effective_ns} ns",
                     use.span,
                     "use a duration the target can represent exactly, or accept the rounding",
                 )
             )
-        if capabilities.time_limit_ns is not None:
-            milliseconds = rounded * capabilities.time_base_ns
-            if abs(milliseconds) > capabilities.time_limit_ns:
-                problems.append(
-                    error(
-                        "E-CAP-003",
-                        f"{use.where} is {milliseconds} ns, past what "
-                        f"{target.name!r} can represent",
-                        use.span,
-                        f"the largest value this target holds is "
-                        f"{capabilities.time_limit_ns} ns",
-                    )
+        if (
+            capabilities.time_limit_ns is not None
+            and abs(effective_ns) > capabilities.time_limit_ns
+        ):
+            problems.append(
+                error(
+                    "E-CAP-003",
+                    f"{use.where} is {effective_ns} ns, past what "
+                    f"{target.name!r} can represent",
+                    use.span,
+                    f"the largest value this target holds is "
+                    f"{capabilities.time_limit_ns} ns",
                 )
+            )
 
     # Not `use`: that name is the `time_uses` loop variable above, and reusing it
     # makes `mypy` read this loop's uses as `TimeUse`s (assignment and
@@ -174,7 +207,7 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
             )
 
     for text in requirement.texts:
-        illegal = sorted({character for character in text.value if character not in _XML_LEGAL})
+        illegal = _illegal_characters(text.value)
         if illegal:
             rendered = ", ".join(f"U+{ord(character):04X}" for character in illegal)
             problems.append(

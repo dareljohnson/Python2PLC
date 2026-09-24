@@ -203,6 +203,25 @@ def test_e_cap_003_for_a_duration_past_the_targets_range() -> None:
     assert "E-CAP-003" in codes(target)
 
 
+def test_a_zero_time_base_rounds_nothing_and_still_range_checks() -> None:
+    """`base.py` documents a base of zero as the identity — "how a target says
+    'no rounding'" — so it must not be read as a base that rounds every duration
+    to 0 ns.
+
+    Measured at `a13f670`, before the fix: this target warned on *every* time use
+    (`rounded * 0` is 0, which differs from every nonzero duration) and could not
+    refuse the overrun at all (`0` is inside any limit). Both assertions below
+    fail there, and the second one is the false acceptance.
+    """
+    target = a_target(
+        time_base_ns=0,
+        time_limit_ns=1_000_000_000,  # one second; the program asks for five
+    )
+    diagnostics = negotiate(NEED, target)
+    assert [d.code for d in diagnostics.errors] == ["E-CAP-003"]
+    assert not diagnostics.warnings
+
+
 def test_e_cap_003_for_a_literal_the_target_cannot_spell() -> None:
     target = a_target(unspellable_literals=frozenset({LiteralKind.BOOL}))
     diagnostics = negotiate(NEED, target)
@@ -219,6 +238,32 @@ def test_e_cap_003_for_text_xml_cannot_carry() -> None:
     represent it at all, so no document any writer could produce will hold it."""
     hostile = replace(NEED, texts=(*NEED.texts, Text("a\x07b", "Conveyor", None)))
     assert "E-CAP-003" in [d.code for d in negotiate(hostile, capable_target()).items]
+
+
+def test_the_xml_character_class_is_xml_1_0s_and_nothing_wider() -> None:
+    """Every edge of XML 1.0's `Char` production, which is the claim the writer's
+    text check makes.
+
+    The two ends are asymmetric on purpose: ``FFFE`` and ``FFFF`` are excluded at
+    the end of the BMP while ``10FFFE`` and ``10FFFF`` are legal. A predicate
+    written `0xE000 <= ord(c) <= 0x10FFFF` would swallow the two BMP
+    non-characters and emit a document Studio 5000 cannot read; these cases are
+    what catch that.
+
+    Only the text under test is present, so a legal character leaving no
+    diagnostic is a fact about this character class and not about some other
+    text the program carries.
+    """
+    legal = ("\t", "\n", "\r", "\x20", "퟿", "", "�", "\U00010000", "\U0010ffff")
+    illegal = ("\x00", "\x1f", "\ud800", "\udfff", "￾", "￿")
+    for character in legal:
+        alone = replace(NEED, texts=(Text(f"a{character}b", "Conveyor", None),))
+        codes = [d.code for d in negotiate(alone, capable_target()).items]
+        assert "E-CAP-003" not in codes, repr(character)
+    for character in illegal:
+        alone = replace(NEED, texts=(Text(f"a{character}b", "Conveyor", None),))
+        codes = [d.code for d in negotiate(alone, capable_target()).items]
+        assert "E-CAP-003" in codes, repr(character)
 
 
 def test_w_cap_011_when_a_duration_loses_precision() -> None:
