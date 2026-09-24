@@ -2,16 +2,18 @@
 
 This module defines names. It performs no translation, and the frontend never
 executes it: everything here exists so the vocabulary has one definition, and so
-the names resolve for an editor or ``mypy`` reading this module.
+the names resolve.
 
 A program's ``from p2plc import BOOL`` line is *parsed* by the frontend, never
 imported by Python: the frontend reads a program's import syntactically, so that a
 PLC-Python file is a description of a program rather than a program with
 controller side effects. The names resolve all the same — the types, the
 constructors, the decorators and the languages, and the block and function names
-that ``vocabulary.py`` binds so that a reader can resolve them. None of them
-executes: the vocabulary's blocks and functions raise if they are called, and the
-tables in ``stdlib.py`` remain the single definition the frontend checks against.
+that ``vocabulary.py`` binds. For a type checker those block and function names are
+declared in ``vocabulary.pyi``, which it reads for ``p2plc.dsl.vocabulary``; the
+loop below is a loop, and no checker follows one. None of them executes: the
+vocabulary's blocks and functions raise if they are called, and the tables in
+``stdlib.py`` remain the single definition the frontend checks against.
 """
 
 from . import vocabulary as _vocabulary

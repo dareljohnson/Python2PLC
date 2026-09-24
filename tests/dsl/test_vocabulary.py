@@ -244,9 +244,12 @@ def test_marker_decorators_record_their_keyword_arguments() -> None:
 # The vocabulary's Python names: every one bound, and the stub agreeing.
 #
 # Two claims, and they are different claims. The runtime binding is what makes
-# `from p2plc import TON` resolve at all. The stub is what makes an editor check
-# `jam(IN=x)` and reject `jam(NOPE=x)` — and a stub that drifted from the tables
-# would be worse than none, because it would be confidently wrong.
+# `from p2plc import TON` resolve. The stub is what a type checker reads, and it
+# reads it for `p2plc.dsl.vocabulary` only — a checker does not follow the binding
+# loops above it, and it does not check a block's parameters, which is why the
+# tests below hold the names and the declared types rather than a call's arguments.
+# A stub that drifted from the tables would be worse than none, because it would be
+# confidently wrong.
 
 STUB = Path(__file__).resolve().parents[2] / "src" / "p2plc" / "dsl" / "vocabulary.pyi"
 
@@ -301,9 +304,34 @@ def test_a_block_s_class_carries_every_input_and_member() -> None:
     must exist with the types `FB_PARAM_TYPES` and `FB_MEMBERS` give them."""
     for name in BLOCK_NAMES:
         cls = block(name)
-        declared = getattr(cls, "__annotations__", {})
-        expected = set(stdlib.FB_PARAMS[name])
-        assert expected <= set(declared), (name, expected - set(declared))
+        declared = dict(getattr(cls, "__annotations__", {}))
+        tables = {**FB_PARAM_TYPES[name], **FB_MEMBERS[name]}
+        expected = {parameter: tables[parameter] for parameter in FB_PARAMS[name]}
+        assert declared == expected, f"{name}: {declared} != {expected}"
+
+
+def test_the_stub_s_block_annotations_spell_the_tables_types() -> None:
+    """The drift guard the comment above describes, from the stub's side: every
+    annotation it declares for a block is compared against the *name* the tables'
+    type carries, so `PT: BOOL` where the table says TIME fails here rather than
+    being believed by an editor. Both directions, so an invented member or an
+    omitted one is the same failure. Blocks only: a standard function's signature
+    has arities and not parameter types in the tables, so there is nothing to
+    compare it against."""
+    declared: dict[str, dict[str, str]] = {}
+    for node in ast.parse(STUB.read_text(encoding="utf-8")).body:
+        if not isinstance(node, ast.ClassDef) or node.name not in BLOCK_NAMES:
+            continue
+        members: dict[str, str] = {}
+        for statement in node.body:
+            if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
+                members[statement.target.id] = ast.unparse(statement.annotation)
+        declared[node.name] = members
+
+    for name in BLOCK_NAMES:
+        expected = {parameter: iec.name for parameter, iec in FB_PARAM_TYPES[name].items()}
+        expected.update({member: iec.name for member, iec in FB_MEMBERS[name].items()})
+        assert declared.get(name) == expected, f"{name}: {declared.get(name)} != {expected}"
 
 
 def test_a_block_s_class_refuses_to_be_constructed() -> None:

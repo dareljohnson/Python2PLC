@@ -3,8 +3,10 @@
 A program written in this project's dialect begins ``from p2plc import ...``. That
 line is parsed by the frontend and never executed by Python, so that a PLC-Python
 file is a *description* of a program rather than a Python program with controller
-side effects. Re-exporting the vocabulary here is what lets an editor and ``mypy``
-read the same line the compiler does.
+side effects. The names are bound here so that the line resolves, and declared for
+a type checker in ``dsl/vocabulary.pyi``: a checker reads that stub for
+``p2plc.dsl.vocabulary``, and cannot follow the binding loop below, so an editor
+resolves ``from p2plc.dsl.vocabulary import TON`` rather than this spelling.
 """
 
 from . import dsl as _dsl
