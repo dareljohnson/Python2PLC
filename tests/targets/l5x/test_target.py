@@ -1,9 +1,10 @@
-"""The target, assembled — and the two cross-checks between its three files.
+"""The target, assembled — and the claims that belong to none of its three files.
 
 Each of the three files has its own tests. This one exists for the claims that
-belong to none of them: that `L5X` is what the registry holds, that `write`
-returns the artifact `negotiate` has already approved, and that the dialect's
-member names and the writer's structure members are the same members.
+belong to none of them: that `L5X` is what the registry holds, and that `write`
+returns the artifact `negotiate` has already approved. The tie between the
+dialect's member names and the writer's structure members is not checked here:
+`MEMBERS` is empty, so no assertion exercises it until a row exists.
 """
 
 from p2plc.diagnostics import Ok
