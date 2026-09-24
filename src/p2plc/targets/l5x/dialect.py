@@ -114,9 +114,18 @@ def _escape(text: str) -> str:
     return (row 6, `$R`) and a tabulator (row 7, `$T`).
 
     Row 3 (`$L` or `$I`, "line feed") is the table's other end-of-line spelling
-    and no branch uses it: `\\n` is written as row 4's `$N`, the spelling the tip
-    under the table calls the implementation-independent way to define the end of
-    a line.
+    and no branch uses it: U+000A is written as row 4's `$N`, the spelling the
+    tip under the table calls the implementation-independent way to define the
+    end of a line. That is a **documented limitation** rather than a settled
+    mapping, and it is recorded here rather than left to be rediscovered: which
+    of the two rows a controller resolves U+000A to is unmeasured, and the
+    sources in hand cannot settle it. The real exported file (test.L5X, E2)
+    carries no `$` escape sequence anywhere, no STRING-typed `DataValueMember`
+    and no comment of either form; its routines are RLL and its `DataValueMember`
+    types are BOOL, DINT, INT, REAL and SINT. `$L` is no better evidenced than
+    `$N`, and it is the row the page names "line feed" rather than "newline",
+    which is the character U+000A is; if a later artifact shows a Logix string
+    holding a line ending, this is the one branch to revisit.
 
     Anything else below `0x20`, and `0x7F`, takes the page's other rule for "a
     character representation with '$' and two hexadecimal characters" (`'$0A'`,
@@ -256,7 +265,10 @@ CONVERSIONS: Mapping[str, Spelling] = {
 # supplies the two quotes and nothing else; what goes between them is `_escape`'s
 # business, applied by `literal` before the value reaches this row, so the escape
 # rule lives in one named place and the row stays the shape of a literal rather
-# than an escape table in a format string.
+# than an escape table in a format string. One branch of that table is a
+# documented limitation rather than a settled mapping — U+000A to `$N` rather
+# than row 3's `$L`/`$I` — and `_escape`'s docstring records the measurement it
+# rests on, because it is the one row of PM007 p.13 this project cannot settle.
 LITERALS: Mapping[LiteralKind, Spelling] = {
     LiteralKind.BOOL: Spelling("{value}", "PM007 pp.14,16; RM014D p.298"),
     LiteralKind.NUMBER: Spelling("{value}", "PM007 pp.13-14"),
@@ -274,16 +286,28 @@ LITERALS: Mapping[LiteralKind, Spelling] = {
 # end of a line of structured text, within a line of structured text, that spans
 # more than one line" (PM007 p.33, whose examples show `//` both heading a line
 # and trailing one; the components table's comment row on p.10 gives the three
-# forms). The `//` form is the one this row spells, because it is the form the
-# generator wants: a note at the end of a statement's own line.
+# forms). Two of them are spelled here rather than one, because the choice is the
+# *text's*: `//` is what this pack wants wherever it fits — a note at the end of a
+# statement's own line — and p.33's table offers it for the single-line and
+# end-of-line cases only, while the comment "that spans more than one line" is
+# offered the two block forms and nothing else. The spanning text therefore takes
+# `(* … *)`, the form p.33's own example prints across two lines ("Controls the
+# speed of the recirculation pump. The speed / depends on the temperature in the
+# tank."). `comment` chooses between the two, and its docstring is the one place
+# that choice is explained.
 #
-# The row cannot carry every text, and that is the one residue to record rather
-# than fix: `//` runs to the end of its line, so a text containing a newline —
-# `st.py` passes a routine's or a tag's docstring to `comment`, and a docstring is
-# free to span lines — would emit a second line of raw text into the routine body.
-# `(* … *)` is equally settled at the same row and can span lines, so the form is
-# available if the `.L5X` writer decides to emit multi-line docs (Task 13).
+# This note used to call the multi-line case a residue to record rather than fix,
+# belonging to "(Task 13)". That pointer was wrong: Task 13 is the command line,
+# and the `.L5X` writer's `<Description>` element carries routine docs as CDATA
+# rather than through this method, so no later task was ever going to reach it. It
+# was a defect of the same class as the string escape, and it is fixed here.
 COMMENT = Spelling("// {text}", "PM007 p.10, p.33")
+
+# The same row's other form, and the only one it offers for a text that spans
+# more than one line. Exported beside `COMMENT` so a caller that already knows its
+# text spans lines can ask for it by name; `comment` picks between the two by the
+# text it is handed.
+COMMENT_BLOCK = Spelling("(* {text} *)", "PM007 p.10, p.33")
 
 # The blocks in `FB_PARAMS` that take a time preset. Written here rather than read
 # from `dsl/stdlib.py`, because that table records each block's parameters but not
@@ -412,7 +436,30 @@ class LogixDialect:
         return f"{instance}.{self._spell(self._lookup(MEMBERS, fb_name), member)}"
 
     def comment(self, text: str) -> str:
-        """A comment."""
+        """A note in a routine body, in a form that can carry the text.
+
+        A text on one line keeps `//`, the form this pack wants wherever it fits:
+        a note at the end of a statement's own line, which is what `st.py` hands
+        over — a routine's heading and a tag's doc. A text that spans lines cannot
+        use it, because `//` runs to the end of its line, so everything after the
+        first newline would land in the routine body as *code*. That is silent, and
+        it is the reason this is a choice rather than a lookup: PM007 p.33's table
+        offers `//` for the single-line and end-of-line cases and, for a comment
+        "that spans more than one line", offers only the block forms, so a
+        multi-line text takes `(* … *)` — the form the same page prints across two
+        lines in its own example.
+
+        The block form has a hazard of its own: the text's own `(*` or `*)` would
+        close the comment early and leave the rest of the text as code after it,
+        so both are spaced apart (`( *`, `* )`). That is the rule the IEC dialect
+        applies in `generators/dialect.py`, written here rather than imported
+        because this pack has no import edge into the generator and must not grow
+        one. A `//` in the text needs no escaping in either form: inside a line
+        comment it is inert, and inside a block comment it is inert too.
+        """
+        if "\n" in text or "\r" in text:
+            safe = text.replace("(*", "( *").replace("*)", "* )")
+            return COMMENT_BLOCK.text.format(text=safe)
         return COMMENT.text.format(text=text)
 
     @staticmethod

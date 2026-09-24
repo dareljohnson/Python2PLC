@@ -18,6 +18,7 @@ from p2plc.targets.base import quantize
 from p2plc.targets.l5x.capabilities import CAPABILITIES, REFUSALS, identifier
 from p2plc.targets.l5x.dialect import (
     COMMENT,
+    COMMENT_BLOCK,
     CONVERSIONS,
     DURATION,
     INVOCATIONS,
@@ -246,6 +247,48 @@ def test_the_dialect_names_a_tag_exactly_as_the_target_does() -> None:
 
 def test_the_comment_form_places_the_text() -> None:
     assert LOGIX.comment("why") == COMMENT.text.format(text="why")
+
+
+def test_a_comment_of_one_line_keeps_the_line_form() -> None:
+    """`//` is the form this pack wants wherever it fits — a note at the end of a
+    statement's own line — so a one-line text must not drift to the block form as
+    a side effect of that form existing."""
+    assert LOGIX.comment("why") == "// why"
+
+
+def test_a_comment_that_spans_lines_uses_the_block_form() -> None:
+    """`//` runs to the end of its line, so a text spanning lines in that form
+    would put everything after its first newline into the routine body as code.
+    The newline has to fall *inside* the comment, which is what the exact
+    rendering below pins; the carriage-return line ending is the same branch,
+    since a text is split by either."""
+    assert LOGIX.comment("first\nsecond") == "(* first\nsecond *)"
+    assert LOGIX.comment("first\rsecond") == "(* first\rsecond *)"
+
+
+def test_a_block_comment_cannot_be_closed_by_the_text_it_carries() -> None:
+    """A text holding `*)` would end the comment early and leave the rest of the
+    text as code after it, so the pair is spaced apart. A `//` needs no such
+    treatment in either form. This is the whole reason the block form is not a
+    bare substitution of the text into the braces."""
+    assert LOGIX.comment("stop *) here\nsecond") == "(* stop * ) here\nsecond *)"
+
+
+def test_a_slash_slash_in_the_text_is_not_escaped_in_either_form() -> None:
+    """Inside a block comment `//` is inert, and inside a line comment it is inert
+    too — the comment is already running to the end of its line — so escaping it
+    would change the text for nothing."""
+    assert LOGIX.comment("see // the notes") == "// see // the notes"
+    assert LOGIX.comment("see // the notes\nand more") == "(* see // the notes\nand more *)"
+
+
+def test_the_single_line_comment_row_cannot_drift() -> None:
+    """`COMMENT` is the row the tests above and later tasks cite by name, so its
+    meaning has to survive a second form arriving beside it: the text stays the
+    `//` form it was, and both forms keep the one citation they were read from
+    rather than the block form acquiring evidence of its own."""
+    assert (COMMENT.text, COMMENT.source) == ("// {text}", "PM007 p.10, p.33")
+    assert COMMENT_BLOCK.source == COMMENT.source
 
 
 @pytest.mark.parametrize(
