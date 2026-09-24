@@ -454,7 +454,7 @@ Spec §4 and departure 1. This task carries the whole regression risk of the cyc
 **Files:**
 - Create: `src/p2plc/generators/dialect.py`
 - Modify: `src/p2plc/generators/st.py`
-- Modify: `tests/generators/test_st.py` (the `format_time` import)
+- Modify: `tests/generators/test_st.py` (the `format_time` import moves to `p2plc.generators.dialect`, and the dialect-coverage test appended in Step 1 needs `IEC`, `IecDialect` from that module and `Sequence` from `collections.abc`)
 - Test: `tests/generators/test_dialect.py`
 
 **Interfaces:**
@@ -523,6 +523,8 @@ def test_iec_comment_cannot_nest() -> None:
 
 Append to `tests/generators/test_st.py`:
 
+This block does not import what it uses, and the file it lands in does not either: `test_st.py`'s own imports (:1-11) are `textwrap`, `replace`, `pytest`, `Ok`, `compile_source`, `available_languages`, `generator_for`, `StGenerator`, `format_time` and `Language`/`Project`. So this step also edits that import block — add `Sequence` from `collections.abc`, add `IEC` and `IecDialect` from `p2plc.generators.dialect`, and move `format_time` from the `p2plc.generators.st` line onto the `dialect` one, because that module is where Step 3 puts it. Leave the rest of the block alone: `compile_program`, `CONVEYOR` and `TIMER_SOURCE` are all in this file already.
+
 ```python
 def test_emit_routine_is_the_routine_without_the_file_around_it() -> None:
     """The L5X document carries logic in CDATA and tags in XML.
@@ -531,9 +533,7 @@ def test_emit_routine_is_the_routine_without_the_file_around_it() -> None:
     document carries — and the routine's own heading comment is still there, so a
     reader of the CDATA knows which routine this is.
     """
-    compiled = compile_source(SPEC_EXAMPLE)
-    assert isinstance(compiled, Ok)
-    project = compiled.value.project
+    project = compile_program(CONVEYOR)
     pou = project.pous[0]
     routine = pou.routines[0]
     text = StGenerator().emit_routine(project, pou, routine, IEC)
@@ -579,32 +579,39 @@ def test_the_traversal_speaks_every_dialect_member() -> None:
     project = compiled.value.project
     pou = project.pous[0]
     text = StGenerator().emit_routine(project, pou, pou.routines[0], Shouting())
-    for marker in ("<comment:", "<name:", "<inv:", "<mem:", "<time:", "<lit:"):
+    for marker in ("<comment:", "<name:", "<inv:", "<mem:", "<time:", "<lit:", "<fn:"):
         assert marker in text, f"the traversal never asked the dialect for {marker}"
 ```
 
-`TIMER_SOURCE` is a module-level string in this file — a program with a `TON` instance whose `PT` is a `TIME` literal, assigned to from a `BOOL` literal, whose output is read as a member:
+`TIMER_SOURCE` is a module-level string in this file — a program that declares a `TON` instance and reads its `Q` member, calls a standard function, and carries a `BOOL` literal, a `TIME` literal and several tag names, so that between them every one of the seven dialect members the test lists is consulted:
 
 ```python
 TIMER_SOURCE = '''
-from p2plc import BOOL, TIME, TON, INPUT, OUTPUT, plc_program, routine, ST
+from p2plc import (
+    BOOL, INT, TIME, TON, TO_INT,
+    INPUT, OUTPUT, INTERNAL, plc_program, routine, ST,
+)
 
 
 @plc_program
 class Timers:
-    start: BOOL = INPUT
-    done: BOOL = OUTPUT
-    jam: TON = TON(preset=TIME(s=5))
+    start: BOOL = INPUT(di=0)
+    done: BOOL = OUTPUT(do=0)
+    ticks: INT = INTERNAL(initial=0)
+    jam: TON = TIMER(preset=TIME(s=5))
 
     @routine(language=ST)
     def run(self) -> None:
         self.jam(IN=self.start, PT=TIME(s=5))
+        self.ticks = TO_INT(self.start)
         if self.jam.Q:
             self.done = True
 '''
 ```
 
-If the frontend's DSL surface differs in a detail (the `TON(preset=…)` form, the `TIME(s=…)` constructor), take the shape from `tests/golden/cases/timers/program.py` — that file is a program the compiler already accepts, and this constant must match it.
+This is the accepted DSL surface, and it was measured against the real compiler: `compile_source(TIMER_SOURCE, project_name="Timers")` is `Ok`, and the IR it yields holds an `FbInvoke` of `TON`, a `Call` to `TO_INT`, a `Member` for `.Q`, a `TimeLit` of 5 000 000 000 ns and a `Lit(True)`. The `TO_INT` call is load-bearing for the marker list above: the `function` member is the one member a timer program alone does not reach, and a unary `~` is an operator rather than a call, so a program without a standard-function call would leave `<fn:` unexercised and the test's "all seven" claim false.
+
+The shapes here all come from `tests/golden/timers/program.py`, which is a program the compiler already accepts, and which is where to look first if any of this differs: tags need a constructor call, an input is `INPUT(di=0)`, an output is `OUTPUT(do=0)`, an internal tag is `INTERNAL(initial=…)`, a timer is `TIMER(preset=TIME(s=5))` (not `TON(preset=…)`), and a module-level tag needs both an annotation and an initializer. Note the corpus is one directory per case, with no `cases/` level between.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -1424,29 +1431,57 @@ def test_walk_is_depth_first_and_deterministic() -> None:
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
 from p2plc.ir.needs import LiteralKind, NameKind, TimeUseKind, requirement_of
-from p2plc.ir.program import Language
+from p2plc.ir.nodes import SourceSpan
+from p2plc.ir.program import Language, Pou, PouKind, Project
 from p2plc.ir.types import IEC_DINT
-from p2plc.ir.program import Pou, PouKind, Project
+
+# `Pou.span` is required, so a POU built from the IR rather than from source still
+# needs a real one: `span=None` is a mypy error in a strict repo.
+EMPTY_SPAN = SourceSpan("empty.py", 1, 1, 1, 6)
 
 SOURCE = '''
-from p2plc import BOOL, DINT, TIME, TON, INPUT, OUTPUT, RETAIN, plc_program, routine, ST
+from p2plc import (
+    BOOL, DINT, INT, TIME, TON, TIMER, INPUT, INTERNAL, RETAIN,
+    plc_program, routine, ST,
+)
 
 
-speed: DINT = 0
-sealed: BOOL = RETAIN(False)
+speed: DINT = INTERNAL(initial=0)
+sealed: BOOL = RETAIN(initial=False)
 
 
 @plc_program
 class Conveyor:
     start: BOOL = INPUT(di=0)
-    motor: BOOL = OUTPUT
-    jam: TON = TON(preset=TIME(s=5))
+    motor: BOOL = INTERNAL(initial=False)
+    count: INT = INTERNAL(initial=0)
+    delay: TIME = INTERNAL(initial=0)
+    jam: TON = TIMER(preset=TIME(s=5))
 
     @routine(language=ST)
     def run(self) -> None:
         self.jam(IN=self.start, PT=TIME(ms=250))
-        self.motor = self.jam.Q and not True
+        self.motor = self.jam.Q & ~self.start
+        if self.motor & True:
+            self.count = self.count + 1
 '''
+
+# Every shape above is the accepted DSL, measured against the real compiler:
+# `compile_source(SOURCE, project_name="Conveyor")` is `Ok`. Every declaration in
+# it is load-bearing for a test below — the TON instance (NEED.blocks, and the
+# FbInstanceType in NEED.types that a target has to be able to spell), the TIME
+# tag (the only route to a TAG-kind time use, because a tag's own type is what
+# produces one), the INPUT tag (nonzero NEED.io_tags), the RETAIN tag, the DINT
+# in NEED.types, two controller-scoped tags (a CONTROLLER name with an empty
+# scope, and the project's name, which is the one name written nowhere in the
+# source), and a BOOL literal plus a NUMBER literal in the *body* — a tag's
+# initializer is not a LiteralUse.
+#
+# The accepted forms are the ones tests/golden/*/program.py uses: an annotation
+# and an initializer on every tag, INPUT(di=…), INTERNAL(initial=…),
+# RETAIN(initial=…), TIMER(preset=TIME(…)), and `&`/`|`/`~` rather than
+# `and`/`or`/`not` (E-SYN-010/E-SYN-011). A controller-scoped tag is referenced
+# bare; `Conveyor.` in front of one is E-TYP-052.
 
 
 def need_of(source: str = SOURCE):
@@ -1475,15 +1510,31 @@ def test_time_uses_cover_the_preset_and_the_literal() -> None:
 
 
 def test_a_time_typed_tag_is_a_time_use_of_kind_tag() -> None:
-    need = need_of(SOURCE.replace("speed: DINT = 0", "speed: DINT = 0\ndelay: TIME = TIME(s=1)"))
-    assert TimeUseKind.TAG in {use.kind for use in need.time_uses}
+    """The tag's own type produces the use, not its value: the ns is 0.
+
+    It is the case W-CAP-012 exists for — a target that cannot declare a TIME at
+    all — and it is tag-shaped rather than value-shaped, so a program whose only
+    times are presets and literals never reaches it.
+    """
+    need = need_of()
+    assert {use.kind for use in need.time_uses} == {
+        TimeUseKind.PRESET,
+        TimeUseKind.LITERAL,
+        TimeUseKind.TAG,
+    }
+    assert [use.ns for use in need.time_uses if use.kind is TimeUseKind.TAG] == [0]
 
 
 def test_every_diagnostic_can_point_at_the_source_line() -> None:
     """A capability warning without a span is one a user cannot act on."""
     need = need_of()
     assert all(use.span is not None for use in need.time_uses)
-    assert all(name.span is not None for name in need.names)
+    assert all(
+        name.span is not None for name in need.names if name.kind is not NameKind.CONTROLLER
+    )
+    # The project's own name is the one declaration no source line holds, so it is
+    # the one name with nowhere to point.
+    assert [name.span for name in need.names if name.kind is NameKind.CONTROLLER] == [None]
 
 
 def test_literals_are_classified() -> None:
@@ -1507,8 +1558,20 @@ def test_retains_and_io_bindings_are_carried_whole() -> None:
 
 
 def test_texts_carry_every_doc_and_string() -> None:
-    need = need_of(SOURCE.replace("speed: DINT = 0", 'speed: DINT = 0  # "a]]>b"'))
-    assert any("]]>" in text.value for text in need.texts)
+    """A doc, or a STRING tag's initializer, is text the document has to carry.
+
+    A source comment is not: nothing in the IR keeps one, so it cannot reach a
+    target. The `]]>` in each value is the case that matters here, because a
+    routine's logic goes into CDATA and that sequence ends it.
+    """
+    need = need_of(
+        SOURCE.replace(
+            "speed: DINT = INTERNAL(initial=0)",
+            'speed: DINT = INTERNAL(initial=0, doc="a]]>b")\n'
+            'note: STRING = INTERNAL(initial="c]]>d")',
+        )
+    )
+    assert {text.value for text in need.texts} >= {"a]]>b", "c]]>d"}
 
 
 def test_headless_pou_is_reported() -> None:
@@ -1522,12 +1585,21 @@ def test_headless_pou_is_reported() -> None:
         name="Empty",
         tags=(),
         pous=(
-            Pou(name="Empty", kind=PouKind.PROGRAM, tags=(), routines=(), doc=None, span=SPAN),
+            Pou(
+                name="Empty",
+                kind=PouKind.PROGRAM,
+                tags=(),
+                routines=(),
+                doc=None,
+                span=EMPTY_SPAN,
+            ),
         ),
     )
     need = requirement_of(empty)
     assert [pou.name for pou in need.headless_pous] == ["Empty"]
 ```
+
+One note on that file's import block: until Step 3 has written `src/p2plc/ir/needs.py`, `uv run ruff check` reports `I001` on it and asks for a blank line after the `p2plc.ir.needs` import, because ruff sorts an import that resolves to no file outside the first-party section. Leave the order as written — the same import of an existing module in the same position (`p2plc.ir.nodes`) is clean, and so is this block once the module exists.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -1604,18 +1676,24 @@ def walk(statements: Sequence[Stmt]) -> tuple[Stmt | Expr, ...]:
     return tuple(found)
 ```
 
-Then reimplement `referenced_paths` on it, keeping the existing signature exactly (read the current one and keep its return type — the goldens and `_externals` depend on it):
+Then reimplement `referenced_paths` on it, keeping the existing signature exactly (read the current one and keep its return type — the goldens and `_externals` depend on it). It is `statements: Iterable[Stmt]` (`src/p2plc/ir/nodes.py:178`), so the parameter is not narrowed to `Sequence`:
 
 ```python
-def referenced_paths(statements: Sequence[Stmt]) -> frozenset[str]:
+def referenced_paths(statements: Iterable[Stmt]) -> frozenset[str]:
     """Every ``Ref`` path a body mentions, and nothing else.
 
     Built on ``walk`` so the project has one traversal rather than two: the
     corpus's `.st` goldens pin this refactor, because the `VAR_EXTERNAL` blocks
     are built from what it returns.
+
+    The signature is the one this function already had, and an iterable is not a
+    sequence, so it is materialised for ``walk`` — its only caller
+    (`st.py:219`) passes a tuple, so nothing pays for that today.
     """
-    return frozenset(node.path for node in walk(statements) if isinstance(node, Ref))
+    return frozenset(node.path for node in walk(tuple(statements)) if isinstance(node, Ref))
 ```
+
+Two imports change in `ir/nodes.py`: the `collections.abc` line gains `Sequence` (that is `walk`'s parameter) and keeps `Iterable` (that is `referenced_paths`'s). The `Expr` in `walk`'s return type is the module's own union at `src/p2plc/ir/nodes.py:118`, beside `Stmt` at :175 — it is in this file already, not a name to invent.
 
 - [ ] **Step 4: Run the walk test, then the whole suite, to prove the refactor moved nothing**
 
@@ -1910,8 +1988,11 @@ Spec §10's table, one pure function, and the naming rows are part of it — §1
 
 **Files:**
 - Create: `src/p2plc/targets/negotiate.py`
+- Create: `tests/targets/__init__.py` (empty)
 - Modify: `src/p2plc/targets/base.py` (add `quantize`; `Capabilities.time_limit_ns` is Task 4's and is already there — verify it and its docstring, do not add it)
 - Test: `tests/targets/test_negotiate.py`
+
+The package marker is this task's and not Task 4's or Task 5's, because this is the first test file under `tests/targets/` that imports a sibling: it takes `Stub` from `test_registry.py` with `from .test_registry import Stub`, and a relative import needs a parent package — without a marker pytest imports the module top-level and that line raises `ImportError: attempted relative import with no known parent package`. `tests/golden/` is the other way of solving it (absolute sibling imports, no marker) and it is written the way it is for exactly this reason; a marker is the smaller change here. Tasks 4 and 5 are unaffected: their files are then imported as `targets.test_base` and `targets.test_registry` instead of by bare basename, which nothing in them depends on.
 
 **Interfaces:**
 - Consumes: `Requirement` and friends from `ir/needs.py`; `Capabilities`, `Target` from `targets/base.py`; `DiagnosticSet`, `warning`, `error` from `diagnostics.py`.
@@ -1922,51 +2003,64 @@ Spec §10's table, one pure function, and the naming rows are part of it — §1
 
 - [ ] **Step 1: Write the failing test**
 
-`tests/targets/test_negotiate.py`:
+Create `tests/targets/__init__.py` empty first, then write `tests/targets/test_negotiate.py`:
 
 ```python
 """One pure function decides everything a target cannot express.
 
-Each test names one row of the design's §10 table, and each case the frontend
-cannot produce is built from the IR directly, on purpose: `TP`, `R_TRIG` and a
-structure initial value are IR values a pack must refuse even though today's DSL
-has no spelling for them yet.
+Each test names one row of the design's §10 table. Two cases are built from the
+IR rather than from a program, on purpose: a POU with no routine, which the
+frontend refuses long before this, and a requirement that names a standard
+function, which is how the function row of the table is reached.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
 from p2plc.ir.needs import LiteralKind, Requirement, Text, requirement_of
-from p2plc.ir.program import Language, Pou, PouKind, Project
-from p2plc.ir.types import IEC_BOOL, IEC_DINT, IEC_INT
+from p2plc.ir.nodes import SourceSpan
+from p2plc.ir.program import Pou, PouKind, Project
+from p2plc.ir.types import IEC_BOOL, TimeType
 from p2plc.targets.base import Capabilities, IoModel, quantize
 from p2plc.targets.negotiate import negotiate
 
 from .test_registry import Stub
 
-# The timers corpus, plus the two shapes only the other corpora have: a
-# controller-scoped retained tag (conveyor) and a 5-second preset against a
-# 250 ms call (timers). It compiles today; if a later change to the DSL stops
+# `Pou.span` is required, so the headless POU below needs a real one.
+EMPTY_SPAN = SourceSpan("empty.py", 1, 1, 1, 6)
+
+# The timers corpus, plus the shapes only the other corpora have: controller-scoped
+# tags (conveyor's retained tag), two I/O-bound tags (every corpus), a TIME-typed
+# tag, and a 5-second preset against a 250 ms call (timers). Every one of those is
+# load-bearing below — the TIME tag is the only route to W-CAP-012, the BOOL literal
+# in the body is the only route to the unspellable-literal row, and the two I/O tags
+# are what W-CAP-013 counts. It compiles today; if a later change to the DSL stops
 # it, fix the source here rather than the assertion below it.
 COMPILED = compile_source(
     '''
-from p2plc import BOOL, TIME, TON, TIMER, INPUT, OUTPUT, RETAIN, plc_program, routine, ST
+from p2plc import (
+    BOOL, TIME, TON, TIMER, INPUT, OUTPUT, INTERNAL, RETAIN,
+    plc_program, routine, ST,
+)
 
 
-sealed: BOOL = RETAIN(False)
+sealed: BOOL = RETAIN(initial=False)
 
 
 @plc_program(name="Conveyor")
 class Conveyor:
     start: BOOL = INPUT(di=0)
     motor: BOOL = OUTPUT(do=0)
+    elapsed: TIME = INTERNAL(initial=0)
     jam: TON = TIMER(preset=TIME(s=5))
 
     @routine(language=ST)
     def run(self) -> None:
         self.jam(IN=self.start, PT=TIME(ms=250))
-        self.motor = self.jam.Q
+        if self.jam.Q:
+            self.motor = True
 ''',
     project_name="Conveyor",
 )
@@ -1978,28 +2072,55 @@ def codes(target: Stub) -> list[str]:
     return [d.code for d in negotiate(NEED, target).items]
 
 
-def a_target(**overrides: object) -> Stub:
-    """The stub target with capabilities replaced, so each test names its row.
+def capable_capabilities() -> Capabilities:
+    """Everything this program needs, and nothing more, so nothing fires.
 
-    One spelling for every edit: `dataclasses.replace` on the stub's own
-    capabilities, which cannot silently drop a field the way a hand-written
-    constructor can when `Capabilities` gains one.
+    The three sets are *derived from `NEED`* rather than hand-written, because a
+    hand-written set silently stops covering the program the moment the program
+    gains a type, a block or a function — and the failure then looks like a
+    capability bug in `negotiate` rather than a stale test. `io_model` is a
+    data-table model, because a tag-based one warns about every I/O-bound tag
+    (W-CAP-013); `time_base_ns=1` is "no rounding", so W-CAP-011 cannot fire; the
+    identifier rule is `Stub`'s own, which is the identity, so W-CAP-014 cannot.
     """
-    target = Stub("l5x")
-    target.capabilities = replace(target.capabilities, **overrides)
-    return target
-
-
-def capable_target() -> Stub:
-    """A target that can do everything this program needs, so nothing fires."""
-    return a_target(
-        languages=frozenset({Language.ST}),
-        types=frozenset({IEC_BOOL, IEC_DINT, IEC_INT}),
-        blocks=frozenset({"TON"}),
+    return replace(
+        Stub("l5x").capabilities,
+        languages=NEED.languages,
+        types=NEED.types,
+        blocks=NEED.blocks,
+        functions=NEED.functions,
+        io_model=IoModel.DATA_TABLE,
         time_base_ns=1,
         time_limit_ns=None,
         supports_retain=True,
     )
+
+
+def a_target(**overrides: object) -> Stub:
+    """A capable target with capabilities replaced, so each test names its row.
+
+    One spelling for every edit: `dataclasses.replace` on the capable set, which
+    cannot silently drop a field the way a hand-written constructor can when
+    `Capabilities` gains one.
+    """
+    target = Stub("l5x")
+    target.capabilities = replace(capable_capabilities(), **overrides)
+    return target
+
+
+def capable_target() -> Stub:
+    """The stub target, able to do everything this program needs."""
+    return a_target()
+
+
+def a_tag_based_target() -> Stub:
+    """A capable target that binds its I/O to module tags instead of a data table.
+
+    This program has no such modules, so every I/O-bound tag of it is warned
+    about — the one row `capable_target()` must never reach, and the reason it is
+    not tag-based.
+    """
+    return a_target(io_model=IoModel.TAG_BASED)
 
 
 def test_a_capable_target_produces_nothing() -> None:
@@ -2031,14 +2152,38 @@ def test_e_cap_003_for_a_block_the_pack_refuses_without_a_reason() -> None:
 
 
 def test_e_cap_003_for_a_type_with_no_counterpart() -> None:
-    assert codes(a_target(types=frozenset({IEC_BOOL}))) == ["E-CAP-003"]
+    """One type removed from a target that covers every other one, so the row is
+    the only thing that can fire — `NEED.types` holds three entries, and the two
+    hand-written sets this used to carry could not have named them."""
+    assert codes(a_target(types=NEED.types - {IEC_BOOL})) == ["E-CAP-003"]
+
+
+def test_e_cap_003_for_a_function_the_target_lacks() -> None:
+    """A function is a row of its own, reached through the same loop as a block.
+
+    Built by replacing the requirement rather than by writing a program that calls
+    one, because the fixture above needs no call for any other row.
+    """
+    need: Requirement = replace(NEED, functions=frozenset({"TO_INT"}))
+    diagnostics = negotiate(need, capable_target())
+    assert [d.code for d in diagnostics.errors] == ["E-CAP-003"]
+    assert "TO_INT" in diagnostics.errors[0].message
 
 
 def test_e_cap_003_for_a_headless_pou() -> None:
     empty = Project(
         name="Empty",
         tags=(),
-        pous=(Pou(name="Empty", kind=PouKind.PROGRAM, tags=(), routines=(), doc=None, span=None),),
+        pous=(
+            Pou(
+                name="Empty",
+                kind=PouKind.PROGRAM,
+                tags=(),
+                routines=(),
+                doc=None,
+                span=EMPTY_SPAN,
+            ),
+        ),
     )
     diagnostics = negotiate(requirement_of(empty), capable_target())
     assert [d.code for d in diagnostics.errors] == ["E-CAP-003"]
@@ -2049,30 +2194,20 @@ def test_e_cap_003_for_a_duration_past_the_targets_range() -> None:
     does not — it only compares against `time_limit_ns`."""
     target = a_target(
         time_base_ns=1_000_000,
-        time_limit_ns=1_000_000_000 * 60,  # one minute; the program asks for five
-        blocks=frozenset({"TON"}),
+        time_limit_ns=1_000_000_000,  # one second; the program asks for five
     )
     assert "E-CAP-003" in codes(target)
 
 
 def test_e_cap_003_for_a_literal_the_target_cannot_spell() -> None:
-    target = a_target(
-        types=frozenset({IEC_BOOL, IEC_DINT, IEC_INT}),
-        blocks=frozenset({"TON"}),
-        unspellable_literals=frozenset({LiteralKind.BOOL}),
-    )
+    target = a_target(unspellable_literals=frozenset({LiteralKind.BOOL}))
     diagnostics = negotiate(NEED, target)
     assert [d.code for d in diagnostics.errors] == ["E-CAP-003"]
     assert "BOOL" in diagnostics.errors[0].message
 
 
 def test_e_cap_003_for_a_retained_tag_when_the_target_has_no_retain() -> None:
-    target = a_target(
-        types=frozenset({IEC_BOOL, IEC_DINT, IEC_INT}),
-        blocks=frozenset({"TON"}),
-        supports_retain=False,
-    )
-    assert "E-CAP-003" in codes(target)
+    assert "E-CAP-003" in codes(a_target(supports_retain=False))
 
 
 def test_e_cap_003_for_text_xml_cannot_carry() -> None:
@@ -2083,48 +2218,45 @@ def test_e_cap_003_for_text_xml_cannot_carry() -> None:
 
 
 def test_w_cap_011_when_a_duration_loses_precision() -> None:
-    """A 250 ms preset on a 1 ms base keeps its value, so the warning has to come
-    from the 5 s declaration instead — which is the case that matters, because it
-    is the one where the number on the controller differs from the number the
-    author wrote."""
-    target = a_target(
-        types=frozenset({IEC_BOOL, IEC_DINT, IEC_INT}),
-        blocks=frozenset({"TON"}),
-        time_base_ns=1_000_000,
-        time_limit_ns=None,
-    )
+    """A coarse time base rounds the smallest duration the program states.
+
+    On this base the 5 s preset and the TIME tag are both exact — they are whole
+    multiples of 100 ms — and the 250 ms literal is not, so the one warning comes
+    from the literal. That is a fact about the program's numbers and the base, not
+    about the declaration order, and the number on the controller is the one the
+    author did not write.
+    """
+    target = a_target(time_base_ns=100_000_000, time_limit_ns=None)
     diagnostics = negotiate(NEED, target)
+    assert not diagnostics.errors
     assert [d.code for d in diagnostics.warnings] == ["W-CAP-011"]
     assert diagnostics.warnings[0].span is not None
 
 
 def test_w_cap_012_when_a_time_tag_is_retyped() -> None:
     """`TIME` is not in the target's types, which is the same fact as "a time tag
-    becomes a DINT of milliseconds" seen from the type checker's side."""
-    target = a_target(
-        types=frozenset({IEC_BOOL, IEC_DINT, IEC_INT}),
-        blocks=frozenset({"TON"}),
-        time_base_ns=1,
-        time_limit_ns=None,
-    )
-    assert "W-CAP-012" in codes(target)
+    becomes a DINT of milliseconds" seen from the type checker's side.
+
+    The tag is the only use this fires for: a preset and a literal are values, and
+    the row is about a declaration whose type the target cannot hold.
+    """
+    target = a_target(types=NEED.types - {TimeType()}, time_base_ns=1, time_limit_ns=None)
+    diagnostics = negotiate(NEED, target)
+    assert [d.code for d in diagnostics.warnings] == ["W-CAP-012"]
+    assert diagnostics.warnings[0].span is not None
 
 
 def test_w_cap_013_for_every_io_bound_tag() -> None:
-    target = capable_target()
-    diagnostics = negotiate(NEED, target)
-    assert [d.code for d in diagnostics.warnings] == ["W-CAP-013"]
+    diagnostics = negotiate(NEED, a_tag_based_target())
+    assert [d.code for d in diagnostics.warnings] == ["W-CAP-013"] * len(NEED.io_tags)
     assert diagnostics.warnings[0].span is not None
-    assert len(diagnostics.warnings) == len(NEED.io_tags) > 0
+    assert len(NEED.io_tags) > 0
 
 
 def test_w_cap_014_when_a_name_was_sanitized() -> None:
-    """The naming row of §10, and the reason `identifier` lives in the pack: the
-    length rule is the target's, so this is driven by a target whose limit is
-    shorter than the name the program wrote."""
-    target = capable_target()
-    short = make_names_illegal(target)
-    diagnostics = negotiate(NEED, short)
+    """The naming row of §10, and the reason `identifier` lives in the pack: a rule
+    that rewrites every name rewrites every name, so the count is the program's."""
+    diagnostics = negotiate(NEED, Renaming(lambda raw: f"x_{raw}"))
     assert [d.code for d in diagnostics.warnings] == ["W-CAP-014"] * len(NEED.names)
     assert diagnostics.warnings[0].span is not None or NEED.names[0].span is None
 
@@ -2132,43 +2264,29 @@ def test_w_cap_014_when_a_name_was_sanitized() -> None:
 def test_e_cap_003_when_two_names_sanitize_to_one() -> None:
     """Two tags sharing a sanitized spelling cannot both be written, so this is
     an error rather than a warning: no rename of one of them is derivable."""
-    diagnostics = negotiate(NEED, colliding_target())
+    diagnostics = negotiate(NEED, Renaming(lambda raw: "same"))
     assert "E-CAP-003" in [d.code for d in diagnostics.errors]
 ```
 
-Three helpers that file needs, each three lines, written here rather than left to invention:
-
-```python
-def make_names_illegal(target: Stub) -> Stub:
-    """A target that renames every name it is given, for `W-CAP-014` alone."""
-    target.identifier = lambda raw: f"x_{raw}"  # type: ignore[method-assign]
-    return target
-
-
-def colliding_target() -> Stub:
-    """A target whose identifier rule maps two different names onto one."""
-    target = capable_target()
-    target.identifier = lambda raw: "same"  # type: ignore[method-assign]
-    return target
-```
-
-If assigning a lambda to a `Stub` instance method needs a different spelling under `mypy` — the `type: ignore` above is one answer, a small `Stub` subclass is another — take the subclass, because `tests/` is not exempt from the type checker and an ignore comment in a plan is how ignores spread. The `Stub` subclass is:
+Two helper classes the naming tests need, written here rather than left to invention. The first is a `Stub` subclass rather than a lambda assigned to an instance method: `tests/` is not exempt from `uv run mypy`, where that assignment needs a `# type: ignore[method-assign]`, and an ignore comment in a plan is how ignores spread. The second sets the capabilities the capable helper derives, so a name that is rewritten for a reason other than the rule cannot slip in.
 
 ```python
 class Renaming(Stub):
-    """A stub whose identifier rule rewrites every name, for the naming rows."""
+    """A stub whose identifier rule rewrites every name, for the naming rows.
 
-    def __init__(self, rule, name: str = "l5x") -> None:
+    Capable by construction, so the only diagnostics these tests see are the ones
+    about names: the rule is the one thing under test.
+    """
+
+    def __init__(self, rule: Callable[[str], str], name: str = "l5x") -> None:
         super().__init__(name)
+        self.capabilities = capable_capabilities()
         self._rule = rule
 
     def identifier(self, raw: str) -> str:
         return self._rule(raw)
 ```
 
-and `make_names_illegal`/`colliding_target` become `Renaming(lambda raw: f"x_{raw}")` and `Renaming(lambda raw: "same")`, each with its capabilities set the way `capable_target` sets them.
-
-`test_w_cap_014_when_a_name_was_sanitized`'s assertion is written loosely on purpose, because the count of warnings depends on which names the program declares and only one of them (`Conveyor`, the program name) has a span. Tighten it once the run prints the real list — the point is that every declared name is compared, and there are no more warnings than names.
 
 And the `quantize` half of the same story, which belongs in this file because `W-CAP-011` and the dialect must round the same way:
 
@@ -2329,8 +2447,13 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
             )
 
     for use in requirement.time_uses:
+        # `quantize` answers in ticks, not nanoseconds — its own test pins
+        # `quantize(5_000_000_000, 1_000_000) == 5000` — so the comparison is
+        # made in nanoseconds, on the value the controller will hold. Comparing
+        # the tick count with `use.ns` would fire on every exact duration, and
+        # the message below would report a value that never changed.
         rounded = quantize(use.ns, capabilities.time_base_ns)
-        if rounded != use.ns:
+        if rounded * capabilities.time_base_ns != use.ns:
             problems.append(
                 warning(
                     "W-CAP-011",
@@ -2409,9 +2532,10 @@ def _naming(requirement: Requirement, target: Target) -> tuple[Diagnostic, ...]:
     no rename can fix: one of the two would have to be invented, and inventing a
     name is the one thing this cycle forbids.
 
-    Names are sorted before they are visited so the same program produces the
-    same diagnostics on every machine. `requirement_of` walks in declaration
-    order, which is a property of the file, not of the program's meaning.
+    The order visited is ``requirement.names``'s own, which is declaration order
+    out of the file and therefore the same on every machine. Nothing here sorts,
+    and nothing needs to: a ``Name`` is frozen, so sorting these would mean
+    inventing a key as well.
     """
     found: list[Diagnostic] = []
     seen: dict[tuple[str, str, str], str] = {}
@@ -3410,9 +3534,11 @@ import pytest
 
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
+from p2plc.generators.st import StGenerator
 from p2plc.ir.program import Language
 from p2plc.targets.base import ControllerFacts
 from p2plc.targets.l5x.capabilities import IDENTIFIER_LIMIT, identifier
+from p2plc.targets.l5x.dialect import LOGIX
 from p2plc.targets.l5x.writer import (
     SCHEMA_REVISION,
     SOFTWARE_REVISION,
@@ -3423,11 +3549,14 @@ from p2plc.targets.l5x.writer import (
 LONG_TAG = "a_very_long_tag_name_that_exceeds_forty_characters_one"
 
 SOURCE = f'''
-from p2plc import BOOL, TIME, TON, TIMER, INPUT, OUTPUT, RETAIN, INTERNAL, plc_program, routine, ST
+from p2plc import (
+    BOOL, DINT, TIME, TON, TIMER,
+    INPUT, OUTPUT, INTERNAL, RETAIN, plc_program, routine, ST,
+)
 
 
 E_Stop_Healthy: BOOL = INPUT(di=0, doc="Safety chain")
-run_hours: RETAIN(initial=0)
+run_hours: DINT = RETAIN(initial=0)
 
 
 @plc_program(name="Conveyor", doc="Conveyor start/stop")
@@ -3441,12 +3570,23 @@ class Conveyor:
     def latch(self) -> None:
         self.jam(IN=self.start_btn)
         self.run_motor = self.start_btn
+        self.{LONG_TAG} = self.start_btn
 '''
 
 COMPILED = compile_source(SOURCE, project_name="Conveyor")
 assert isinstance(COMPILED, Ok)
 PROJECT = COMPILED.value.project
-TEXTS = {}
+
+# The routine text the document carries, rendered through the *pack's* dialect —
+# the same thing `build.py`'s `routine_texts` does at run time. `LOGIX.name` and
+# `identifier` are one function (Task 11 asserts that identity), which is what
+# makes the long-name test below a real question: the tag's `Name` attribute and
+# the routine's reference go through the same rule or through two rules.
+TEXTS = {
+    (pou.name, routine.name): StGenerator().emit_routine(PROJECT, pou, routine, LOGIX)
+    for pou in PROJECT.pous
+    for routine in pou.routines
+}
 
 
 def rendered(facts: ControllerFacts | None = None) -> str:
@@ -4373,13 +4513,18 @@ decided, the frontend's warnings survive to the caller, and a refusal is an `Err
 that carries every diagnostic rather than only the first.
 """
 
+from collections.abc import Mapping
 from dataclasses import replace
 
 from p2plc.build import BuildResult, build_target, routine_texts
 from p2plc.diagnostics import Err, Ok
 from p2plc.frontend.compiler import compile_source
+from p2plc.generators.base import Artifact
+from p2plc.ir.needs import requirement_of
+from p2plc.ir.program import Project
 from p2plc.targets.base import ControllerFacts
-from p2plc.targets.l5x import L5X
+from p2plc.targets.l5x import L5X, L5xTarget
+from p2plc.targets.negotiate import negotiate
 
 SOURCE = '''
 from p2plc import BOOL, INPUT, OUTPUT, plc_program, routine, ST
@@ -4412,10 +4557,22 @@ def test_a_clean_program_builds_one_document() -> None:
 
 def test_the_frontends_warnings_are_carried_through() -> None:
     """Spec §11: a build's diagnostics are the frontend's *and* the target's. A
-    warning that stops at the frontend's edge is a warning nobody sees."""
-    result = build_target(compiled(), "l5x")
+    warning that stops at the frontend's edge is a warning nobody sees.
+
+    Asserted as the merge itself, in the order `build_target` performs it. A
+    comparison with the frontend's set alone would hold only if the target had
+    contributed nothing — and this program's two bound tags make it contribute
+    two `W-CAP-013`, which the test below asserts. So the equality is written
+    against both halves, and it fails if either one is dropped.
+    """
+    program = compiled()
+    problems = negotiate(requirement_of(program.project), L5X)
+    result = build_target(program, "l5x")
     assert isinstance(result, Ok)
-    assert result.value.diagnostics == compiled().diagnostics
+    assert list(result.value.diagnostics.items) == [
+        *program.diagnostics.items,
+        *problems.items,
+    ]
 
 
 def test_the_targets_warnings_are_carried_too() -> None:
@@ -4434,40 +4591,62 @@ def test_an_unknown_target_is_e_cap_004_and_nothing_is_written() -> None:
 
 
 def test_a_refusal_carries_every_diagnostic_not_just_the_first() -> None:
-    """Two I/O tags and a program that uses a block the target refuses: three
-    things to say, and a caller that had to build twice to hear them all would
-    build twice."""
+    """Two I/O tags and a program that uses a conversion the target cannot
+    spell: three things to say, and a caller that had to build twice to hear
+    them all would build twice.
+
+    Three, not one — which is why the refusal is asserted on `.errors` and not
+    on `.items`: the same set also carries this program's two `W-CAP-013`, and
+    `negotiate` reports those whether or not something else failed.
+    """
     source = SOURCE.replace("self.motor = self.start", "self.motor = TO_INT(self.start) > 0")
     result = compile_source(source, project_name="Conveyor")
     assert isinstance(result, Ok), result.diagnostics.items
-    refusal = replace(L5X.capabilities, functions=frozenset())
-    target = type(L5X)()
-    target.capabilities = refusal
-    failed = build_target(result.value, "l5x", target=target)
+
+    class RefusesEveryFunction(L5xTarget):
+        """The pack with `functions` emptied: everything else about it stands."""
+
+        capabilities = replace(L5X.capabilities, functions=frozenset())
+
+    failed = build_target(result.value, "l5x", target=RefusesEveryFunction())
     assert isinstance(failed, Err)
-    assert [d.code for d in failed.diagnostics.items] == ["E-CAP-003"]
+    assert [d.code for d in failed.diagnostics.errors] == ["E-CAP-003"]
+    assert [d.code for d in failed.diagnostics.warnings] == ["W-CAP-013", "W-CAP-013"]
 
 
 def test_nothing_is_written_before_negotiate_has_decided() -> None:
-    """The order, as a test: a target whose `write` records that it ran must not
-    run when `negotiate` refused. `write` is replaced with one that raises, so a
-    caller that wrote first fails here rather than in a controller."""
-    target = type(L5X)()
-    target.capabilities = replace(L5X.capabilities, languages=frozenset())
+    """The order, as a test: a target whose `write` cannot run must never reach
+    it when `negotiate` refused, so a caller that wrote first fails here rather
+    than in a controller.
 
-    def never(*args, **kwargs):
-        raise AssertionError("write ran although negotiate refused")
+    `write` is overridden in a subclass rather than assigned over on an instance.
+    A local class is the only shape that works: `write` is a method, and
+    `target.write = never` is `method-assign` to `mypy` — the gate this task has
+    to leave clean.
+    """
 
-    target.write = never
-    failed = build_target(compiled(), "l5x", target=target)
+    class NeverWrites(L5xTarget):
+        """The pack, claiming no language it can write and unable to write one."""
+
+        capabilities = replace(L5X.capabilities, languages=frozenset())
+
+        def write(
+            self,
+            project: Project,
+            texts: Mapping[tuple[str, str], str],
+            facts: ControllerFacts,
+        ) -> Artifact:
+            raise AssertionError("write ran although negotiate refused")
+
+    failed = build_target(compiled(), "l5x", target=NeverWrites())
     assert isinstance(failed, Err)
-    assert [d.code for d in failed.diagnostics.items] == ["E-CAP-002"]
+    assert [d.code for d in failed.diagnostics.errors] == ["E-CAP-002"]
 
 
 def test_routine_texts_is_keyed_by_program_and_routine() -> None:
     """Two programs may each have a `run`, so a routine's name alone is not a
     key — and `Target.write` takes the mapping this returns."""
-    texts = routine_texts(compiled().value.project, L5X)
+    texts = routine_texts(compiled().project, L5X)
     assert set(texts) == {("Conveyor", "run")}
     assert "motor := start;" in texts[("Conveyor", "run")]
 
@@ -4475,12 +4654,12 @@ def test_routine_texts_is_keyed_by_program_and_routine() -> None:
 def test_routine_texts_goes_through_the_targets_dialect() -> None:
     """The one thing this module must not do itself: rendering. It asks the
     generator, and the generator asks the dialect."""
-    project = compiled().value.project
+    project = compiled().project
     iec = routine_texts(project, L5X)
     assert iec[("Conveyor", "run")].startswith("//")
 ```
 
-Three fixes the run will name: `build_target`'s `target=` keyword is not in the signature this step's Interfaces block declares, so either add it (`target: Target | None = None`, resolving through `target_for` when it is `None`) or drop those two tests. **Add it** — it is what makes the ordering testable without a registry, and a caller who wants to hold a target already built should not have to re-resolve it by name. And `type(L5X)()` is how these tests make a target that is not the singleton; if `L5xTarget` needs arguments later, this becomes a `Stub`-like local class instead. And `TO_INT` in the fourth test's source must be a name the DSL actually exports — check `dsl/stdlib.py` and use one that is; `NOT` on a `BOOL` is simpler and certain.
+Three fixes the run will name: `build_target`'s `target=` keyword is not in the signature this step's Interfaces block declares, so either add it (`target: Target | None = None`, resolving through `target_for` when it is `None`) or drop those two tests. **Add it** — it is what makes the ordering testable without a registry, and a caller who wants to hold a target already built should not have to re-resolve it by name. A target that is not the singleton is a local subclass of `L5xTarget`, with `capabilities` overridden in the class body: a class attribute is assignable, a *method* is not — `target.write = never` is `method-assign` to `mypy`, so the ordering test overrides `write` in the subclass instead and writes out its signature. And `TO_INT` in the fourth test's source: measured, `dsl/stdlib.py` exports it and `self.motor = TO_INT(self.start) > 0` compiles to `Ok` with a `Call(func='TO_INT')` in the routine's body, so it stays.
 
 - [ ] **Step 2: Run it and watch it fail**
 
@@ -4632,10 +4811,37 @@ The existing `build` keeps its behaviour when `--target` is absent. Cycle 1's ou
 
 - [ ] **Step 1: Write the failing tests**
 
-Append to `tests/cli/test_main.py`, using the file's existing `run`, `conveyor`, `written` helpers:
+Append to `tests/cli/test_main.py`, using the file's existing `run`, `conveyor`, `written` helpers — and add one name to that file's import block, `from p2plc.targets.l5x import L5X`: a pack registers itself on import, so that import is half of what this block tests, and the other half is the registry line below:
 
 ```python
 # ── Targets, from cycle 2 ──
+#
+# The tests that pass `--target l5x` take `l5x_conveyor`, not the existing
+# `conveyor` fixture: that program declares `edge: R_TRIG = INSTANCE()`, and
+# `R_TRIG` is one of the five names §10 refuses by name (`E-CAP-003`), so a build
+# of it for `l5x` is an error — a test asserting on the document would be
+# asserting about a run that never wrote one. The program below is still named
+# `Conveyor`, so the artifact is still `Conveyor.L5X`.
+
+
+L5X_SOURCE = """
+from p2plc import BOOL, INPUT, OUTPUT, plc_program, routine, ST
+
+
+@plc_program(name="Conveyor", doc="Conveyor start/stop")
+class Conveyor:
+    start_btn: BOOL = INPUT(di=1, doc="Start PB")
+    run_motor: BOOL = OUTPUT(do=0, doc="Motor contactor")
+
+    @routine(language=ST, doc="Follow the button")
+    def latch(self) -> None:
+        self.run_motor = self.start_btn
+"""
+
+
+@pytest.fixture
+def l5x_conveyor(tmp_path: Path) -> Path:
+    return written(tmp_path, "conveyor.py", L5X_SOURCE)
 
 
 def test_build_without_a_target_still_emits_iec(conveyor: Path, tmp_path: Path) -> None:
@@ -4647,8 +4853,10 @@ def test_build_without_a_target_still_emits_iec(conveyor: Path, tmp_path: Path) 
     assert not list(tmp_path.glob("*.L5X"))
 
 
-def test_build_with_a_target_writes_the_controller_document(conveyor: Path, tmp_path: Path) -> None:
-    result = run("build", str(conveyor), "--target", "l5x", "--out", str(tmp_path))
+def test_build_with_a_target_writes_the_controller_document(
+    l5x_conveyor: Path, tmp_path: Path
+) -> None:
+    result = run("build", str(l5x_conveyor), "--target", "l5x", "--out", str(tmp_path))
     assert result.exit_code == 0, result.output
     document = (tmp_path / "Conveyor.L5X").read_text(encoding="utf-8")
     assert document.startswith("<?xml")
@@ -4656,29 +4864,34 @@ def test_build_with_a_target_writes_the_controller_document(conveyor: Path, tmp_
     assert '<Controller Use="Target" Name="Conveyor">' in document
 
 
-def test_build_with_a_target_writes_no_iec_files(conveyor: Path, tmp_path: Path) -> None:
+def test_build_with_a_target_writes_no_iec_files(l5x_conveyor: Path, tmp_path: Path) -> None:
     """One target, one artifact: a run that left a stray `.st` beside the `.L5X`
     would have a user importing the wrong file."""
-    run("build", str(conveyor), "--target", "l5x", "--out", str(tmp_path))
+    run("build", str(l5x_conveyor), "--target", "l5x", "--out", str(tmp_path))
     assert sorted(path.name for path in tmp_path.iterdir()) == ["Conveyor.L5X"]
 
 
-def test_the_written_document_names_the_processor_when_given(conveyor: Path, tmp_path: Path) -> None:
+def test_the_written_document_names_the_processor_when_given(
+    l5x_conveyor: Path, tmp_path: Path
+) -> None:
     run(
-        "build", str(conveyor),
+        "build", str(l5x_conveyor),
         "--target", "l5x", "--processor", "1769-L33ER", "--out", str(tmp_path),
     )
     assert 'ProcessorType="1769-L33ER"' in (tmp_path / "Conveyor.L5X").read_text(encoding="utf-8")
 
 
-def test_processor_is_omitted_when_absent_or_empty(conveyor: Path, tmp_path: Path) -> None:
+def test_processor_is_omitted_when_absent_or_empty(l5x_conveyor: Path, tmp_path: Path) -> None:
     """§6's rule at the command line: absent and empty are the same fact — the
     user did not say — and both leave the attribute out. `--processor ""` is what
     a shell variable that was never set expands to, so it must not invent a
     controller."""
-    for arguments in (["--target", "l5x"], ["--target", "l5x", "--processor", ""]):
-        out = tmp_path / ("absent" if len(arguments) == 2 else "empty")
-        result = run("build", str(conveyor), *arguments, "--out", str(out))
+    for arguments, name in (
+        (["--target", "l5x"], "absent"),
+        (["--target", "l5x", "--processor", ""], "empty"),
+    ):
+        out = tmp_path / name
+        result = run("build", str(l5x_conveyor), *arguments, "--out", str(out))
         assert result.exit_code == 0, result.output
         assert "ProcessorType" not in (out / "Conveyor.L5X").read_text(encoding="utf-8")
 
@@ -4699,11 +4912,11 @@ def test_an_unknown_target_lists_the_known_ones(conveyor: Path, tmp_path: Path) 
 
 
 def test_a_targets_warning_goes_to_stderr_and_the_build_succeeds(
-    conveyor: Path, tmp_path: Path
+    l5x_conveyor: Path, tmp_path: Path
 ) -> None:
     """A warning is not a refusal. `W-CAP-013` fires for this case's I/O tags,
     and the document must still be written and its path still printed."""
-    result = run("build", str(conveyor), "--target", "l5x", "--out", str(tmp_path))
+    result = run("build", str(l5x_conveyor), "--target", "l5x", "--out", str(tmp_path))
     assert result.exit_code == 0
     assert "W-CAP-013" in result.stderr
     assert "W-CAP-013" not in result.stdout
@@ -4718,11 +4931,21 @@ def test_targets_lists_what_this_build_has() -> None:
 
 def test_targets_names_what_each_target_spells() -> None:
     """Discoverability is the whole point of the command: a user reading it must
-    learn both that `l5x` exists and what it will refuse."""
+    learn both that `l5x` exists and what it will refuse.
+
+    Each expectation is read off the registered target rather than written out,
+    so a refusal that leaves the pack leaves the output with it. The vendor's
+    product name is not asserted, and must not be: the pack registers as `l5x`
+    with `vendor_packs` empty, so the command prints a name, a `languages` line
+    and a `refuses` line — "Studio 5000" appears in no line of it.
+    """
+    capabilities = L5X.capabilities
     output = run("targets").stdout
-    assert "Studio 5000" in output
-    assert "ST" in output
-    assert "TON" in output or "TIMER" in output
+    assert "l5x" in output
+    languages = ", ".join(sorted(language.value for language in capabilities.languages))
+    assert f"  languages  {languages}" in output
+    refused = ", ".join(sorted(capabilities.refusals))
+    assert (f"  refuses    {refused}" if refused else "  refuses    nothing") in output
 
 
 def test_targets_says_so_when_there_is_nothing_to_list() -> None:
@@ -4741,6 +4964,8 @@ def test_targets_says_so_when_there_is_nothing_to_list() -> None:
 ```
 
 `test_targets_says_so_when_there_is_nothing_to_list` mutates a module-level registry and restores it in a `finally`. That is the same shape `tests/generators/test_registry.py` already uses for `GENERATORS` — check how that file does it and match, rather than inventing a second convention.
+
+Every test in this block that sees `l5x` sees it because *something imported the pack*: `from ..targets import target_for` gives the registry the mechanism and the pack the registration. It is the same arrangement cycle 1 uses for the generators — `generators/__init__.py` imports `st` at its bottom, after `register` exists — and `targets/__init__.py` takes the matching line from Task 11, so the command line and this test file read one registry rather than two. If `run("targets")` prints "no targets are registered in this build", that import is what is missing, and the answer is to check it rather than to register the pack from this file.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -5740,6 +5965,7 @@ Generate the tag name so it is a legal Python identifier — `NAME` already excl
 In `tests/golden/test_corpus.py`, add a sibling to the golden comparison:
 
 ```python
+@pytest.mark.parametrize("case", CASES, ids=IDS)
 def test_the_controller_document_matches_its_golden(case: Case) -> None:
     """The `.L5X` half of the comparison above, for the cases that have one.
 
@@ -5761,7 +5987,13 @@ def test_the_controller_document_matches_its_golden(case: Case) -> None:
     assert read_golden(golden) == artifact.text, difference(golden, artifact.text, artifact)
 ```
 
-and add `GOLDEN` to that file's `from harness import (...)` list.
+and add `l5x_of` and `read_golden` to that file's `from harness import (...)` list — those two
+are the only names the test above needs and the file does not already import. `GOLDEN` is
+already there (`tests/golden/test_corpus.py:14`), as are `relative`, `golden_for` and
+`difference`; do not add them again. `read_golden` has existed in `harness.py` all along
+(`tests/golden/harness.py:63`) and is the one helper the existing corpus tests never needed;
+`l5x_of` is the one Step 1 adds. Following the list literally is not enough: a name the test
+body uses and the import list omits is a `NameError` at run time, not at import.
 
 and widen `test_every_expected_file_belongs_to_a_case` so a `.L5X` is expected rather than reported as an orphan — read the existing test's extension check and add the second suffix to it rather than writing a second test.
 
