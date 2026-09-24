@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok, error
 from .base import Capabilities, ControllerFacts, IoModel, Target
+from .l5x import L5X
 
 TARGETS: dict[str, Target] = {}
 
@@ -51,6 +52,7 @@ def target_for(name: str) -> CompileResult[Target]:
 
 
 __all__ = [
+    "L5X",
     "TARGETS",
     "Capabilities",
     "ControllerFacts",
@@ -60,3 +62,8 @@ __all__ = [
     "register",
     "target_for",
 ]
+
+# The registry is a mechanism until something is in it. Registering here, after
+# `register` exists, keeps the dependency one-way: a pack imports `base`, and
+# only the package imports the pack.
+register(L5X)
