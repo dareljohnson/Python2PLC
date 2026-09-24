@@ -315,9 +315,14 @@ def test_the_stub_s_block_annotations_spell_the_tables_types() -> None:
     annotation it declares for a block is compared against the *name* the tables'
     type carries, so `PT: BOOL` where the table says TIME fails here rather than
     being believed by an editor. Both directions, so an invented member or an
-    omitted one is the same failure. Blocks only: a standard function's signature
-    has arities and not parameter types in the tables, so there is nothing to
-    compare it against."""
+    omitted one is the same failure.
+
+    Blocks only, and only for the *types*: a standard function's row of the
+    tables holds arities and not parameter types, so its parameters cannot be
+    compared against a type. Its arity can, and
+    `test_the_stub_s_function_arity_matches_the_tables` below is what compares
+    it. The sentence here used to say there was "nothing to compare it against",
+    which was false — there is exactly the arity."""
     declared: dict[str, dict[str, str]] = {}
     for node in ast.parse(STUB.read_text(encoding="utf-8")).body:
         if not isinstance(node, ast.ClassDef) or node.name not in BLOCK_NAMES:
@@ -332,6 +337,47 @@ def test_the_stub_s_block_annotations_spell_the_tables_types() -> None:
         expected = {parameter: iec.name for parameter, iec in FB_PARAM_TYPES[name].items()}
         expected.update({member: iec.name for member, iec in FB_MEMBERS[name].items()})
         assert declared.get(name) == expected, f"{name}: {declared.get(name)} != {expected}"
+
+
+def test_the_stub_s_function_arity_matches_the_tables() -> None:
+    """The drift guard the block test above used to say could not be written.
+
+    `STD_FUNCTIONS` carries each standard function's arity — `TO_INT (1,)`,
+    `LIMIT (3,)`, `SEL (3,)`, and `MIN`/`MAX` a floor of 2 under
+    `STD_EXTENSIBLE` — so a stub that promised the wrong number of arguments
+    would be an editor approving a call this compiler refuses, which is the
+    failure the comment above the stub tests calls worse than no stub at all.
+    Nothing checked it, and the sentence claiming nothing *could* is why.
+
+    Two rules, because the tables state two things. A fixed function declares
+    exactly the number of positional parameters its row names. An extensible one
+    declares a *variadic* parameter, because a fixed signature cannot be a floor.
+    `checked` is asserted nonzero so the guard cannot pass by iterating nothing —
+    an empty loop is the failure mode a completeness check like this has.
+    """
+    declared = {
+        node.name: node
+        for node in ast.parse(STUB.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.FunctionDef)
+    }
+    checked = 0
+    for name, arities in STD_FUNCTIONS.items():
+        node = declared.get(name)
+        assert node is not None, f"the stub does not declare {name} at all"
+        if name in STD_EXTENSIBLE:
+            assert node.args.vararg is not None, (
+                f"{name}: the tables call it extensible, so its stub must declare a "
+                f"variadic parameter; it declares {len(node.args.args)} fixed ones"
+            )
+        else:
+            positional = len(node.args.posonlyargs) + len(node.args.args)
+            assert positional in arities, (
+                f"{name}: the stub declares {positional} positional parameters, but "
+                f"STD_FUNCTIONS says {arities}"
+            )
+        checked += 1
+    assert checked == len(STD_FUNCTIONS), f"the guard checked {checked} of {len(STD_FUNCTIONS)}"
+    assert checked > 0, "the guard checked no functions at all, so it proved nothing"
 
 
 def test_a_block_s_class_refuses_to_be_constructed() -> None:
