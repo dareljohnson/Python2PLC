@@ -46,7 +46,7 @@ Five deliberate departures, each argued here so a reviewer can reject one withou
    - `literal` — the notes record (E1, p.41) that booleans are `true`/`false` in L5X where L5K writes `1`/`0`, so a literal's spelling is target-sensitive; PM007 settles the ST spelling.
    §4's own growth sentence sanctions this ("`Dialect` grows one method and `IecDialect` implements it as today's behaviour"), and the `.st` goldens pin every one of the seven: `IecDialect` reproduces today's bytes exactly.
 2. **`Capabilities` gains five fields beside §9's six.** §9's `languages`, `types`, `time_base_ns`, `io_model`, `supports_retain`, `vendor_packs` are copied verbatim; added are `blocks`, `functions`, `refusals` (name → why), `unspellable_literals` and `time_limit_ns`. The first three are what make §10's `E-CAP-003` and §13.5's completeness test expressible: a table the test can fail on by name. `unspellable_literals` exists because a divergence with no *name* to refuse against — a `BOOL` literal spelling the manual leaves open — needs a construct-level home, and a literal kind is the honest key. `time_limit_ns` is the largest duration the target can represent; without it, `E-CAP-003`'s range refusal would have to know that Logix's presets are DINT milliseconds and MicroLogix's are 16-bit, which is vendor knowledge the negotiation must not hold. `identifier_limit` is deliberately **not** added: it lives in the pack module, and `Target.identifier` is the only policy anything reads.
-3. **`Requirement.literals` is new (spec §5 lists languages, types, granularity, I/O).** It is the carrier for `unspellable_literals`. Without it, departure 2's last field could never fire. `Requirement.time_tags_with_values` is the second field of that kind, and it is new for the same reason one level down: §7 retypes a TIME tag rather than refusing it, so whether the declaration carries a value is the fact that decides between a document and a refusal, and no other field can hold it — `time_uses` cannot say "no value" apart from "zero milliseconds", and a tag's initializer is deliberately not a `LiteralUse`.
+3. **`Requirement.literals` is new (spec §5 lists languages, types, granularity, I/O).** It is the carrier for `unspellable_literals`. Without it, departure 2's last field could never fire.
 4. **`compile_file` gains the `project_name` parameter §11 implies but the signature lacks.** `compile_source` has it; `compile_file` does not, so a build's target name falls back to the file stem. The CLI passes nothing (`--target l5x` must not rename the controller), but `build_target` and the golden harness need the seam.
 5. **The writer builds XML text by hand and checks it with `ElementTree`**, matching §14's rejection of `lxml` for this cycle. §13 of the *cycle-1* design spec anticipated `lxml`; §14 of this cycle's spec rejects it with a reason.
 
@@ -1406,7 +1406,7 @@ Spec §4 and §5 step 2. `Requirement` is a derived view of the IR, like `net.py
   - `p2plc.ir.needs.Name` — frozen, slots: `raw: str`, `kind: NameKind`, `scope: str`, `span: SourceSpan | None`.
   - `p2plc.ir.needs.Text` — frozen, slots: `value: str`, `where: str`, `span: SourceSpan | None`.
   - `p2plc.ir.needs.base_type(iec: IecType) -> IecType`
-  - `p2plc.ir.needs.Requirement` — frozen, slots, fields in this order: `languages: frozenset[Language]`, `types: frozenset[IecType]`, `blocks: frozenset[str]`, `functions: frozenset[str]`, `time_uses: tuple[TimeUse, ...]`, `literals: tuple[LiteralUse, ...]`, `time_tags_with_values: tuple[Tag, ...]`, `io_tags: tuple[Tag, ...]`, `retains: tuple[Tag, ...]`, `names: tuple[Name, ...]`, `texts: tuple[Text, ...]`, `headless_pous: tuple[Pou, ...]`.
+  - `p2plc.ir.needs.Requirement` — frozen, slots, fields in this order: `languages: frozenset[Language]`, `types: frozenset[IecType]`, `blocks: frozenset[str]`, `functions: frozenset[str]`, `time_uses: tuple[TimeUse, ...]`, `literals: tuple[LiteralUse, ...]`, `io_tags: tuple[Tag, ...]`, `retains: tuple[Tag, ...]`, `names: tuple[Name, ...]`, `texts: tuple[Text, ...]`, `headless_pous: tuple[Pou, ...]`.
   - `p2plc.ir.needs.requirement_of(project: Project) -> Requirement`
 
   `io_tags`, `retains` and `headless_pous` carry the IR objects rather than their names, so every diagnostic `negotiate` raises can point at the line the author wrote — which is the convention cycle 1 set and the design spec's §9 example shows (`--> conveyor.py:37`).
@@ -1604,8 +1604,18 @@ def test_every_diagnostic_can_point_at_the_source_line() -> None:
 
 
 def test_literals_are_classified() -> None:
+    """Three kinds, and the third one is worth naming here rather than discovering.
+
+    `TIME` is in the set because the fixture's routine body carries a `TIME(...)`
+    *value* in `self.jam(IN=self.start, PT=TIME(ms=250))`, and a `TimeLit` is a
+    `LiteralUse` of kind `TIME`. The fixture's `delay: TIME = INTERNAL(initial=0)`
+    contributes nothing: a tag's initializer is not a `LiteralUse` at all, so this
+    is the only TIME literal the walk can see.
+    """
     need = need_of()
-    assert {use.kind for use in need.literals} == {LiteralKind.BOOL, LiteralKind.NUMBER}
+    assert {use.kind for use in need.literals} == {
+        LiteralKind.BOOL, LiteralKind.NUMBER, LiteralKind.TIME
+    }
 
 
 def test_names_carry_their_kind_and_scope() -> None:
@@ -1892,12 +1902,6 @@ class Requirement:
 
     Tag-shaped facts carry the ``Tag`` rather than its name, so every diagnostic
     derived from them can point at the line the author wrote.
-
-    ``time_tags_with_values`` is the one tag-shaped fact that is neither a type
-    fact nor a ``TimeUse``: §7 retypes a TIME tag to `DINT` milliseconds, but
-    whether the declaration states a *value* at all is a property of the ``Tag``
-    and of nothing else — a ``TimeUse`` cannot say "no value" apart from "zero
-    milliseconds", and a tag's initializer is deliberately not a ``LiteralUse``.
     """
 
     languages: frozenset[Language]
@@ -1906,7 +1910,6 @@ class Requirement:
     functions: frozenset[str]
     time_uses: tuple[TimeUse, ...]
     literals: tuple[LiteralUse, ...]
-    time_tags_with_values: tuple[Tag, ...]
     io_tags: tuple[Tag, ...]
     retains: tuple[Tag, ...]
     names: tuple[Name, ...]
@@ -1976,18 +1979,10 @@ def requirement_of(project: Project) -> Requirement:
             )
 
     # A declared FB instance is a block the program needs even before it is called:
-    # the document has to declare the instance, not only invoke it. And a
-    # TIME-typed tag whose declaration carries a value is a fact of its own, taken
-    # here rather than in `_take_tag`: `_take_tag` folds *uses* into `time_uses`
-    # and deliberately discards a plain initial value (a tag's initializer is not
-    # a `LiteralUse`), and neither it nor a `TimeUse` can say "no value" apart from
-    # "zero". What the fact is *for* is `negotiate`'s business; this is its shape.
-    time_tags_with_values: list[Tag] = []
+    # the document has to declare the instance, not only invoke it.
     for tag in project.all_tags():
         if isinstance(tag.type, FbInstanceType):
             blocks.add(tag.type.fb_name)
-        if isinstance(tag.type, TimeType) and tag.initial is not None:
-            time_tags_with_values.append(tag)
 
     return Requirement(
         languages=frozenset(languages),
@@ -1996,7 +1991,6 @@ def requirement_of(project: Project) -> Requirement:
         functions=frozenset(functions),
         time_uses=tuple(time_uses),
         literals=tuple(literals),
-        time_tags_with_values=tuple(time_tags_with_values),
         io_tags=tuple(io_tags),
         retains=tuple(retains),
         names=tuple(names),
@@ -2743,9 +2737,9 @@ def _namespace(name: Name) -> tuple[str, str]:
     raise AssertionError(f"unhandled name kind {name.kind!r}")
 ```
 
-with the imports `from ..diagnostics import Diagnostic, DiagnosticSet, error, warning`, `from ..ir.needs import LiteralKind, Name, NameKind, Requirement, TimeUseKind`, `from ..ir.types import FbInstanceType, TimeType`, `from .base import IoModel, Target, quantize`.
+with the imports `from ..diagnostics import Diagnostic, DiagnosticSet, error, warning`, `from ..ir.needs import Name, NameKind, Requirement, TimeUseKind`, `from ..ir.types import FbInstanceType, TimeType`, `from .base import IoModel, Target, quantize`.
 
-One thing to fix as the test run names it: the `W-CAP-012` loop above is written awkwardly around a set of spans (a set can hold `None` and lose the duplicates the message needs). Rewrite it as a straight loop over the `TimeUseKind.TAG` uses, one warning each, which is what the docstring should then say:
+One thing to fix as the test run names it: the `W-CAP-012` loop above is written awkwardly around a set of spans (a set can hold `None` and lose the duplicates the message needs). Rewrite it as a straight loop over the `TimeUseKind.TAG` uses, one warning each, which is what the docstring should then say — and correct its message and advice while you are in it, because both halves are now claims about live behaviour and the wording below is the one that is true of both. The tag is not refused: `TIME` is a type this target holds, as a `DINT` count of milliseconds, which is §7's own mapping row. And the *number* is not unchanged once it is a count of whole milliseconds — `INTERNAL(initial=250_000_000)` is written as `250`, because 250_000_000 nanoseconds *is* 250 milliseconds:
 
 ```python
     if TimeType() not in capabilities.types:
@@ -2754,41 +2748,18 @@ One thing to fix as the test run names it: the `W-CAP-012` loop above is written
                 problems.append(
                     warning(
                         "W-CAP-012",
-                        f"TIME has no counterpart on target {target.name!r}; "
-                        f"{use.where} is written as whole milliseconds",
+                        f"{use.where} is a TIME tag retyped to DINT on target "
+                        f"{target.name!r}: it is written as whole milliseconds",
                         use.span,
-                        "the value is unchanged; the type is the target's",
+                        "the type is the target's now, and the value is a count in "
+                        "the target's own time base: milliseconds, not nanoseconds",
                     )
                 )
-    if LiteralKind.TIME in capabilities.unspellable_literals:
-        for tag in requirement.time_tags_with_values:
-            # The tag's *type* has a counterpart — §7 retypes it, and the warning
-            # above is the record of that. Its declared *value* does not: the
-            # document has to carry whole milliseconds (`duration_ticks` is the one
-            # rounding rule), and the value's other spelling is
-            # `Dialect.time_literal`, which raises while `DURATION` is `None`. Two
-            # spellings of one value that cannot both be right is no spelling, and
-            # a raise out of `build_target` is what the global constraints forbid,
-            # so the tag is refused by name. §10's `E-CAP-003` row is "a type with
-            # no counterpart"; this is the half of §7's mapping row that is left
-            # open, and `LiteralKind.TIME` in `unspellable_literals` *is* "this
-            # target has no duration spelling" —
-            # `test_a_duration_and_a_preset_stand_or_fall_together` holds that iff,
-            # which is what makes this condition the same decision as R68's. A TIME
-            # tag with no declared value is accepted and retyped, as §7 asks.
-            problems.append(
-                error(
-                    "E-CAP-003",
-                    f"{tag.name!r} is a TIME tag with a declared value, and "
-                    f"target {target.name!r} has no duration spelling for it",
-                    tag.span,
-                    "declare the tag without a value and set it from the routine, "
-                    "or use a duration this target can spell",
-                )
-            )
 ```
 
-Delete that block from where it stands and place this one in the same position, before the `W-CAP-011` loop, so a tag's typecast warning is reported before its precision warning — the order the design spec's §10 note implies ("both can fire on one tag: one says the value changed, the other that the type did"). The second loop rides in the same edit because it is the same question asked about the other half of a TIME tag's row: the type is settled, the value is not, and the two must be decided together or one of them contradicts the other.
+Delete that block from where it stands and place this one in the same position, before the `W-CAP-011` loop, so a tag's typecast warning is reported before its precision warning — the order the design spec's §10 note implies ("both can fire on one tag: one says the value changed, the other that the type did").
+
+**`W-CAP-012` has no refusal beside it, and must not grow one.** TIME *is* a type the target can hold — it holds it as a `DINT` count of milliseconds, which is §7's own mapping row and §10's own row for this warning, and refusing the tag would cancel the write this warning announces. The declared *value* is not a second question either: a tag's declaration never reaches the routine text, `_routine` builds `<STContent>` from the emitted text alone, so the number in `<Data>` is the only spelling of it in the artifact — and `duration_ticks` answers that number in every world, spelling or no spelling. One fact, one diagnostic, and this fact's diagnostic is the warning.
 
 - [ ] **Step 5: Run it and make it pass**
 
@@ -3814,7 +3785,7 @@ Spec §6's skeleton and §7's mapping table, as one pure function. Hand-written 
   - `p2plc.targets.l5x.writer.STRUCT_TYPES: Mapping[str, str]`, `STRUCT_MEMBERS: Mapping[str, Mapping[str, tuple[str, str]]]`
   - `p2plc.targets.l5x.writer.document(project: Project, texts: Mapping[tuple[str, str], str], facts: ControllerFacts) -> str`
   - `p2plc.targets.l5x.writer.artifact_name(project: Project) -> str`
-  - private, and named here only so a later reader can find them: `_escape`, `_cdata`, `_attribute`, `_data_type`, `_value_element`, `_render`, `_timer_structure`, `_counter_structure`, `_tag`, `_described`, `_io_note`, `_description`, `_line`, `_routine`, `_program`, `_task`
+  - private, and named here only so a later reader can find them: `_escape`, `_cdata`, `_attribute`, `_data_type`, `_value_element`, `_value_text`, `_render`, `_timer_structure`, `_counter_structure`, `_tag`, `_described`, `_io_note`, `_description`, `_line`, `_routine`, `_program`, `_task`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -4343,20 +4314,15 @@ def _value_element(iec: IecType, value: object, tag_name: str) -> str:
     and the check that would have caught a malformed IR is a `# type: ignore`
     instead.
 
-    The last branch is the raw one, and a `TIME` tag never reaches it while
-    `DURATION` is `None`: §7 retypes the tag to `DINT`, and a TIME tag whose
-    declaration carries a *value* is refused by `negotiate` (E-CAP-003, in the
-    same pass as `W-CAP-012`), because as written this branch would put raw
-    nanoseconds in the file where `W-CAP-012` says the same tag "is written as
-    whole milliseconds". So the branch is unreachable for the reason the
-    negotiation gives, not because TIME itself is refused — a TIME tag with no
-    value does reach `_data_type` and is written as a `DINT`. The day a duration
-    gets a spelling, the refusal lifts and this branch becomes reachable: it must
-    then route `value` through `duration_ticks` first, and that is the edit this
-    note records rather than makes. Parked rather than fixed now because the
-    routed branch would be reachable and testable only against a hand-built
-    `Capabilities` that no shipped pack has, and the price of ever adding such a
-    target is the fixture that exercises this branch plus the assertion on it.
+    The last branch renders one leaf, and a `TIME`'s value does not go into it
+    raw: `_value_text` sends it — a scalar's or an array element's, which is why
+    the element loop below calls the same function rather than `_escape` directly
+    — through `duration_ticks` first. §7's row writes a TIME tag as
+    `DataType="DINT"` in whole milliseconds while the IR holds nanoseconds, so the
+    raw value would be the wrong number in the file, by a factor of the target's
+    time base. The *count* was never owed a spelling: `duration_ticks` reads
+    `CAPABILITIES.time_base_ns` and answers in every world — the same reasoning
+    that makes a TIMER's `PRE` a known fact rather than a refusal.
     """
     data_type, _ = _data_type(iec)
     if isinstance(value, TimerPreset):
@@ -4370,11 +4336,36 @@ def _value_element(iec: IecType, value: object, tag_name: str) -> str:
                 f"{value!r}; an array's initial value is a sequence"
             )
         elements = "".join(
-            f'<Element Index="[{index}]" Value="{_escape(item)}"/>'
+            f'<Element Index="[{index}]" Value="{_value_text(iec.element, item)}"/>'
             for index, item in enumerate(value)
         )
         return f'<Array DataType="{data_type}" Dimensions="{iec.length}">{elements}</Array>'
-    return f'<DataValue DataType="{data_type}" Value="{_escape(_render(value))}"/>'
+    return f'<DataValue DataType="{data_type}" Value="{_value_text(iec, value)}"/>'
+
+
+def _value_text(iec: IecType, value: object) -> str:
+    """One leaf value, escaped, in the units the target writes it in.
+
+    `_data_type` decides the *type* a value is written as and this decides the
+    *number*; they disagree for exactly one type, and this is the function that
+    settles it. §7 retypes a TIME tag to `DINT` **milliseconds** while the IR
+    holds a TIME in nanoseconds (`sim/memory.py`), so a TIME's value goes through
+    `duration_ticks` — the plan's one rounding rule, and literally the call
+    `negotiate` makes to compute the count `W-CAP-011` announces. Scalar and array
+    element alike: every element of an `ARRAY[0..3] OF TIME` is a `DINT` count of
+    milliseconds too, and `_data_type` already recurses to `DINT` for them.
+
+    The narrowing is deliberate. A program can only ever declare a TIME tag's
+    value as an integer of nanoseconds — measured, `INTERNAL(initial=250_000_000)`
+    is an `int` while `TIME(ms=250)`, `250`, `250.5`, `"x"` and `True` are all
+    `E-TYP-033` or `E-TYP-039`, so no such tag exists — and a non-integer reaching
+    here is a malformed IR. It is rendered as it stands rather than rounded into
+    something plausible or raised over: a raise would be this project's bug
+    escaping `build_target`, which is the one thing the writer must not do.
+    """
+    if isinstance(iec, TimeType) and isinstance(value, int) and not isinstance(value, bool):
+        return _escape(_render(duration_ticks(value)))
+    return _escape(_render(value))
 
 
 def _render(value: object) -> str:
@@ -5115,11 +5106,13 @@ def test_routine_texts_goes_through_the_targets_dialect() -> None:
 
 # A TIME tag is the one type §7 does not refuse: its mapping row retypes the tag
 # to `DINT` milliseconds and `W-CAP-012` is the record, so `negotiate`'s type loop
-# must not refuse it. Its declared *value* is the half that row leaves open, and
-# the pair of tests below is the whole of that decision — no value: accepted and
-# retyped; a value: refused by name, in the same world, because the document's
-# whole milliseconds and the routine text's duration literal have no common
-# spelling while `DURATION` is `None`.
+# must not refuse it — and the declared *value* is not a second question either.
+# The IR holds a TIME in nanoseconds (`sim/memory.py`) and §7's row writes whole
+# milliseconds, so the value is converted by `duration_ticks` — the one rounding
+# rule, literally the call `negotiate` computes `W-CAP-011` with, so the warning
+# and the file agree by construction rather than by two implementations being kept
+# in step. The tests assert the converted *number*, not just the type: "not
+# refused" is proved by the absent error, and "converted" only by the 250.
 TIME_SOURCE = '''
 from p2plc import BOOL, TIME, INTERNAL, plc_program, routine, ST
 
@@ -5149,12 +5142,40 @@ def time_program(elapsed: str) -> Compiled:
     return result.value
 
 
-def test_a_time_tag_with_no_value_is_retyped_to_a_dint_of_milliseconds() -> None:
-    """§7's mapping row, landed as the spec writes it: `| TimeType tag |
-    DataType="DINT", milliseconds, with W-CAP-012 |`.
+def test_a_time_tag_with_a_value_is_retyped_and_its_value_converted() -> None:
+    """§7's mapping row, end to end: `| TimeType tag | DataType="DINT",
+    milliseconds, with W-CAP-012 |`.
 
-    The tag is not refused — its type has a counterpart — and the warning is the
-    whole of the record that the type now belongs to the target.
+    Three claims in one build, and the third is the one that carries the weight:
+    the tag is not refused (§7 retypes it, so there is no `E-CAP-003` beside the
+    warning), the warning records that the type now belongs to the target, and
+    `<Data>` carries **250** — the nanosecond value converted to whole
+    milliseconds. An assertion on the type alone would pass for a writer that
+    dropped 250000000 into a `DINT` field.
+    """
+    result = build_target(
+        time_program("elapsed: TIME = INTERNAL(initial=250_000_000)"), "l5x"
+    )
+    assert isinstance(result, Ok), result.diagnostics.items
+    assert not result.value.diagnostics.errors
+    assert [d.code for d in result.value.diagnostics.warnings] == ["W-CAP-012"]
+    root = ET.fromstring(result.value.artifact.text)
+    tag = root.find("./Controller/Programs/Program/Tags/Tag[@Name='elapsed']")
+    assert tag is not None
+    assert tag.get("DataType") == "DINT"
+    data_value = tag.find("./Data/DataValue")
+    assert data_value is not None
+    assert data_value.get("Value") == "250"
+
+
+def test_a_time_tag_with_no_value_is_retyped_and_writes_no_value() -> None:
+    """The same row with the declaration's value left out.
+
+    Kept beside the test above because it is not a duplicate of it: `INTERNAL()`
+    gives `Tag.initial is None`, and a declaration with no value must write an
+    empty `<Data>` rather than a `DataValue` of some default — a writer that
+    filled one in would satisfy every assertion above. The retype is the same
+    one, and it is asserted here too so that the pair reads as one rule.
     """
     result = build_target(time_program("elapsed: TIME = INTERNAL()"), "l5x")
     assert isinstance(result, Ok), result.diagnostics.items
@@ -5164,30 +5185,12 @@ def test_a_time_tag_with_no_value_is_retyped_to_a_dint_of_milliseconds() -> None
     tag = root.find("./Controller/Programs/Program/Tags/Tag[@Name='elapsed']")
     assert tag is not None
     assert tag.get("DataType") == "DINT"
-
-
-def test_a_time_tag_with_a_value_is_refused_by_name_and_still_warns() -> None:
-    """The other half of the same row, and the reason it is a refusal rather than
-    a retype: the document must carry whole milliseconds (`duration_ticks` is the
-    one rounding rule) while the value's other spelling is
-    `Dialect.time_literal`, which raises while `DURATION` is `None` — and a raise
-    out of `build_target` is what the global constraints forbid. The warning
-    stands beside the error because §10 designs that state: "`W-CAP-011` and
-    `W-CAP-012` can both fire on one tag".
-    """
-    result = build_target(
-        time_program("elapsed: TIME = INTERNAL(initial=250_000_000)"), "l5x"
-    )
-    assert isinstance(result, Err)
-    assert [d.code for d in result.diagnostics.errors] == ["E-CAP-003"]
-    assert "elapsed" in result.diagnostics.errors[0].message
-    assert result.diagnostics.errors[0].span is not None
-    assert [d.code for d in result.diagnostics.warnings] == ["W-CAP-012"]
+    assert tag.find("./Data/DataValue") is None
 ```
 
 Two things about those tests, both measured. A target that is not the singleton is a local subclass of `L5xTarget`, with `capabilities` overridden in the class body: a class attribute is assignable, a *method* is not — `target.write = never` is `method-assign` to `mypy`, so the ordering test overrides `write` in the subclass instead and writes out its signature. And `TO_INT` in the fourth test's source: measured, `dsl/stdlib.py` exports it and `self.motor = TO_INT(self.start) > 0` compiles to `Ok` with a `Call(func='TO_INT')` in the routine's body, so it stays.
 
-The last two tests are where the spec's TIME row is proved, and they are here rather than in Task 7 because half of the claim is the *document*: `DataType="DINT"` is the writer's, and Task 7's file has no writer and no pack. Both use a hand-written source rather than a corpus case, because the subject is one declaration: measured, `elapsed: TIME = INTERNAL()` gives `Tag.initial is None` and `elapsed: TIME = INTERNAL(initial=250_000_000)` gives an `int` in nanoseconds, while a bare `elapsed: TIME` is `E-TYP-033`, so "a tag with no initial value" is the constructor call with the keyword left out. Their expected diagnostics are exactly `["W-CAP-012"]` and `["E-CAP-003"] + ["W-CAP-012"]`: the program has no block, no function, no I/O, no retain and no literal in its body, so nothing else in `negotiate` can fire. The refusal's message contains the tag's name because `negotiate` reads it off `Requirement.time_tags_with_values`, which carries the `Tag` for exactly that reason — and Task 15's `test_every_refusal_names_a_construct_the_pack_itself_refuses` is satisfied by the same word, since `unspellable_literals` holds `LiteralKind.TIME`.
+The two TIME tests are where the spec's row is proved, and they are here rather than in Task 7 because half of the claim is the *document*: `DataType="DINT"` and the converted `<Data>` are the writer's, and Task 7's file has no writer and no pack. Both use a hand-written source rather than a corpus case, because the subject is one declaration: measured, `elapsed: TIME = INTERNAL()` gives `Tag.initial is None` and `elapsed: TIME = INTERNAL(initial=250_000_000)` gives an `int` in nanoseconds — and that integer is the *only* shape a source can produce, since `TIME(ms=250)`, `250`, `250.5`, `"x"` and `True` are each `E-TYP-033` or `E-TYP-039` — while a bare `elapsed: TIME` is `E-TYP-033`, so "a tag with no initial value" is the constructor call with the keyword left out. Both expect exactly `["W-CAP-012"]`: the program has no block, no function, no I/O, no retain and no literal in its body, so nothing else in `negotiate` can fire, and the second build's list is a warning *alone* rather than a warning beside an `E-CAP-003`. The no-value test stays because it is not a duplicate: `_tag` writes `<Data Format="Decorated"/>` with no `DataValue` at all when there is no value, which is a fact the first test cannot see.
 
 `target` **is** in the Interfaces block above (`target: Target | None = None`), and Step 3's fence resolves it *before* it calls `target_for`: a bare `Target` has no `.value`, so a fence that read `chosen.value` unconditionally would raise `AttributeError: 'L5xTarget' object has no attribute 'value'` for the one caller this parameter exists for, and would be a `union-attr` error to `mypy` besides.
 
