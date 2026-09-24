@@ -28,3 +28,4 @@
 
 # Golden artifacts are compared byte for byte, so they check out as LF everywhere.
 tests/golden/**/*.st text eol=lf
+tests/golden/**/*.L5X text eol=lf

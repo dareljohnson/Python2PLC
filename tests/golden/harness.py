@@ -16,9 +16,10 @@ from pathlib import Path
 
 from cases import Case
 
+from p2plc.build import build_target
 from p2plc.cli.main import write_artifact
 from p2plc.diagnostics import Err, Ok
-from p2plc.frontend.compiler import compile_file
+from p2plc.frontend.compiler import Compiled, compile_file
 from p2plc.generators import Artifact, emit_project
 from p2plc.ir.program import Language, Project
 from p2plc.sim import Fault, ScanRuntime, Trace, TraceRecorder
@@ -88,12 +89,62 @@ def compile_case(case: Case) -> Project:
     return result.value.project
 
 
+def compiled_case(case: Case) -> Compiled:
+    """A case, compiled with its diagnostics.
+
+    ``compile_case`` throws the diagnostics away, which is right for the eleven
+    tests that only need a project. The structural tests need the other half, so
+    this is the one place a case's diagnostics are reachable.
+    """
+    source = program_of(case)
+    result = compile_file(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    return result.value
+
+
 def artifacts_of(case: Case) -> tuple[Artifact, ...]:
     """Every artifact the case's program emits, in declaration order."""
     result = emit_project(compile_case(case), Language.ST)
     if isinstance(result, Err):
         raise AssertionError(result.diagnostics.items)
     return result.value
+
+
+def l5x_of(case: Case) -> Artifact | None:
+    """The case's controller document, or ``None`` when the pack refuses it.
+
+    ``None`` rather than an assertion, because several of the seven cases may have
+    no document at all: the pack refuses an edge block unconditionally (§10 names
+    R_TRIG and F_TRIG), and whether a timer, a counter and a conversion function
+    can be spelled is Task 1's measurement. Returning ``None`` makes every caller
+    state what it does about that, which is the point — ``approve`` writes no golden
+    for a case with no document, and the corpus test checks that no stale one was
+    left behind.
+
+    No processor: the goldens are compared byte for byte and a processor type is
+    a fact about a machine, not about the program. A case that wants one asks for
+    it in its own test.
+    """
+    built = build_target(compiled_case(case), "l5x")
+    if isinstance(built, Err):
+        return None
+    return built.value.artifact
+
+
+def artifacts_of_every_kind(case: Case) -> tuple[Artifact, ...]:
+    """Every file this project writes for a case, in a stable order.
+
+    ``golden_for`` derives its path from the artifact's own name, so a ``.L5X`` needs
+    no new path logic — which is the reason this is a tuple of artifacts rather
+    than a second pair of functions.
+
+    A refused document contributes nothing, so ``approve`` writes no golden for it
+    and ``test_corpus.py`` has nothing to compare. That is the right outcome for a
+    case the pack cannot build; where it would be *wrong* is if the refusal were
+    new, and ``test_structure.py``'s pinned table is what fails then.
+    """
+    document = l5x_of(case)
+    return (*artifacts_of(case), document) if document is not None else artifacts_of(case)
 
 
 def run_case(case: Case) -> Outcome:
@@ -148,7 +199,7 @@ def difference(golden: Path, text: str, artifact: Artifact) -> str:
 def approve(case: Case) -> tuple[Path, ...]:
     """Write every golden for a case, atomically, and return where they went."""
     written: list[Path] = []
-    for artifact in artifacts_of(case):
+    for artifact in artifacts_of_every_kind(case):
         destination = golden_for(case, artifact)
         destination.parent.mkdir(parents=True, exist_ok=True)
         result = write_artifact(destination, artifact)

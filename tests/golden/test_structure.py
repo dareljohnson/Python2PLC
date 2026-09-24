@@ -1,0 +1,256 @@
+"""Claims that hold for every case at once, in the controller document.
+
+A golden comparison answers "did this change". These answer "is this right" —
+and they answer it for a case somebody adds next cycle, without that person
+having to remember to write them. Every one of them walks the whole corpus.
+"""
+
+from __future__ import annotations
+
+import xml.etree.ElementTree as ET
+from collections.abc import Mapping
+from typing import cast
+
+import pytest
+from cases import CASES, Case
+from harness import compiled_case
+
+from p2plc.build import build_target
+from p2plc.diagnostics import Err, Ok
+from p2plc.targets.l5x.capabilities import CAPABILITIES, IDENTIFIER_LIMIT, REFUSALS, identifier
+
+
+@pytest.fixture(params=CASES, ids=lambda case: case.name)
+def case(request: pytest.FixtureRequest) -> Case:
+    # `request.param` is `Any` to a type checker, and this is the one line that
+    # knows it is a `Case` because `params=CASES` is three lines up. `cast` rather
+    # than `type: ignore` so a later change to `params` is still checked here.
+    return cast(Case, request.param)
+
+
+def document_or_skip(case: Case) -> str:
+    """A case's controller document as text, or a skip if the pack refuses it.
+
+    Two thirds of this file is structural claims about a document, and four of
+    the seven cases may have no document at all. Skipping is the honest answer
+    rather than an empty pass: the refusal is `PINNED`'s subject, and a claim
+    about a document that does not exist is not a claim that can hold.
+
+    The direction matters. A case that *stops* being refused starts running every
+    test below, so a pack that quietly widens its abilities cannot also quietly
+    skip the checks on them; and a case that starts being refused fails the
+    pinned test, so a pack that narrows cannot do it silently either.
+    """
+    built = build_target(compiled_case(case), "l5x")
+    if isinstance(built, Err):
+        codes = ", ".join(sorted({d.code for d in built.diagnostics.errors}))
+        pytest.skip(f"{case.name} is refused by the pack ({codes}); see PINNED")
+    return built.value.artifact.text
+
+
+@pytest.fixture
+def document(case: Case) -> ET.Element:
+    """The case's controller document, parsed.
+
+    Parsed rather than string-matched, so a test here states a structural claim
+    and not a spelling one — the spelling is the golden's job.
+    """
+    return ET.fromstring(document_or_skip(case))
+
+
+# ── What each case's build refuses ───────────────────────────────────────────
+#
+# One row per case, listing the *error* codes that case's `l5x` build produces.
+# Warnings are not here: `W-CAP-013` fires for every case with an I/O tag and is
+# a fact about the corpus, not about a case.
+#
+# The point of pinning per case rather than asserting "some cases refuse" is that
+# a case which starts refusing, or stops refusing, changes this table — and the
+# change is a line in a diff that a reviewer reads. A refusal silently approved
+# into a golden is the failure this table exists to make visible.
+#
+# The three cells marked "Task 1" are filled from the research, which Task 15
+# runs after. The rule for filling one is not "whatever the build said": it is
+# that every `E-CAP-003` here must name a construct the pack lists in `REFUSALS`
+# or in `unspellable_literals`, which the second test below checks. A code with
+# no entry behind it is the pack being unable to do something it claims it can,
+# and that is a bug to fix rather than a baseline to approve.
+PINNED: Mapping[str, frozenset[str]] = {
+    # `conveyor` carries a counter and an edge block of its own — `part_count :=
+    # parts.CV;` and `sealed := (((edge.Q OR sealed) AND stop_btn) …` — so the
+    # pack refuses `CTU` and `R_TRIG` on it. Measured, not reasoned from the
+    # table: the two constructs the build prints are exactly those.
+    "conveyor": frozenset({"E-CAP-003"}),
+    # BOOL logic, arithmetic and control flow: the dialect spells all of it
+    # directly, so a refusal here is a regression.
+    "control_flow": frozenset(),
+    "fault_divide": frozenset(),
+    # R_TRIG and F_TRIG are refused by name in §10's table unconditionally: our
+    # IR invokes them with a `CLK` operand and the manuals do not settle what
+    # neutral text an edge block has. Derived from the spec, not measured.
+    "edges": frozenset({"E-CAP-003"}),
+    # Task 1's measurement. `timers` needs TON, `counters` needs CTU/CTD, and
+    # `functions` needs the conversion functions — so each of these three is
+    # exactly the enable question (Task 1 Step 3c) and the conversion-name row
+    # (Step 3d). If both came back settled, all three are `frozenset()`; if the
+    # enable question came back open, all three are `frozenset({"E-CAP-003"})`
+    # and `CAPABILITIES.blocks` holds no timer at all.
+    "timers": frozenset({"E-CAP-003"}),
+    "counters": frozenset({"E-CAP-003"}),
+    "functions": frozenset({"E-CAP-003"}),
+}
+
+# The codes a build of this corpus may produce at all. §10's table, named here so
+# a task that invents a code fails rather than pinning it. `E-CAP-001` is not
+# `negotiate`'s — cycle 1 raises it when there is no generator for a language —
+# but it is a real code that predates this cycle, and membership is all this
+# checks; `build_target` cannot reach it.
+DEFINED_CODES = frozenset({"E-CAP-001", "E-CAP-002", "E-CAP-003", "E-CAP-004"})
+
+
+def test_every_case_refuses_exactly_what_it_is_pinned_to(case: Case) -> None:
+    built = build_target(compiled_case(case), "l5x")
+    if isinstance(built, Ok):
+        produced = frozenset(d.code for d in built.value.diagnostics.errors)
+    else:
+        produced = frozenset(d.code for d in built.diagnostics.errors)
+    assert produced == PINNED[case.name], (
+        f"{case.name} produced {sorted(produced)}; if that is the change Task 1 "
+        f"measured, update PINNED — and if it is not, this is a regression the "
+        f"goldens would otherwise absorb"
+    )
+
+
+def test_every_refusal_names_a_construct_the_pack_itself_refuses(case: Case) -> None:
+    """The check that makes the table above a *verified* record rather than a
+    transcription of whatever the build happened to do.
+
+    `E-CAP-003` says the target cannot express something. That is only true if
+    the pack's own tables say so: the construct has to appear in `REFUSALS`, or
+    the literal kind in `unspellable_literals`. A refusal whose message names
+    neither is the pack failing at something `CAPABILITIES` claims it can do,
+    which no pinned table should ever be allowed to bless.
+    """
+    built = build_target(compiled_case(case), "l5x")
+    if isinstance(built, Ok):
+        diagnostics = built.value.diagnostics.errors
+    else:
+        diagnostics = built.diagnostics.errors
+    owed = {name.upper() for name in REFUSALS}
+    owed |= {kind.name.upper() for kind in CAPABILITIES.unspellable_literals}
+    for diagnostic in diagnostics:
+        assert diagnostic.code in DEFINED_CODES, diagnostic.code
+        if diagnostic.code != "E-CAP-003":
+            continue
+        assert any(name in diagnostic.message.upper() for name in owed), (
+            f"{case.name}: {diagnostic.message!r} names no entry in the pack's "
+            f"refusal tables, so the pack is refusing something it claims it can "
+            f"do. Either the capability table is wrong or the check is."
+        )
+
+
+def test_a_case_that_is_not_pinned_cannot_be_built(case: Case) -> None:
+    """The table is keyed by case name, so a case added without a row would
+    raise `KeyError` in the two tests above — this one turns that into a message
+    saying what to do about it."""
+    assert case.name in PINNED, (
+        f"{case.name} has no PINNED row: add one, with the codes its `l5x` build "
+        f"produces, and check each against §10's table"
+    )
+
+
+def test_every_program_names_a_routine_it_contains(case: Case, document: ET.Element) -> None:
+    """`MainRoutineName` pointing at a routine the program does not have is a
+    program whose task runs nothing, and the file imports without complaint.
+    The manual's reason for the attribute is exactly this."""
+    for program in document.findall("./Controller/Programs/Program"):
+        name = program.get("MainRoutineName")
+        assert name is not None, program.get("Name")
+        routines = {routine.get("Name") for routine in program.findall("./Routines/Routine")}
+        assert name in routines, (program.get("Name"), name, routines)
+
+
+def test_every_scheduled_program_exists(case: Case, document: ET.Element) -> None:
+    """The other half: a task scheduling a program that is not there would leave
+    the program unscheduled in fact and scheduled on paper."""
+    declared = {
+        program.get("Name") for program in document.findall("./Controller/Programs/Program")
+    }
+    scheduled = {
+        program.get("Name")
+        for program in document.findall(
+            "./Controller/Tasks/Task/ScheduledPrograms/ScheduledProgram"
+        )
+    }
+    assert scheduled
+    assert scheduled <= declared, scheduled - declared
+
+
+def test_every_declared_program_is_scheduled(case: Case, document: ET.Element) -> None:
+    """And the third direction, which is the one that silently loses work: a
+    program present and unreferenced is a program that never runs."""
+    declared = {
+        program.get("Name") for program in document.findall("./Controller/Programs/Program")
+    }
+    scheduled = {
+        program.get("Name")
+        for program in document.findall(
+            "./Controller/Tasks/Task/ScheduledPrograms/ScheduledProgram"
+        )
+    }
+    assert declared == scheduled, declared - scheduled
+
+
+def test_every_emitted_name_is_a_legal_logix_identifier(case: Case, document: ET.Element) -> None:
+    """`identifier` is idempotent, so anything this program wrote is already what
+    `identifier` would make of it. A name that is not is a name that reached the
+    document by some path other than the pack's one policy — which is the whole
+    reason §10 says one policy read from two places."""
+    checked = 0
+    for element in document.iter():
+        name = element.get("Name")
+        if name is None:
+            continue
+        checked += 1
+        assert identifier(name) == name, (element.tag, name)
+        assert len(name) <= IDENTIFIER_LIMIT, (element.tag, name)
+    assert checked, "the document declared no names at all"
+
+
+def test_the_line_numbers_are_contiguous_from_zero(case: Case, document: ET.Element) -> None:
+    """§6's assumption, stated as an assertion over the whole corpus: whichever
+    way the product reads them, a gap or a repeated number is a claim about which
+    line is which that neither reading can rescue."""
+    for routine in document.iter("Routine"):
+        numbers = [int(line.get("Number", "-1")) for line in routine.findall("./STContent/Line")]
+        assert numbers == list(range(len(numbers))), routine.get("Name")
+
+
+def test_no_routine_has_an_empty_line_number_list(case: Case, document: ET.Element) -> None:
+    """A `<Routine>` with no `<Line>` imports as a routine that does nothing —
+    which, for a case whose routine does something, is the failure this corpus
+    exists to prevent."""
+    for routine in document.iter("Routine"):
+        assert routine.findall("./STContent/Line"), routine.get("Name")
+
+
+def test_the_document_parses_for_every_case(case: Case) -> None:
+    """Redundant with the `document` fixture on purpose: this one fails with the
+    case named and nothing else in the way, so a parse failure is read as a parse
+    failure rather than as a broken assertion in a structural test."""
+    ET.fromstring(document_or_skip(case))
+
+
+def test_the_same_case_renders_the_same_bytes_twice(case: Case) -> None:
+    """Determinism, per case. The goldens depend on it and a diff review of a
+    golden that changed for no reason depends on it more.
+
+    Two separate builds rather than two calls to the fixture: a fixture is
+    evaluated once per test, so comparing it to itself would assert nothing.
+    """
+    first = build_target(compiled_case(case), "l5x")
+    if isinstance(first, Err):
+        pytest.skip(f"{case.name} is refused by the pack; see PINNED")
+    second = build_target(compiled_case(case), "l5x")
+    assert isinstance(second, Ok)
+    assert first.value.artifact.text == second.value.artifact.text
