@@ -2043,7 +2043,10 @@ def _take_tag(
     if tag.doc:
         texts.append(Text(tag.doc, path, tag.span))
     types.add(base_type(tag.type))
-    if isinstance(tag.type, TimeType):
+    if isinstance(base_type(tag.type), TimeType):
+        # `base_type`, not `tag.type`: an `ARRAY[0..3] OF TIME` is a TIME tag too,
+        # and `_value_element` converts its elements to whole milliseconds exactly
+        # as it does a scalar's — a retype nothing would record without this.
         time_uses.append(TimeUse(0, TimeUseKind.TAG, path, tag.span))
     match tag.initial:
         case TimerPreset(ns=ns):
@@ -2107,10 +2110,11 @@ Create `tests/targets/__init__.py` empty first, then write `tests/targets/test_n
 ```python
 """One pure function decides everything a target cannot express.
 
-Each test names one row of the design's §10 table. Two cases are built from the
+Each test names one row of the design's §10 table. Three cases are built from the
 IR rather than from a program, on purpose: a POU with no routine, which the
-frontend refuses long before this, and a requirement that names a standard
-function, which is how the function row of the table is reached.
+frontend refuses long before this; a requirement that names a standard function,
+which is how the function row of the table is reached; and an `ARRAY[0..3] OF
+TIME` tag, which no DSL construct produces.
 """
 
 from collections.abc import Callable
@@ -2121,8 +2125,8 @@ from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
 from p2plc.ir.needs import LiteralKind, Requirement, Text, requirement_of
 from p2plc.ir.nodes import SourceSpan
-from p2plc.ir.program import Pou, PouKind, Project
-from p2plc.ir.types import IEC_BOOL, TimeType
+from p2plc.ir.program import Language, Pou, PouKind, Project, Routine, Scope, Tag, TagKind
+from p2plc.ir.types import IEC_BOOL, ArrayType, TimeType
 from p2plc.targets.base import Capabilities, IoModel, quantize
 from p2plc.targets.negotiate import negotiate
 
@@ -2134,10 +2138,11 @@ EMPTY_SPAN = SourceSpan("empty.py", 1, 1, 1, 6)
 # The timers corpus, plus the shapes only the other corpora have: controller-scoped
 # tags (conveyor's retained tag), two I/O-bound tags (every corpus), a TIME-typed
 # tag, and a 5-second preset against a 250 ms call (timers). Every one of those is
-# load-bearing below — the TIME tag is the only route to W-CAP-012, the BOOL literal
-# in the body is the only route to the unspellable-literal row, and the two I/O tags
-# are what W-CAP-013 counts. It compiles today; if a later change to the DSL stops
-# it, fix the source here rather than the assertion below it.
+# load-bearing below — the TIME tag is the only route to W-CAP-012 this corpus can
+# take, the BOOL literal in the body is the only route to the unspellable-literal
+# row, and the two I/O tags are what W-CAP-013 counts. It compiles today; if a
+# later change to the DSL stops it, fix the source here rather than the assertion
+# below it.
 COMPILED = compile_source(
     '''
 from p2plc import (
@@ -2353,6 +2358,57 @@ def test_w_cap_012_when_a_time_tag_is_retyped() -> None:
     diagnostics = negotiate(NEED, target)
     assert [d.code for d in diagnostics.warnings] == ["W-CAP-012"]
     assert diagnostics.warnings[0].span is not None
+
+
+def test_w_cap_012_for_an_array_of_time() -> None:
+    """A TIME tag is a TIME tag at its element type too, and only `base_type` says so.
+
+    No DSL construct builds an `ArrayType` — measured, it appears in `ir/types.py`
+    and in hand-built IRs, nowhere else — so this program is written out by hand,
+    the way the cases above are. The tag's initial value is left off rather than
+    given a sequence `InitialValue` does not admit: what is under test is the walk,
+    and the walk reads the declaration.
+    """
+    arrays = Project(
+        name="Arrays",
+        tags=(),
+        pous=(
+            Pou(
+                name="Arrays",
+                kind=PouKind.PROGRAM,
+                tags=(
+                    Tag(
+                        name="delays",
+                        type=ArrayType(TimeType(), length=4),
+                        kind=TagKind.INTERNAL,
+                        scope=Scope.CONTROLLER,
+                        io=None,
+                        initial=None,
+                        doc=None,
+                        span=EMPTY_SPAN,
+                    ),
+                ),
+                routines=(
+                    Routine(
+                        name="main",
+                        language=Language.ST,
+                        body=(),
+                        doc=None,
+                        span=EMPTY_SPAN,
+                    ),
+                ),
+                doc=None,
+                span=EMPTY_SPAN,
+            ),
+        ),
+    )
+    target = a_target(
+        types=capable_capabilities().types - {TimeType()},
+        time_base_ns=1,
+        time_limit_ns=None,
+    )
+    diagnostics = negotiate(requirement_of(arrays), target)
+    assert [d.code for d in diagnostics.warnings] == ["W-CAP-012"]
 
 
 def test_w_cap_013_for_every_io_bound_tag() -> None:
@@ -2761,6 +2817,8 @@ Delete that block from where it stands and place this one in the same position, 
 
 **`W-CAP-012` has no refusal beside it, and must not grow one.** TIME *is* a type the target can hold — it holds it as a `DINT` count of milliseconds, which is §7's own mapping row and §10's own row for this warning, and refusing the tag would cancel the write this warning announces. The declared *value* is not a second question either: a tag's declaration never reaches the routine text, `_routine` builds `<STContent>` from the emitted text alone, so the number in `<Data>` is the only spelling of it in the artifact — and `duration_ticks` answers that number in every world, spelling or no spelling. One fact, one diagnostic, and this fact's diagnostic is the warning.
 
+Read that as a limit on *tag* refusals, not on refusals that mention TIME, because the pack does refuse a TIME and must keep doing it: `unspellable_literals` carries `LiteralKind.TIME`, so `negotiate`'s literal loop raises `E-CAP-003` for a `TIME(...)` *written in a routine body*, which has no spelling while Task 9's `DURATION` is `None`. That refusal is about a value the routine text has to spell; a tag's declaration is not a literal, and its value never becomes text — it is a count in `<Data>`. So neither half may be deleted for the other's sake: the literals loop stays exactly as it is, and no refusal may be added here.
+
 - [ ] **Step 5: Run it and make it pass**
 
 ```bash
@@ -3095,11 +3153,11 @@ CAPABILITIES = Capabilities(
     # open, so Task 9's `DURATION` is `None` and its `LITERALS` has no `TIME` row,
     # and `test_a_duration_and_a_preset_stand_or_fall_together` holds the two
     # together as an iff. A TIME *tag* is not what this entry refuses: §7 retypes
-    # it to `DINT` milliseconds and `W-CAP-012` is that record. This is the
-    # literal *family* — Task 9's `LITERALS` has no row for it — and `negotiate`
-    # reads the same entry for a routine's duration literal and for a TIME tag's
-    # declared value, which is why `LiteralKind` grows the member rather than the
-    # field growing a second shape.
+    # it to `DINT` milliseconds and `W-CAP-012` is that record, and the tag's
+    # declared value is retyped with it. What this entry refuses is the literal
+    # *family* — Task 9's `LITERALS` has no row for it — which is why `negotiate`
+    # reads it for a routine's duration literal and why `LiteralKind` grows the
+    # member rather than the field growing a second shape.
     unspellable_literals=frozenset({LiteralKind.TIME}),
     time_limit_ns=2_147_483_647 * 1_000_000,
 )
@@ -3326,11 +3384,13 @@ def test_a_duration_and_a_preset_stand_or_fall_together() -> None:
     `None` and that raise would leave `build_target` as a traceback rather than as
     an `Err`. Both are vacuous today. The last line is the same statement for a
     `TIME` *value*: while no duration can be spelled, the literal family is
-    refused in the same breath, which is what makes `negotiate`'s refusal of a
-    TIME tag's declared value and its refusal of a routine's duration literal one
-    decision rather than two. The reverse implication is deliberately not
-    asserted: spelling a duration while refusing every preset harms nothing, so
-    this test must not forbid it."""
+    refused in the same breath, so `negotiate`'s refusal of a routine's duration
+    literal is this entry seen from the literal side rather than a second
+    decision. It refuses the *literal*, and only the literal: a TIME tag is
+    retyped to a `DINT` count of milliseconds, which is a write rather than a
+    refusal. The reverse implication is deliberately not asserted: spelling a
+    duration while refusing every preset harms nothing, so this test must not
+    forbid it."""
     if DURATION is None:
         assert frozenset(REFUSALS) >= PRESET_BLOCKS
     else:
