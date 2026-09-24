@@ -64,13 +64,26 @@ the output to the tags you care about.
 
 | Command | What it does |
 |---|---|
-| `uv run p2plc build SOURCE [-l LANGUAGE] [-o DIR] [--force]` | Translate and write one file per program organisation unit |
+| `uv run p2plc build SOURCE [-l LANGUAGE] [--target TARGET] [--processor TYPE] [-o DIR] [--force]` | Translate and write one file per program organisation unit, or a controller project for `--target` |
 | `uv run p2plc inspect SOURCE` | Print what the compiler understood — tags, routines, types, memory |
+| `uv run p2plc targets` | List the controller targets this build can write, and what each refuses |
 | `uv run p2plc sim SOURCE [-n SCANS] [--scan-ms MS] [--set NAME=VALUE] [--watch TAG] [--trace]` | Run the program in the soft PLC |
+
+```bash
+# Write a Rockwell Studio 5000 project instead of an IEC file
+uv run p2plc build conveyor.py --target l5x --processor 1769-L33ER
+
+# See which controller targets this build can write, and what they refuse
+uv run p2plc targets
+```
 
 `build` refuses to overwrite an existing artifact unless you pass `--force`,
 because the artifacts are output: a stray file in the output directory should
 stop you, not be silently replaced.
+
+`--processor` is optional, and leaving it out is the right answer when you do not
+know it: the project then records no processor type, because a guessed one would
+name hardware you may not own.
 
 ## The five rules that surprise Python programmers
 

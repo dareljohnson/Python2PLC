@@ -18,6 +18,7 @@ from typing import Annotated, NoReturn
 
 import typer
 
+from ..build import build_target
 from ..diagnostics import (
     CompileResult,
     Diagnostic,
@@ -32,6 +33,8 @@ from ..generators import Artifact, emit_project
 from ..ir.program import Language, Project, Tag
 from ..ir.types import BoolType, IecType, NumType, StringType
 from ..sim import Fault, ScanRuntime, TagStore, TraceRecorder
+from ..targets import TARGETS, available_targets
+from ..targets.base import ControllerFacts
 
 EXIT_OK = 0
 EXIT_USER_ERROR = 1
@@ -325,6 +328,20 @@ def build(
         Language,
         typer.Option("--language", "-l", help="Target IEC 61131-3 language."),
     ] = Language.ST,
+    target: Annotated[
+        str | None,
+        typer.Option(
+            "--target", "-t",
+            help="Write a controller project for this vendor target instead of an IEC file.",
+        ),
+    ] = None,
+    processor: Annotated[
+        str | None,
+        typer.Option(
+            "--processor",
+            help="The controller's processor type, recorded in the project. Requires --target.",
+        ),
+    ] = None,
     out: Annotated[
         Path, typer.Option("--out", "-o", help="Directory to write the artifacts into.")
     ] = Path("."),
@@ -332,23 +349,72 @@ def build(
         bool, typer.Option("--force", help="Overwrite artifacts that already exist.")
     ] = False,
 ) -> None:
-    """Translate SOURCE and write one file per program organisation unit."""
+    """Translate SOURCE and write one file per program organisation unit.
+
+    With ``--target`` the file is a controller project for that vendor, and the
+    language option does not apply: the target decides what it can spell, and
+    ``negotiate`` refuses the program rather than this command.
+    """
+    if processor is not None and target is None:
+        # Exit code 2, not 1: the command line itself is malformed, which is the
+        # distinction this module's docstring draws. Ignoring the option would
+        # let a user believe they had recorded a controller.
+        raise typer.BadParameter("--processor needs --target: it names hardware for a vendor")
+
     compiled = compile_or_report(source)
     if compiled is None:
         raise typer.Exit(EXIT_USER_ERROR)
-
     project = compiled.project
+
     require_a_pou(project, source)
+
+    if target is not None:
+        _build_for_target(compiled, target, processor, out, force=force)
+        return
+
+    report(compiled.diagnostics)
 
     emitted = emit_project(project, language)
     if isinstance(emitted, Err):
         refuse(emitted.diagnostics)
+    _write_all(out, emitted.value, force=force)
 
-    places = destinations(out, emitted.value, force=force)
+
+def _build_for_target(
+    compiled: Compiled,
+    target: str,
+    processor: str | None,
+    out: Path,
+    *,
+    force: bool,
+) -> None:
+    """Build a controller project, or say every reason there is not one.
+
+    ``processor or None`` is §6's rule in one expression: an empty string and an
+    unset option are the same fact — the user did not say — and both leave
+    `ProcessorType` out rather than inventing a controller.
+
+    The diagnostics are reported once, after the build has decided, and not
+    before: `build_target`'s set already contains the frontend's, so reporting
+    the frontend's first would print each warning twice.
+    """
+    result = build_target(
+        compiled, target, facts=ControllerFacts(processor=processor or None)
+    )
+    if isinstance(result, Err):
+        refuse(result.diagnostics)
+
+    report(result.value.diagnostics)
+    _write_all(out, (result.value.artifact,), force=force)
+
+
+def _write_all(out: Path, artifacts: tuple[Artifact, ...], *, force: bool) -> None:
+    """Resolve every destination, then write. Shared by both build paths so a
+    clash is reported the same way whichever one ran."""
+    places = destinations(out, artifacts, force=force)
     if isinstance(places, Err):
         refuse(places.diagnostics)
-
-    for place, artifact in zip(places.value, emitted.value, strict=True):
+    for place, artifact in zip(places.value, artifacts, strict=True):
         written = write_artifact(place, artifact)
         if isinstance(written, Err):
             refuse(written.diagnostics)
@@ -386,6 +452,26 @@ def describe(tag: Tag) -> str:
     channel = f"{tag.io.kind.value}{tag.io.channel}" if tag.io is not None else "-"
     doc = f"  # {tag.doc}" if tag.doc else ""
     return f"{tag.name:<20}{tag.type.name:<8}{tag.kind.value:<9}{channel}{doc}"
+
+
+@app.command()
+def targets() -> None:
+    """List the controller targets this build can write."""
+    if not TARGETS:
+        typer.echo("no targets are registered in this build")
+        return
+    for name in available_targets():
+        found = TARGETS[name]
+        typer.echo(name)
+        capabilities = found.capabilities
+        languages = ", ".join(sorted(language.value for language in capabilities.languages))
+        typer.echo(f"  languages  {languages}")
+        if capabilities.blocks:
+            typer.echo(f"  blocks     {', '.join(sorted(capabilities.blocks))}")
+        if capabilities.vendor_packs:
+            typer.echo(f"  packs      {', '.join(sorted(capabilities.vendor_packs))}")
+        refused = ", ".join(sorted(capabilities.refusals))
+        typer.echo(f"  refuses    {refused}" if refused else "  refuses    nothing")
 
 
 @app.command()

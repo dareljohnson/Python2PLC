@@ -23,6 +23,7 @@ from p2plc.ir.nodes import SourceSpan
 from p2plc.ir.program import Project
 from p2plc.ir.types import IEC_BOOL, IEC_INT, IEC_REAL, IEC_TIME
 from p2plc.sim import Fault
+from p2plc.targets import Target, target_for
 
 CONVEYOR = """
 from p2plc import (
@@ -455,3 +456,174 @@ def test_the_app_exposes_the_three_commands() -> None:
 
 def test_a_missing_argument_is_a_usage_error_not_a_failure() -> None:
     assert run("build").exit_code == 2
+
+
+# ── Targets, from cycle 2 ──
+#
+# The tests that pass `--target l5x` take `l5x_conveyor`, not the existing
+# `conveyor` fixture: that program declares `edge: R_TRIG = INSTANCE()`, and
+# `R_TRIG` is one of the five names §10 refuses by name (`E-CAP-003`), so a build
+# of it for `l5x` is an error — a test asserting on the document would be
+# asserting about a run that never wrote one.
+#
+# The program below is still named `Conveyor` in its `@plc_program`, and the
+# artifact is `conveyor.L5X` anyway: a project's name is the **file stem**, not
+# the `@plc_program` name (`frontend/compiler.py`: `name=project_name or
+# Path(source.path).stem`), because a source may declare several POUs and no
+# single one of them can name a one-controller document. These tests therefore
+# assert the lowercase artifact a user who wrote `conveyor.py` actually gets,
+# which is the spelling such a user meets.
+
+
+L5X_SOURCE = """
+from p2plc import BOOL, INPUT, OUTPUT, plc_program, routine, ST
+
+
+@plc_program(name="Conveyor", doc="Conveyor start/stop")
+class Conveyor:
+    start_btn: BOOL = INPUT(di=1, doc="Start PB")
+    run_motor: BOOL = OUTPUT(do=0, doc="Motor contactor")
+
+    @routine(language=ST, doc="Follow the button")
+    def latch(self) -> None:
+        self.run_motor = self.start_btn
+"""
+
+
+@pytest.fixture
+def l5x_conveyor(tmp_path: Path) -> Path:
+    return written(tmp_path, "conveyor.py", L5X_SOURCE)
+
+
+def registered(name: str) -> Target:
+    """The target the registry hands a user for this name.
+
+    `target_for` is what `build` calls, so this is the same object the command
+    resolves — obtained without an import of the pack, which is what keeps the
+    tests below honest about the registry (see the note above this block).
+    """
+    found = target_for(name)
+    assert isinstance(found, Ok)
+    return found.value
+
+
+def test_build_without_a_target_still_emits_iec(conveyor: Path, tmp_path: Path) -> None:
+    """Cycle 1's behaviour, unchanged. A user who never heard of `--target`
+    must not be able to tell that cycle 2 happened."""
+    result = run("build", str(conveyor), "--out", str(tmp_path))
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "Conveyor.st").exists()
+    assert not list(tmp_path.glob("*.L5X"))
+
+
+def test_build_with_a_target_writes_the_controller_document(
+    l5x_conveyor: Path, tmp_path: Path
+) -> None:
+    result = run("build", str(l5x_conveyor), "--target", "l5x", "--out", str(tmp_path))
+    assert result.exit_code == 0, result.output
+    # `conveyor.L5X` naming `conveyor`: the controller takes its name from the
+    # file stem, not from the `@plc_program` name `Conveyor` (see above).
+    document = (tmp_path / "conveyor.L5X").read_text(encoding="utf-8")
+    assert document.startswith("<?xml")
+    assert "<RSLogix5000Content" in document
+    assert '<Controller Use="Target" Name="conveyor">' in document
+
+
+def test_build_with_a_target_writes_no_iec_files(l5x_conveyor: Path, tmp_path: Path) -> None:
+    """One target, one artifact: a run that left a stray `.st` beside the `.L5X`
+    would have a user importing the wrong file."""
+    out = tmp_path / "out"
+    run("build", str(l5x_conveyor), "--target", "l5x", "--out", str(out))
+    assert sorted(path.name for path in out.iterdir()) == ["conveyor.L5X"]
+
+
+def test_the_written_document_names_the_processor_when_given(
+    l5x_conveyor: Path, tmp_path: Path
+) -> None:
+    run(
+        "build", str(l5x_conveyor),
+        "--target", "l5x", "--processor", "1769-L33ER", "--out", str(tmp_path),
+    )
+    assert 'ProcessorType="1769-L33ER"' in (tmp_path / "conveyor.L5X").read_text(encoding="utf-8")
+
+
+def test_processor_is_omitted_when_absent_or_empty(l5x_conveyor: Path, tmp_path: Path) -> None:
+    """§6's rule at the command line: absent and empty are the same fact — the
+    user did not say — and both leave the attribute out. `--processor ""` is what
+    a shell variable that was never set expands to, so it must not invent a
+    controller."""
+    for arguments, name in (
+        (["--target", "l5x"], "absent"),
+        (["--target", "l5x", "--processor", ""], "empty"),
+    ):
+        out = tmp_path / name
+        result = run("build", str(l5x_conveyor), *arguments, "--out", str(out))
+        assert result.exit_code == 0, result.output
+        assert "ProcessorType" not in (out / "conveyor.L5X").read_text(encoding="utf-8")
+
+
+def test_a_processor_without_a_target_is_a_usage_error(conveyor: Path, tmp_path: Path) -> None:
+    """A controller type means nothing without a controller vendor, and quietly
+    ignoring it would let a user believe they had asked for something."""
+    result = run("build", str(conveyor), "--processor", "1769-L33ER", "--out", str(tmp_path))
+    assert result.exit_code == 2
+    assert "--target" in result.output
+
+
+def test_an_unknown_target_lists_the_known_ones(conveyor: Path, tmp_path: Path) -> None:
+    result = run("build", str(conveyor), "--target", "siemens", "--out", str(tmp_path))
+    assert result.exit_code == 1
+    assert "E-CAP-004" in result.output
+    assert "l5x" in result.output
+
+
+def test_a_targets_warning_goes_to_stderr_and_the_build_succeeds(
+    l5x_conveyor: Path, tmp_path: Path
+) -> None:
+    """A warning is not a refusal. `W-CAP-013` fires for this case's I/O tags,
+    and the document must still be written and its path still printed."""
+    result = run("build", str(l5x_conveyor), "--target", "l5x", "--out", str(tmp_path))
+    assert result.exit_code == 0
+    assert "W-CAP-013" in result.stderr
+    assert "W-CAP-013" not in result.stdout
+    assert (tmp_path / "conveyor.L5X").exists()
+
+
+def test_targets_lists_what_this_build_has() -> None:
+    result = run("targets")
+    assert result.exit_code == 0
+    assert "l5x" in result.stdout
+
+
+def test_targets_names_what_each_target_spells() -> None:
+    """Discoverability is the whole point of the command: a user reading it must
+    learn both that `l5x` exists and what it will refuse.
+
+    Each expectation is read off the registered target rather than written out,
+    so a refusal that leaves the pack leaves the output with it. The vendor's
+    product name is not asserted, and must not be: the pack registers as `l5x`
+    with `vendor_packs` empty, so the command prints a name, a `languages` line
+    and a `refuses` line — "Studio 5000" appears in no line of it.
+    """
+    capabilities = registered("l5x").capabilities
+    output = run("targets").stdout
+    assert "l5x" in output
+    languages = ", ".join(sorted(language.value for language in capabilities.languages))
+    assert f"  languages  {languages}" in output
+    refused = ", ".join(sorted(capabilities.refusals))
+    assert (f"  refuses    {refused}" if refused else "  refuses    nothing") in output
+
+
+def test_targets_says_so_when_there_is_nothing_to_list() -> None:
+    """The command exists to answer a question, and an empty table answers it
+    badly. This is the one test that reaches the empty branch."""
+    from p2plc.targets import TARGETS
+
+    kept = dict(TARGETS)
+    TARGETS.clear()
+    try:
+        result = run("targets")
+        assert result.exit_code == 0
+        assert "no targets" in result.stdout.lower()
+    finally:
+        TARGETS.update(kept)
