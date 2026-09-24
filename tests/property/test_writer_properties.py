@@ -36,14 +36,17 @@ CHANNEL = st.integers(min_value=0, max_value=15)
 
 
 # Derived from the directory's shared settings rather than declared fresh, so
-# `tests/property/` keeps one settings source. `deadline=None` is this file's own
-# departure from `PROPERTIES`: every example here compiles, builds and parses, so
-# the shared two seconds is the wrong shape of guard for it — a real hang is
-# caught by the suite's own timeout rather than by a per-example one.
+# `tests/property/` keeps one settings source. The inherited deadline is kept
+# rather than overridden, and that is measured rather than assumed: the deadline
+# is per example and is checked once an example has returned, so the number that
+# matters is per example, and this file's 100 examples take 0.15-0.18 s of test
+# time (five runs) — under two milliseconds each, against a budget of two
+# seconds. The file was also run 15 more times under the inherited deadline and
+# passed every time. So there is nothing here for which the shared guard is the
+# wrong shape, and opting out of it would only hide a genuine slowdown.
 @settings(
     parent=PROPERTIES,
     max_examples=100,
-    deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )
 @given(

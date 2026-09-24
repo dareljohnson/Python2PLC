@@ -7,6 +7,7 @@ having to remember to write them. Every one of them walks the whole corpus.
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from typing import cast
@@ -17,6 +18,7 @@ from harness import compiled_case
 
 from p2plc.build import build_target
 from p2plc.diagnostics import Err, Ok
+from p2plc.ir.needs import requirement_of
 from p2plc.targets.l5x.capabilities import CAPABILITIES, IDENTIFIER_LIMIT, REFUSALS, identifier
 
 
@@ -31,10 +33,11 @@ def case(request: pytest.FixtureRequest) -> Case:
 def document_or_skip(case: Case) -> str:
     """A case's controller document as text, or a skip if the pack refuses it.
 
-    Two thirds of this file is structural claims about a document, and four of
-    the seven cases may have no document at all. Skipping is the honest answer
-    rather than an empty pass: the refusal is `PINNED`'s subject, and a claim
-    about a document that does not exist is not a claim that can hold.
+    Two thirds of this file is structural claims about a document, and five of
+    the seven cases have no document at all — the count `PINNED` pins below, one
+    row per case. Skipping is the honest answer rather than an empty pass: the
+    refusal is `PINNED`'s subject, and a claim about a document that does not
+    exist is not a claim that can hold.
 
     The direction matters. A case that *stops* being refused starts running every
     test below, so a pack that quietly widens its abilities cannot also quietly
@@ -100,12 +103,69 @@ PINNED: Mapping[str, frozenset[str]] = {
     "functions": frozenset({"E-CAP-003"}),
 }
 
-# The codes a build of this corpus may produce at all. §10's table, named here so
-# a task that invents a code fails rather than pinning it. `E-CAP-001` is not
-# `negotiate`'s — cycle 1 raises it when there is no generator for a language —
-# but it is a real code that predates this cycle, and membership is all this
-# checks; `build_target` cannot reach it.
+# The *error* codes a build of this corpus may produce at all, which is what the
+# two checks below walk (`diagnostics.errors`, never `diagnostics.items`). §10's
+# table, named here so a task that invents a code fails rather than pinning it.
+# `E-CAP-001` is not `negotiate`'s — cycle 1 raises it when there is no generator
+# for a language — but it is a real code that predates this cycle, and membership
+# is all this checks; `build_target` cannot reach it. A warning is not in this set
+# and must not be: both building cases produce `W-CAP-013` legitimately, and a
+# corpus case is free to warn.
 DEFINED_CODES = frozenset({"E-CAP-001", "E-CAP-002", "E-CAP-003", "E-CAP-004"})
+
+
+def names_construct(message: str, name: str) -> bool:
+    """Whether a diagnostic's message names ``name`` as a whole token.
+
+    Whole-token rather than substring, and that is the whole reason it exists:
+    `RS` is a key of `REFUSALS` and also occurs inside `CHARACTERS`, so the
+    substring rule this replaces — which compared against the message folded to
+    upper case — counted the illegal-character refusal, "holds characters no
+    document can carry", as naming a latch. It only appears to work without the
+    folding: the real message is lower case throughout. The lookbehind rejects a
+    match that continues a longer word; the lookahead rejects one that a longer
+    word continues.
+
+    The lookahead also excludes ``.``, so a message spelling a member — ``TON.Q``
+    — does not count as naming the block ``TON``. That is defensive today, since
+    no `E-CAP-003` message spells a member, and it is written down because
+    `REFUSALS` keys a member apart from its block (`TON` and `TON.Q` are separate
+    entries): the two are different constructs, and a matcher that conflated them
+    would be wrong in the same silent way this one exists to fix.
+    """
+    return re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_.])", message) is not None
+
+
+def test_the_token_matcher_matches_a_whole_name_and_not_a_substring() -> None:
+    """Both directions of `names_construct`, stated about names and not about the
+    pack, because an unstated matcher is the defect this replaces.
+
+    The first case is the false pass the rule before it had. That rule compared
+    each table name against the message *upper-cased*, which is what let it match:
+    `RS` is a `REFUSALS` key and, once the message is folded, a substring of
+    `CHARACTERS` — so the message `negotiate.py:215` really produces, quoted here
+    as measured, satisfied it while naming no construct at all. The rest are the
+    direction that has to keep working: a name that is there is found; a name that
+    is only part of a longer refused name, or of a member, is not.
+    """
+    characters = "the text at Probe holds characters no document can carry: U+0000"
+    assert not names_construct(characters, "RS")
+    assert names_construct("target 'l5x' cannot express CTU", "CTU")
+    # a name that a longer refused name merely begins with is not a match
+    assert not names_construct("target 'l5x' cannot express TONR", "TON")
+    # and a member is a different construct from the block that owns it
+    assert not names_construct("target 'l5x' cannot express TON.Q", "TON")
+
+
+def test_a_case_that_is_not_pinned_cannot_be_built(case: Case) -> None:
+    """The table is keyed by case name, so a case added without a row would
+    raise a bare `KeyError` in the tests below. This one is defined first so that
+    what a person sees is the message and not a traceback pointing into a test
+    body — pytest runs a module's tests in definition order."""
+    assert case.name in PINNED, (
+        f"{case.name} has no PINNED row: add one, with the codes its `l5x` build "
+        f"produces, and check each against §10's table"
+    )
 
 
 def test_every_case_refuses_exactly_what_it_is_pinned_to(case: Case) -> None:
@@ -121,42 +181,69 @@ def test_every_case_refuses_exactly_what_it_is_pinned_to(case: Case) -> None:
     )
 
 
-def test_every_refusal_names_a_construct_the_pack_itself_refuses(case: Case) -> None:
-    """The check that makes the table above a *verified* record rather than a
-    transcription of whatever the build happened to do.
+def test_every_refused_construct_is_backed_by_the_pack_own_tables(case: Case) -> None:
+    """A refusal must be backed by the pack's own tables.
 
-    `E-CAP-003` says the target cannot express something. That is only true if
-    the pack's own tables say so: the construct has to appear in `REFUSALS`, or
-    the literal kind in `unspellable_literals`. A refusal whose message names
-    neither is the pack failing at something `CAPABILITIES` claims it can do,
-    which no pinned table should ever be allowed to bless.
+    The property: a block or function this program needs, that `CAPABILITIES`
+    does not offer, has to appear in `REFUSALS` by name — `REFUSALS` being the
+    pack's own record of what it cannot spell and why (cycle-2 design §8). A name
+    in neither table is the pack refusing something it claims it can do, which is
+    a bug in one of the two tables and never a baseline to pin.
+
+    Asking `requirement_of` is what makes that decidable. The test this replaces
+    read `E-CAP-003`'s *prose*, requiring every such message to contain a name
+    from the tables as a substring — and the pack does not hold that rule, in both
+    directions. `negotiate` raises the code from eight sites and only two name
+    anything in the tables; the others are a type with no counterpart, a program
+    with no routine, a retained tag, a duration past the target's range, text with
+    illegal characters, and a name collision. So the old rule blessed the
+    illegal-character refusal, whose message says only "holds characters no
+    document can carry" and which matched — once folded to upper case, the way
+    that rule compared — on `RS` inside `CHARACTERS`, and it accused the collision
+    refusal, printing "Either the capability table is wrong or the check is" at a
+    maintainer whose only fix is a rename. R173 keeps the intent and replaces the
+    mechanism.
+
+    What this does *not* cover, so that silence is not read as approval: the other
+    six raising sites, which refuse for reasons that are not constructs in a
+    capability table and are pinned by their own tests under `tests/targets/l5x/`;
+    and `CAPABILITIES.unspellable_literals`, the pack's *other* refusal table. The
+    old rule read both tables, and this one reads `REFUSALS` alone: no case in the
+    corpus refuses a literal today (`l5x` cannot spell `TIME`, and none of the
+    seven writes one), so widening the loop to literals would add a branch nothing
+    in the corpus can reach. A case that does refuse a literal is caught by the
+    code check above and not by the token check below, and that is a gap to close
+    when such a case exists rather than one to paper over with an assertion no
+    case runs.
+    What it keeps from the old rule is its positive half, in the only form that is
+    actually checkable — a construct the requirement carries and the pack refuses
+    must be *named*, as a whole token, by an `E-CAP-003` the build produced — which
+    is what stops the structural assertion above from being merely self-consistent.
     """
-    built = build_target(compiled_case(case), "l5x")
+    compiled = compiled_case(case)
+    requirement = requirement_of(compiled.project)
+    known = CAPABILITIES.blocks | CAPABILITIES.functions
+    refused = (requirement.blocks | requirement.functions) - known
+    assert refused <= set(REFUSALS), (
+        f"{case.name} needs {sorted(refused - set(REFUSALS))}, which is in neither "
+        f"`CAPABILITIES` nor `REFUSALS`: the pack is refusing something it claims it "
+        f"can do. Name it in `REFUSALS` with the reason if it genuinely cannot spell "
+        f"it; otherwise the capability table is wrong."
+    )
+
+    built = build_target(compiled, "l5x")
     if isinstance(built, Ok):
         diagnostics = built.value.diagnostics.errors
     else:
         diagnostics = built.diagnostics.errors
-    owed = {name.upper() for name in REFUSALS}
-    owed |= {kind.name.upper() for kind in CAPABILITIES.unspellable_literals}
     for diagnostic in diagnostics:
         assert diagnostic.code in DEFINED_CODES, diagnostic.code
-        if diagnostic.code != "E-CAP-003":
-            continue
-        assert any(name in diagnostic.message.upper() for name in owed), (
-            f"{case.name}: {diagnostic.message!r} names no entry in the pack's "
-            f"refusal tables, so the pack is refusing something it claims it can "
-            f"do. Either the capability table is wrong or the check is."
+    messages = [d.message for d in diagnostics if d.code == "E-CAP-003"]
+    for name in sorted(refused):
+        assert any(names_construct(message, name) for message in messages), (
+            f"{case.name}: {name!r} is refused by the pack but no E-CAP-003 message "
+            f"names it as a whole token; the messages were {messages}"
         )
-
-
-def test_a_case_that_is_not_pinned_cannot_be_built(case: Case) -> None:
-    """The table is keyed by case name, so a case added without a row would
-    raise `KeyError` in the two tests above — this one turns that into a message
-    saying what to do about it."""
-    assert case.name in PINNED, (
-        f"{case.name} has no PINNED row: add one, with the codes its `l5x` build "
-        f"produces, and check each against §10's table"
-    )
 
 
 def test_every_program_names_a_routine_it_contains(case: Case, document: ET.Element) -> None:

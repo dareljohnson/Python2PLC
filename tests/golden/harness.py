@@ -92,9 +92,10 @@ def compile_case(case: Case) -> Project:
 def compiled_case(case: Case) -> Compiled:
     """A case, compiled with its diagnostics.
 
-    ``compile_case`` throws the diagnostics away, which is right for the eleven
-    tests that only need a project. The structural tests need the other half, so
-    this is the one place a case's diagnostics are reachable.
+    ``compile_case`` throws the diagnostics away, which is right for the eight
+    tests in ``test_corpus.py``, which only need a project. The structural tests
+    need the other half, so this is the one place a case's diagnostics are
+    reachable.
     """
     source = program_of(case)
     result = compile_file(source)
