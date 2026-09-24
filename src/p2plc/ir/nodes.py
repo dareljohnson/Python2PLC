@@ -7,7 +7,7 @@ mutate shared state behind each other's backs.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -175,62 +175,94 @@ class Return:
 type Stmt = Assign | FbInvoke | If | For | Return
 
 
-def referenced_paths(statements: Iterable[Stmt]) -> frozenset[str]:
-    """Every tag path mentioned by these statements, at any nesting depth.
+def walk(statements: Sequence[Stmt]) -> tuple[Stmt | Expr, ...]:
+    """Every statement and expression in a body, in a fixed depth-first order.
 
-    Every generator needs this and none of them owns it: the ST generator
-    declares the controller tags a POU uses, and the L5X generator builds the
-    controller tag database from the same answer. It lives with the nodes
-    because that is what it walks.
+    Every operand of every node is reached, an assignment's target and an
+    invocation's instance included. Those two are the ones a shallow walk drops,
+    and dropping them is silent: `referenced_paths` would return a set that is
+    short by exactly the tag an assignment writes to and the instance a block is
+    invoked on, and every caller would believe it.
 
-    The walk names each node type rather than walking dataclass fields
-    generically, so that a node gaining a field cannot silently change what
-    every generator sees.
+    One traversal, so that the several questions asked of a routine body — which
+    tags does it reference, what types does it touch, does it contain this
+    construct — cannot answer differently from one another. The order is
+    deterministic because a diagnostic's position in a report must not depend on
+    dict iteration order.
+
+    A node this walk does not know raises: a silently skipped node would make
+    every question asked of the walk quietly wrong, which is worse than loud.
     """
-    found: set[str] = set()
+    found: list[Stmt | Expr] = []
 
-    def visit(node: object) -> None:
-        match node:
-            case Ref(path=path):
-                found.add(path)
-            case Member(base=base):
-                visit(base)
+    def visit_expr(expr: Expr) -> None:
+        found.append(expr)
+        match expr:
             case Unary(operand=operand):
-                visit(operand)
+                visit_expr(operand)
             case Binary(left=left, right=right):
-                visit(left)
-                visit(right)
+                visit_expr(left)
+                visit_expr(right)
+            case Member(base=base):
+                visit_expr(base)
             case Call(args=args):
-                for arg in args:
-                    visit(arg)
-            case Assign(target=target, value=value):
-                visit(target)
-                visit(value)
-            case FbInvoke(instance=instance, args=args):
-                visit(instance)
-                for _, arg in args:
-                    visit(arg)
-            case Branch(condition=condition, body=body):
-                visit(condition)
-                for statement in body:
-                    visit(statement)
-            case If(branches=branches, orelse=orelse):
-                for branch in branches:
-                    visit(branch)
-                for statement in orelse:
-                    visit(statement)
-            case For(var=var, start=start, stop=stop, step=step, body=body):
-                visit(var)
-                visit(start)
-                visit(stop)
-                visit(step)
-                for statement in body:
-                    visit(statement)
-            case Return() | Lit() | TimeLit():
+                for argument in args:
+                    visit_expr(argument)
+            case Ref() | Lit() | TimeLit():
                 pass
             case _:
-                raise AssertionError(f"unhandled node {node!r}")
+                raise AssertionError(f"unhandled expression {expr!r}")
+
+    def visit_stmt(statement: Stmt) -> None:
+        found.append(statement)
+        match statement:
+            case Assign(target=target, value=value):
+                visit_expr(target)
+                visit_expr(value)
+            case FbInvoke(instance=instance, args=args):
+                visit_expr(instance)
+                for _, value in args:
+                    visit_expr(value)
+            case If(branches=branches, orelse=orelse):
+                for branch in branches:
+                    visit_expr(branch.condition)
+                    for nested in branch.body:
+                        visit_stmt(nested)
+                for nested in orelse:
+                    visit_stmt(nested)
+            case For(var=var, start=start, stop=stop, step=step, body=body):
+                visit_expr(var)
+                visit_expr(start)
+                visit_expr(stop)
+                visit_expr(step)
+                for nested in body:
+                    visit_stmt(nested)
+            case Return():
+                pass
+            case _:
+                raise AssertionError(f"unhandled statement {statement!r}")
 
     for statement in statements:
-        visit(statement)
-    return frozenset(found)
+        visit_stmt(statement)
+    return tuple(found)
+
+
+def referenced_paths(statements: Iterable[Stmt]) -> frozenset[str]:
+    """Every ``Ref`` path a body mentions, and nothing else.
+
+    Built on ``walk`` so the project has one traversal rather than two. The net
+    for this refactor is ``tests/ir/test_nodes.py``'s five cases over this
+    function: three of them name an assignment's target in their expected set
+    (``…finds_every_tag_a_statement_mentions``, ``…descends_into_nested_bodies``,
+    ``…finds_a_tag_passed_to_a_standard_function``), so a walk that stopped
+    reaching ``Assign.target`` fails them by name. The corpus's ``.st`` goldens
+    are **not** the net: measured, they pass with either traversal, because in
+    the corpus every tag an assignment writes to is also reached from a position
+    the walk does visit, so dropping the two fields changes no ``VAR_EXTERNAL``
+    block.
+
+    The signature is the one this function already had, and an iterable is not a
+    sequence, so it is materialised for ``walk`` — its only caller
+    (`st.py:219`) passes a tuple, so nothing pays for that today.
+    """
+    return frozenset(node.path for node in walk(tuple(statements)) if isinstance(node, Ref))
