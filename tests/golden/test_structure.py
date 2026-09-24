@@ -417,7 +417,15 @@ def test_every_ir_tag_is_declared_by_the_document(case: Case, document: ET.Eleme
     controller = document.find("./Controller")
     assert controller is not None
 
-    declared = {tag.get("Name") for tag in controller.findall("./Tags/Tag")}
+    # Keyed dictionaries rather than sets, and the `Name` filter is not defensive
+    # filler: `get` returns `str | None`, and three messages below print these
+    # sorted, which needs a key type `sorted` can order. A `<Tag>` or `<Program>`
+    # with no `Name` is already a failure of the attribute test above.
+    declared = {
+        name: tag
+        for tag in controller.findall("./Tags/Tag")
+        if (name := tag.get("Name")) is not None
+    }
     checked = 0
     for tag in project.tags:
         checked += 1
@@ -427,7 +435,9 @@ def test_every_ir_tag_is_declared_by_the_document(case: Case, document: ET.Eleme
         )
 
     programs = {
-        program.get("Name"): program for program in controller.findall("./Programs/Program")
+        name: program
+        for program in controller.findall("./Programs/Program")
+        if (name := program.get("Name")) is not None
     }
     assert programs, f"{case.name}: the document declares no program"
     for pou in project.pous:
@@ -436,7 +446,11 @@ def test_every_ir_tag_is_declared_by_the_document(case: Case, document: ET.Eleme
             f"{case.name}: the POU {pou.name!r} is in the IR and not among the "
             f"document's programs {sorted(programs)}"
         )
-        declared = {tag.get("Name") for tag in program.findall("./Tags/Tag")}
+        declared = {
+            name: tag
+            for tag in program.findall("./Tags/Tag")
+            if (name := tag.get("Name")) is not None
+        }
         for tag in pou.tags:
             checked += 1
             assert identifier(tag.name) in declared, (
