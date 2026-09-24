@@ -321,6 +321,119 @@ def test_no_routine_has_an_empty_line_number_list(case: Case, document: ET.Eleme
         assert routine.findall("./STContent/Line"), routine.get("Name")
 
 
+# E1 p.37-38's component order, restricted to the components this pack emits, and
+# §7's tag attributes. Both live here rather than inline so the assertions below
+# can print the set a tag departed *from*, which is what a reader needs.
+CONTROLLER_COMPONENTS = ("Tags", "Programs", "Tasks")
+PROGRAM_COMPONENTS = ("Tags", "Routines")
+TAG_ATTRIBUTES = ("Name", "TagType", "DataType", "Constant", "ExternalAccess")
+
+
+def test_the_components_are_in_the_manual_s_order(case: Case, document: ET.Element) -> None:
+    """E1 p.37-38 lists the file's components in order, and `<Tags>` precedes
+    `<Programs>` precedes `<Tasks>`.
+
+    The writer's own test pins this for one hand-built project; this is the same
+    claim over the corpus, where the documents were built from real programs by
+    the whole pipeline. The manual's full list holds components nothing here
+    emits (`<DataTypes>`, `<Modules>`, `<AddOnInstructionDefinitions>`, the
+    parameter connections, the watch lists), so the claim is its order restricted
+    to the components that *are* emitted — asserted as equality, because the pack
+    emits a fixed set and a fourth component appearing at either level would be a
+    change to the file's shape that only a diff of an approved golden would show.
+    """
+    controller = document.find("./Controller")
+    assert controller is not None
+    assert [child.tag for child in controller] == list(CONTROLLER_COMPONENTS), (
+        f"{case.name}: the controller's components are {[child.tag for child in controller]}, "
+        f"not the manual's order {list(CONTROLLER_COMPONENTS)}"
+    )
+    for program in controller.findall("./Programs/Program"):
+        assert [child.tag for child in program] == list(PROGRAM_COMPONENTS), (
+            f"{case.name}/{program.get('Name')}: the program's components are "
+            f"{[child.tag for child in program]}, not {list(PROGRAM_COMPONENTS)}"
+        )
+
+
+def test_every_tag_carries_the_manual_s_attributes(case: Case, document: ET.Element) -> None:
+    """§7's tag attributes, for every tag in the document and at both scopes.
+
+    `TagType="Base"` is what makes a tag a tag rather than an alias; `DataType`
+    is the type a controller sizes the tag by; `ExternalAccess="Read/Write"` is
+    the access an outside client gets, and a tag emitted without it is a tag a
+    panel cannot write; `Constant` is `true` or `false` and nothing else, because
+    the product reads it as a boolean.
+
+    §7 also says `Radix` is a display preference and is omitted, and that
+    `Dimensions` appears on an array — the one attribute allowed to join the set,
+    which is why the check is "nothing beyond these" rather than "exactly these".
+    """
+    checked = 0
+    for tag in document.iter("Tag"):
+        checked += 1
+        name = tag.get("Name")
+        assert name, f"{case.name}: a <Tag> has no Name: {tag.attrib}"
+        assert tag.get("TagType") == "Base", (name, tag.attrib)
+        assert tag.get("DataType"), (name, tag.attrib)
+        assert tag.get("ExternalAccess") == "Read/Write", (name, tag.attrib)
+        assert tag.get("Constant") in ("true", "false"), (name, tag.attrib)
+        assert tag.get("Radix") is None, (name, tag.attrib)
+        unknown = set(tag.attrib) - set(TAG_ATTRIBUTES) - {"Dimensions"}
+        assert not unknown, (
+            f"{case.name}: the tag {name!r} carries {sorted(unknown)}, which §7 does "
+            f"not list: {tag.attrib}"
+        )
+    assert checked, f"{case.name}: the document declared no <Tag> at all"
+
+
+def test_every_ir_tag_is_declared_by_the_document(case: Case, document: ET.Element) -> None:
+    """Every tag the IR carries, in the `<Tags>` the document declares for it.
+
+    The routine text names its symbols, and a symbol the document never declares
+    is one the controller has nothing behind: the routine imports and every
+    reference to it is unresolved — the failure mode where the file looks right
+    and the program does not run.
+
+    Scope is part of the claim, so both ends are checked: a controller-scope tag
+    must be under `<Controller><Tags>` and a program's under that program's own
+    `<Tags>`, which is also what catches a tag emitted at the wrong scope. Names
+    are compared through `identifier` because that is the spelling the document
+    holds, and the assertion in this file above already pins that it is what the
+    document *should* hold.
+    """
+    project = compiled_case(case).project
+    controller = document.find("./Controller")
+    assert controller is not None
+
+    declared = {tag.get("Name") for tag in controller.findall("./Tags/Tag")}
+    checked = 0
+    for tag in project.tags:
+        checked += 1
+        assert identifier(tag.name) in declared, (
+            f"{case.name}: the controller-scope tag {tag.name!r} is in the IR and not "
+            f"in <Controller><Tags>, which declares {sorted(declared)}"
+        )
+
+    programs = {
+        program.get("Name"): program for program in controller.findall("./Programs/Program")
+    }
+    assert programs, f"{case.name}: the document declares no program"
+    for pou in project.pous:
+        program = programs.get(identifier(pou.name))
+        assert program is not None, (
+            f"{case.name}: the POU {pou.name!r} is in the IR and not among the "
+            f"document's programs {sorted(programs)}"
+        )
+        declared = {tag.get("Name") for tag in program.findall("./Tags/Tag")}
+        for tag in pou.tags:
+            checked += 1
+            assert identifier(tag.name) in declared, (
+                f"{case.name}/{pou.name}: the program tag {tag.name!r} is in the IR and "
+                f"not in the program's <Tags>, which declares {sorted(declared)}"
+            )
+    assert checked, f"{case.name}: no program tag was reachable at all"
+
+
 def test_the_document_parses_for_every_case(case: Case) -> None:
     """Redundant with the `document` fixture on purpose: this one fails with the
     case named and nothing else in the way, so a parse failure is read as a parse
