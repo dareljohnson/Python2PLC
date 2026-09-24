@@ -953,6 +953,7 @@ Spec §4's protocols, with departure 2's four added fields.
 
 **Files:**
 - Create: `src/p2plc/targets/base.py`
+- Create: `src/p2plc/targets/__init__.py` (empty — the package marker; Task 5 fills it)
 - Test: `tests/targets/test_base.py`
 
 **Interfaces:**
@@ -1009,6 +1010,8 @@ uv run pytest tests/targets/test_base.py -q
 Expected: FAIL — `ModuleNotFoundError: No module named 'p2plc.targets'`.
 
 - [ ] **Step 3: Write `src/p2plc/targets/base.py`**
+
+Write `src/p2plc/targets/__init__.py` first, empty, with a one-line docstring: *"Targets. The registry arrives in Task 5."* This package needs its marker now rather than in Task 5 for the same reason `targets/l5x/` gets one in Task 8 — an explicit marker removes any dependence on namespace-package resolution under the editable install, and `tests/targets/test_base.py` imports `p2plc.targets.base` from this step onward.
 
 ```python
 """What a target is.
@@ -1151,7 +1154,7 @@ git commit -m "feat(targets): the Capabilities and Target protocols"
 Spec §4 and §5 step 3. `E-CAP-004` names the unknown target and lists what there is, exactly as `E-CAP-001` lists languages.
 
 **Files:**
-- Create: `src/p2plc/targets/__init__.py`
+- Modify: `src/p2plc/targets/__init__.py` (the empty package marker Task 4 created)
 - Test: `tests/targets/test_registry.py`
 
 **Interfaces:**
@@ -1238,7 +1241,9 @@ uv run pytest tests/targets/test_registry.py -q
 
 Expected: FAIL — `ImportError: cannot import name 'TARGETS' from 'p2plc.targets'`.
 
-- [ ] **Step 3: Write `src/p2plc/targets/__init__.py`**
+- [ ] **Step 3: Fill `src/p2plc/targets/__init__.py`**
+
+Task 4 left this file as an empty package marker. Keep its docstring line's promise and write the registry below it, replacing the placeholder sentence.
 
 ```python
 """The target registry.
@@ -1327,7 +1332,7 @@ Spec §4 and §5 step 2. `Requirement` is a derived view of the IR, like `net.py
 
 **Files:**
 - Modify: `src/p2plc/ir/nodes.py`
-- Create: `src/p2plc/ir/needs.py`
+- Create: `src/p2plc/ir/needs.py` (already exists: Task 4 wrote `LiteralKind` into it to satisfy its import — extend that file, do not replace it)
 - Test: `tests/ir/test_walk.py`, `tests/ir/test_needs.py`
 
 **Interfaces:**
@@ -1895,14 +1900,14 @@ Spec §10's table, one pure function, and the naming rows are part of it — §1
 
 **Files:**
 - Create: `src/p2plc/targets/negotiate.py`
-- Modify: `src/p2plc/targets/base.py` (add `quantize`, and `time_limit_ns` to `Capabilities`)
+- Modify: `src/p2plc/targets/base.py` (add `quantize`; `Capabilities.time_limit_ns` is Task 4's and is already there — verify it and its docstring, do not add it)
 - Test: `tests/targets/test_negotiate.py`
 
 **Interfaces:**
 - Consumes: `Requirement` and friends from `ir/needs.py`; `Capabilities`, `Target` from `targets/base.py`; `DiagnosticSet`, `warning`, `error` from `diagnostics.py`.
 - Produces:
   - `p2plc.targets.base.quantize(ns: int, base_ns: int) -> int` — the nearest multiple of `base_ns`, ties away from zero.
-  - `p2plc.targets.base.Capabilities.time_limit_ns: int | None` — the largest duration the target can represent, or `None` for unbounded. (This is departure 2's fifth added field.)
+  - `p2plc.targets.base.Capabilities.time_limit_ns: int | None` — the largest duration the target can represent, or `None` for unbounded. (Departure 2's fifth added field, and **Task 4's** to declare: Step 3 of this task verifies it is present and that its docstring carries the sentence this task's `E-CAP-003` range check depends on. One field, one owner.)
   - `p2plc.targets.negotiate.negotiate(requirement: Requirement, target: Target) -> DiagnosticSet`
 
 - [ ] **Step 1: Write the failing test**
@@ -3367,13 +3372,13 @@ Spec §6's skeleton and §7's mapping table, as one pure function. Hand-written 
 - Test: `tests/targets/l5x/test_writer.py`
 
 **Interfaces:**
-- Consumes: `Artifact` from `generators/base.py`; `Identifier` from `targets/l5x/capabilities.py`; `Tag`, `Pou`, `Routine`, `Project`, `TagKind`, `Scope` from `ir/program.py`; `IecType` and its subclasses from `ir/types.py`; `TimerPreset`, `CounterPreset` from `ir/program.py`; `ControllerFacts` from `targets/base.py`.
+- Consumes: `Artifact` from `generators/base.py`; `IDENTIFIER_LIMIT`, `identifier` from `targets/l5x/capabilities.py`; `Tag`, `Pou`, `Routine`, `Project`, `TagKind`, `Scope` from `ir/program.py`; `IecType` and its subclasses from `ir/types.py`; `TimerPreset`, `CounterPreset` from `ir/program.py`; `ControllerFacts` from `targets/base.py`.
 - Produces:
   - `p2plc.targets.l5x.writer.SCHEMA_REVISION = "1.0"`, `SOFTWARE_REVISION = "30.00"`
   - `p2plc.targets.l5x.writer.STRUCT_TYPES: Mapping[str, str]`, `STRUCT_MEMBERS: Mapping[str, Mapping[str, tuple[str, str]]]`
   - `p2plc.targets.l5x.writer.document(project: Project, texts: Mapping[tuple[str, str], str], facts: ControllerFacts) -> str`
   - `p2plc.targets.l5x.writer.artifact_name(project: Project) -> str`
-  - private: `_escape`, `_cdata`, `_attribute`, `_tag`, `_data`, `_description`
+  - private, and named here only so a later reader can find them: `_escape`, `_cdata`, `_attribute`, `_data_type`, `_value_element`, `_render`, `_timer_structure`, `_tag`, `_described`, `_io_note`, `_description`, `_line`, `_routine`, `_program`, `_task`
 
 - [ ] **Step 1: Write the failing tests**
 
