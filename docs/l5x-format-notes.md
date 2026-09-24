@@ -115,14 +115,26 @@ a row that is not settled becomes a refusal, never a guess.
 
 **On page numbers.** Every page number in this section and the next is the manual's own **printed**
 page number. In both extracted files the printed number equals the PDF page index — verified page by
-page against the footers, which are the last line of every page, and against PM007's contents list
-(which gives "Components: Instructions … 19", and p.19 is where that heading is). The footers are worth
-quoting exactly, because in neither manual is the number simply appended to the publication string:
-RM014D prints `<number>Publication1756-RM014D-EN-P-September2025RockwellAutomation,Inc.` (e.g. p.44 is
-`44Publication1756-RM014D-EN-P-September2025RockwellAutomation,Inc.`), so the number abuts the
-publication; PM007 splits it across two lines as `RockwellAutomation,Inc.PublicationNumber-` +
-`1756-PM007L-EN-P-September2024` and then the number, so p.19 ends `…-September202419`. Where the two
-numberings differ anywhere, this document says which it used; here they do not differ.
+page against the footers and against PM007's contents list (which gives "Components: Instructions …
+19", and p.19 is where that heading is).
+
+The footers are worth quoting exactly, because **both manuals alternate the shape by page parity**, so
+a single sampled page describes only half the pages:
+
+| Manual | Even page — number first | Odd page — number last |
+|---|---|---|
+| RM014D, always one line, 383 numbered pages | `40Publication1756-RM014D-EN-P-September2025RockwellAutomation,Inc.` | `RockwellAutomation,Inc.Publication1756-RM014D-EN-P-September202555` |
+| PM007, two lines on pp.9–36, breaking after `1756-` | `10PublicationNumber-` `1756-` ⏎ `PM007L-EN-P-September2024RockwellAutomation,Inc.` | `RockwellAutomation,Inc.PublicationNumber-` `1756-` ⏎ `PM007L-EN-P-September202419` |
+
+Counted rather than sampled: of RM014D's 384 pages whose footer carries the publication, **192 are even
+and number-first, 191 are odd and number-last**, and the single page matching neither is p.385, the back
+cover, which carries no page number at all. PM007's 28 numbered body pages (pp.9–36) split the same way,
+14 and 14; its front matter (pp.2–8) prints the same footer on a single line instead of breaking it, in
+the same parity order. In the extract a `/uni00A0` inside the publication string is a non-breaking
+space, not literal text. The conclusion this paragraph exists for is untouched by any of it:
+**printed page number equals PDF page index holds on both parities**, which is why every citation in
+these sections is unambiguous. Where the two numberings differ anywhere, this document says which it
+used; here they do not differ.
 
 | Divergence | IEC 61131-3 | Logix | Source | State |
 |---|---|---|---|---|
@@ -131,7 +143,7 @@ numberings differ anywhere, this document says which it used; here they do not d
 | FB member assigned | `jam.IN := x` | `instance.Member := x`, the member named by the instruction's own operand names — not IEC's `IN`/`Q` | PM007 p.20 (`osri_1.InputBit := tag_xic;` then `OSRI(osri_1);` then `IF(osri_1.OutputBit)THEN`); member names per RM014D p.253 (`VisiblePins:="InputBit,OutputBit"`) | **settled** |
 | Timer members | `jam.Q`, `jam.ET` | the documented `TIMER` members are `PRE`, `ACC`, `EN`, `TT`, `DN` — there is no `Q` and no `ET`. No sentence anywhere says `DN` is what IEC's `Q` means, and none says what unit `ACC` counts in (it is a `DINT`) | RM014D pp.44–46 | **open** |
 | Counter members | `c.Q`, `c.CV` | not documented at all — `COUNTER` is named only as an example of a "non-bit member" datatype, and no member list, decorated example or L5K form for it appears in the manual | RM014D p.73 (the only substantive mention) | **open** |
-| TIME literal | `T#5s` | no TIME literal is documented. The literal sections cover character strings and integer suffixes only; the manual's own word for a timer's preset value is "a structured text expression … in milliseconds", and that sentence is about SFC step and action timers, not the `TIMER` structure | PM007 pp.12–14 (literal sections); RM014D pp.262–263 (step timer preset), 264 (step preset and limit-high alarm — the page carrying "in milliseconds" for the preset), 267 (SFC action timer preset, "a structured text expression" only) | **open** |
+| TIME literal | `T#5s` | no TIME literal is documented. The literal sections cover character strings and integer suffixes only; the manual's own word for a timer's preset value is "a structured text expression … in milliseconds", and that sentence is about SFC step and action timers, not the `TIMER` structure | PM007 pp.12–14 (literal sections); RM014D pp.262–263 (the step's `Preset`/`LimitHigh`/`LimitLow` rows and the `PresetUsesExpression` attribute), 264–265 (the same clause restated on the `Preset`, `LimitHigh` and `LimitLow` component pages), 267 (the action's `PresetUsesExpression`, "a structured text expression" without the unit) | **open** |
 | BOOL literal | `TRUE` / `FALSE` | `1` / `0` | PM007 p.14 ("an expression that produces the BOOL value of 1 (true) or 0 (false)"), p.16 ("True → 1", "False → 0"); RM014D p.298 ST table (`data_bit:=1;`, `data_bit:=0;`) | **settled** |
 | Conversion function | `TO_INT(x)` | **no conversion function is documented.** PM007's function table is arithmetic only | PM007 p.15 (ABS, ACOS, ASIN, ATAN, COS, DEG, LN, LOG, RAD, SIN, SQRT, TAN, TRUNC); `TO_INT`, `INT(` and `REAL(` are 0 despaced occurrences and the word "convert" does not occur in PM007 at all | **open** |
 | Comment | `(* … *)` | `(* … *)` is available; so are `//` and `/* … */`, on a line of their own, at the end of a line, inside a line, and spanning lines | PM007 p.10 (comment row of the components table), p.33 (the Comments section and its examples) | **settled** |
@@ -145,7 +157,10 @@ numberings differ anywhere, this document says which it used; here they do not d
   logic routine", pp.209–221), not its structured text chapter. Its operand names are the only operand
   information on the page: the table is two columns, "Instruction" and "Neutral Text Format", and gives
   no operand kinds. The phrase "a structured text expression" that the cycle-2 plan attributes to these
-  pages is real but is on RM014D pp.262–263 and 267, about SFC step and action presets, not about `TON`.
+  pages is real but is about SFC timers, not about `TON`: measured whitespace-insensitively it occurs on
+  RM014D **pp.262 (three times), 263, 264 (twice), 265 and 267**, and with the verb "uses" on pp.269 and
+  311 (a transition condition and a sequence tag's expression, neither a timer) — every one of them
+  outside the ladder chapter and outside the ST instruction table.
   Chapter 12's structured text table (pp.291–300) has **no `TON`, `TOF`, `CTU`, `CTD` or `RES` row at
   all** — it lists `CTUD(CTUD_tag)`, `TONR(TONR_tag)`, `TOFR(TOFR_tag)` and `RESD(RESD_tag)` and shows
   the rung-style instructions converted to constructs (`XIC` → `IF data_bit THEN`, `OTL` → `IF … THEN
@@ -231,17 +246,27 @@ By name, in the pack's `refusals` table:
   table, with `VisiblePins:="InputBit,OutputBit"` on p.253) — not a block with a `CLK` input and a `Q`
   member. `SR` and `RS` appear in neither manual's tables. This is outside the ruling's named list;
   reported rather than silently folded in.
-- **Also measured as absent, and used by the corpus:** the standard functions `MIN`, `MAX`, `LIMIT` and
-  `SEL` (`src/p2plc/dsl/stdlib.py`, `STD_FUNCTIONS`; `tests/golden/functions/program.py` calls all
-  four). `MIN(`, `MAX(` and `LIMIT(` are **0 occurrences raw and despaced in both manuals**, and PM007
-  has no bare `MIN`, `MAX`, `LIMIT` or `SEL` at all. In RM014D the bare hits are all other identifiers —
-  `MINC`/`MAXC` (instruction names, pp.252, 295, 297) and `LIMIT_HIGH`/`LIMIT_LOW`/`LIMITHIGH`/
-  `LIMITLOW` (SFC preset components, pp.12, 262, 265) — while `SEL(`'s single despaced hit is inside
-  `ESEL(ESEL_tag)` (p.293), a different instruction, the same substring trap as `TP(` inside `MCTP(`, and
-  `SEL`'s remaining hits are `SELOperand:=SEL_01` in an FBD routine (pp.250, 254), an operand reference
-  rather than a function. The ST table's own alphabetical order corroborates two of them: p.294 jumps
-  `LES`→`LN` where `LIMIT` would fall, and p.297 jumps `MID`→`MINC` where `MIN` would fall. Task 8 must
-  refuse all four by name; emitting them would be a spelling no page evidences.
+- **Also measured as absent from ST, and used by the corpus:** the standard functions `MIN`, `MAX`,
+  `LIMIT` and `SEL` (`src/p2plc/dsl/stdlib.py`, `STD_FUNCTIONS`; `tests/golden/functions/program.py`
+  calls all four). `MIN(`, `MAX(` and `LIMIT(` are **0 occurrences raw and despaced in both manuals**,
+  and PM007 has no bare `MIN`, `MAX`, `LIMIT` or `SEL` at all. RM014D's bare hits are all other
+  identifiers: `MINC` (pp.252 and 297) and `MAXC` (pp.252 and 295) are instruction names — the two are
+  *not* on the same pages — `LIMIT_HIGH`/`LIMIT_LOW` are the SFC step-declaration rows on **p.262**
+  while `LIMITHIGH`/`LIMITLOW` are the component *sections* on **p.265**, and p.12 is only the table of
+  contents, whose dotted-leader entries point at those two pages. `SEL(`'s single despaced hit is inside
+  `ESEL(ESEL_tag)` (p.293) — a different instruction, the same substring trap as `TP(` inside `MCTP(` —
+  and `LIM(`'s two hits are `LIM(low_limit,test,high_limit);` (p.216, a real ladder neutral-text row)
+  and a substring of `RLIM(RLIM_tag);` (p.299).
+- **What is absent is the _ST_ spelling, not the name.** Both `SEL` and `LIM` are documented Logix
+  instructions elsewhere: `SEL` is a row of Chapter 10's **FBD** instruction table (pp.249–255, headed
+  "Instruction / Default Operand and VisiblePins formats"), sitting in alphabetical order between `SCRV`
+  and `SETD` on p.254 as `SEL` / `Operand := SEL_01, VisiblePins := "In1, In2, SelectorIn, Out"` — an
+  FBD block, not a function with a return value — and `LIM(low_limit,test,high_limit);` is a ladder
+  neutral-text row on p.216. So the claim is narrower than "no page evidences this spelling": **no page
+  evidences an ST spelling**, and RM014D's ST table (pp.291–300) has no `MIN`, `MAX`, `LIMIT` or `SEL`
+  row at all. That table's alphabetical order corroborates two of them — p.294 jumps `LES`→`LN` where
+  `LIMIT` would fall, and p.297 jumps `MID`→`MINC` where `MIN` would fall. Task 8 must refuse all four
+  by name; emitting any of them inside an ST body would be a spelling no page evidences.
 - **No refusal, declared as ours:** the identifier rule. Both manuals state none in general (the row
   above), so the pack applies a conservative rule — ASCII letters, digits and `_`, not starting with a
   digit, and a length the pack states. Its anchor for the length is the one documented number that is
@@ -455,6 +480,7 @@ The counts, despaced over the whole of each manual:
 | `MIN` / `MAX` / `LIMIT` / `SEL` | 0 | 0 | `MIN(` / `MAX(` / `LIMIT(` | 0 | 0 |
 | | | | `SEL(` | 1 | 1 |
 | | | | `ESEL(` | 1 | 1 |
+| | | | `LIM(` | 2 | 2 |
 | | | | `ScheduledPrograms` | 1 | 1 |
 | | | | `MainRoutineName` | 1 | 1 |
 | | | | `CONTINUOUS` | 3 | 3 |
