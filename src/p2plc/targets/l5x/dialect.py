@@ -85,6 +85,60 @@ class Duration:
     source: str
 
 
+# The one place a character becomes the two-character combination PM007 p.13
+# gives it, applied by `literal` to a string's contents before the `STRING` row
+# supplies the quotes around them. It is written here rather than shared with
+# `generators/dialect.py`'s IEC `string_literal`, because the two manuals' rules
+# are not one rule and a helper both dialects called would be a single place for
+# one of them to be wrong.
+_ESCAPES: Mapping[str, str] = {
+    "$": "$$",  # row 1
+    "'": "$'",  # row 2
+    "\n": "$N",  # row 4
+    "\f": "$P",  # row 5
+    "\r": "$R",  # row 6
+    "\t": "$T",  # row 7
+}
+
+
+def _escape(text: str) -> str:
+    """A string's contents, escaped by PM007 p.13's two-character table.
+
+    Every branch is one of that table's rows — "Two-character combinations in
+    character strings" (1756-PM007L p.13) — and there is one branch per row this
+    project can produce: a dollar sign (row 1, `$$`, escaped at all because it
+    introduces every other combination), a single quote (row 2, `$'`, which the
+    page notes is valid only inside single-quoted string literals: the form this
+    row writes, and the manual's own example for a string holding one is
+    `'$''`), a newline (row 4, `$N`), a form feed (row 5, `$P`), a carriage
+    return (row 6, `$R`) and a tabulator (row 7, `$T`).
+
+    Row 3 (`$L` or `$I`, "line feed") is the table's other end-of-line spelling
+    and no branch uses it: `\\n` is written as row 4's `$N`, the spelling the tip
+    under the table calls the implementation-independent way to define the end of
+    a line.
+
+    Anything else below `0x20`, and `0x7F`, takes the page's other rule for "a
+    character representation with '$' and two hexadecimal characters" (`'$0A'`,
+    its own example), spelled with uppercase digits. The predicate is written as
+    those code points rather than as `str.isprintable()`, which answers a Python
+    and Unicode question rather than the manual's: it calls U+00A0 unprintable,
+    and U+00A0 is an ordinary character in a Logix string with no row of its own,
+    so escaping it would write a `$A0` the controller reads as something else. A
+    printable non-ASCII character, U+00E9 say, has no row either and passes
+    through as it stands.
+    """
+    escaped: list[str] = []
+    for char in text:
+        if char in _ESCAPES:
+            escaped.append(_ESCAPES[char])
+        elif ord(char) < 0x20 or ord(char) == 0x7F:
+            escaped.append(f"${ord(char):02X}")
+        else:
+            escaped.append(char)
+    return "".join(escaped)
+
+
 # ── The tables ───────────────────────────────────────────────────────────────
 #
 # `INVOCATIONS` and `MEMBERS` are keyed by our block name — the name in
@@ -199,12 +253,10 @@ CONVERSIONS: Mapping[str, Spelling] = {
 # `STRING` is PM007's character string literal: "a sequence of zero or more
 # characters that are prefixed and terminated by the single quote character (')."
 # (pp.12-13), with its own example for a string holding a quote, `'$''`. The row
-# supplies the two quotes and the manual's escape table (`$$` for a dollar,
-# `$'` for a single quote, `$L`/`$N`/`$P`/`$R`/`$T` and `$` plus two hex digits
-# for the control characters) is *not* applied here: `literal` hands the row the
-# Python string's own characters, so a value containing a quote or a newline
-# reaches the body as it stands. That is a gap in this fence, not a decision:
-# see the task's report.
+# supplies the two quotes and nothing else; what goes between them is `_escape`'s
+# business, applied by `literal` before the value reaches this row, so the escape
+# rule lives in one named place and the row stays the shape of a literal rather
+# than an escape table in a format string.
 LITERALS: Mapping[LiteralKind, Spelling] = {
     LiteralKind.BOOL: Spelling("{value}", "PM007 pp.14,16; RM014D p.298"),
     LiteralKind.NUMBER: Spelling("{value}", "PM007 pp.13-14"),
@@ -212,7 +264,9 @@ LITERALS: Mapping[LiteralKind, Spelling] = {
         "{value}",
         "RM014D p.41 (Float 15.0), p.176 (REAL initial 0.0); test.L5X (REAL 6.2)",
     ),
-    LiteralKind.STRING: Spelling("'{value}'", "PM007 pp.12-13"),
+    LiteralKind.STRING: Spelling(
+        "'{value}'", "PM007 pp.12-13, p.13 (Two-character combinations in character strings)"
+    ),
 }
 
 # Task 1's comment row, transcribed, and it settles both halves rather than one:
@@ -288,14 +342,18 @@ class LogixDialect:
         return identifier(raw)
 
     def literal(self, value: bool | int | float | str) -> str:
-        """A literal in a routine body, by the kind of value it is."""
+        """A literal in a routine body, by the kind of value it is.
+
+        A `str` is escaped before it is spelled: the `STRING` row writes the two
+        quotes, and `_escape` writes what belongs inside them.
+        """
         match value:
             case bool():
                 return self._literal(LiteralKind.BOOL, "1" if value else "0")
             case float():
                 return self._literal(LiteralKind.REAL, repr(value))
             case str():
-                return self._literal(LiteralKind.STRING, value)
+                return self._literal(LiteralKind.STRING, _escape(value))
             case int():
                 return self._literal(LiteralKind.NUMBER, str(value))
         raise AssertionError(f"unhandled literal {value!r}")

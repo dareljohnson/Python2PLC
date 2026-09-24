@@ -248,6 +248,48 @@ def test_the_comment_form_places_the_text() -> None:
     assert LOGIX.comment("why") == COMMENT.text.format(text="why")
 
 
+@pytest.mark.parametrize(
+    ("value", "rendered"),
+    [
+        ("a$b", "'a$$b'"),
+        ("it's", "'it$'s'"),
+        ("a\nb", "'a$Nb'"),
+        ("a\rb", "'a$Rb'"),
+        ("a\tb", "'a$Tb'"),
+        ("a\fb", "'a$Pb'"),
+        ("a\x01b", "'a$01b'"),
+    ],
+    ids=["dollar", "quote", "newline", "return", "tab", "form-feed", "control"],
+)
+def test_a_string_escapes_by_the_two_character_table(value: str, rendered: str) -> None:
+    """One case per row of PM007 p.13's escape table, each asserted by the whole
+    literal it renders — the quotes of the `STRING` row included, because the
+    point is the text a controller would receive and not the escaping alone.
+
+    The last case is the page's other rule, `$` and two hexadecimal characters
+    (`'$0A'` is its example), and it is `\\x01` rather than `\\x0a` on purpose:
+    the newline has a row of its own above it, and the fallback is what covers
+    the code points no row names.
+    """
+    assert LOGIX.literal(value) == rendered
+
+
+def test_the_manuals_own_example_for_a_string_holding_a_quote() -> None:
+    """PM007 p.13 prints `'$''` as the string of length one holding the single
+    quote, and that is what this renders — not the `''''` a reader might expect
+    from IEC or from doubling the quote."""
+    assert LOGIX.literal("'") == "'$''"
+
+
+def test_a_string_with_nothing_to_escape_is_unchanged() -> None:
+    """The table is exhaustive, not a filter: a character it has no row for is
+    written as it stands rather than escaped into something the controller would
+    read as a different character."""
+    assert LOGIX.literal("valve 5") == "'valve 5'"
+    assert LOGIX.literal("é") == "'é'"
+    assert LOGIX.literal("\xa0") == "'\xa0'"
+
+
 def test_a_member_of_a_non_block_is_spelled_as_it_stands() -> None:
     """An empty `fb_name` is the nested-structure case, and is not a lookup."""
     assert LOGIX.member("", "recipe.speed", "raw") == "recipe.speed.raw"
