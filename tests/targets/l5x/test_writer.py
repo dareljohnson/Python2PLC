@@ -166,7 +166,7 @@ def test_an_io_tag_records_its_channel_in_its_description() -> None:
 
 
 def test_the_doc_comes_before_the_io_note() -> None:
-    """Both sentences, one line, the doc first: the description says what a tag
+    """Both sentences, the doc first: the description says what a tag
     is *for*, and the note about where it should have been bound comes after."""
     tag = parsed().find("./Controller/Programs/Program/Tags/Tag[@Name='start_btn']")
     assert tag is not None
@@ -411,11 +411,12 @@ def test_a_counter_structure_writes_its_preset_unrounded() -> None:
     reachable only by hand. The same coverage gap as the multi-line routine, and
     the same reason the timer test above builds its own `TimerPreset`.
 
-    Three things are pinned: the `COUNTER` shape, the member's name (the manual's,
-    read from the table), and the preset going in **raw** — the whole difference
-    between the two structures, because a counter's `PRE` is a count and not a
-    duration, so `duration_ticks` must not touch it. The fixture is chosen so the
-    two answers differ, or a rounding writer would pass this test as well.
+    Three things are pinned: the `COUNTER` shape, the member's name (the table's
+    key, read from the table), and the preset going in **raw** — the whole
+    difference between the two structures, because a counter's `PRE` is a count
+    and not a duration, so `duration_ticks` must not touch it. The fixture is
+    chosen so the two answers differ, or a rounding writer would pass this test as
+    well.
     """
     preset = CounterPreset(value=2_500_000)
     assert duration_ticks(preset.value) != preset.value, "this fixture cannot tell the two apart"

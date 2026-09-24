@@ -230,8 +230,8 @@ def _value_text(iec: IecType, value: object) -> str:
     nothing else is. It is not a guard on the shape of a value, and it cannot be,
     because nothing upstream checks an initial against the type it is an initial
     *for*: `_initial_value` (`frontend/symbols.py:371-378`) accepts any `bool`,
-    `int`, `float` or `str` for any declared type and never consults the
-    `iec_type` it is handed. Measured on the landed tree: `x: DINT =
+    `int`, `float` or `str` for any declared type and never compares the value
+    against the `iec_type` it is handed. Measured on the landed tree: `x: DINT =
     INTERNAL(initial="x")` compiles `Ok`, and `250.5`, `"x"` and `True` all reach
     here on a `DINT`, an `INT` or a `TIME` tag alike, writing `Value="250.5"`,
     `Value="x"` and `Value="true"` beside a `DataType` that says otherwise. A
@@ -290,10 +290,11 @@ def _counter_structure(preset: CounterPreset) -> str:
     `PRE` is a count rather than a duration: `CounterPreset.value` is already in
     the unit the controller counts in, and `negotiate` files a counter preset
     under no `TimeUse` at all, so this is the one preset `duration_ticks` must
-    not round. The member's name is the table's key — the manual's spelling of
-    it — so the name written into `Name` and the name whose DataType is read
-    beside it are one string, and a counter and a timer take their preset member
-    from one table.
+    not round. The member's name is the table's key — a counter's `PRE` is
+    inferred from the timer's shape rather than cited, and the table's comment
+    above says which half of it is which — so the name written into `Name` and
+    the name whose DataType is read beside it are one string, and a counter and a
+    timer take their preset member from one table.
     """
     member = "PRE"
     pre_type = STRUCT_MEMBERS["COUNTER"][member]
