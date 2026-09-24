@@ -1,4 +1,10 @@
+import ast
+from pathlib import Path
+
+import pytest
+
 import p2plc.dsl as dsl
+from p2plc.dsl import stdlib
 from p2plc.dsl.stdlib import (
     FB_MEMBERS,
     FB_PARAM_TYPES,
@@ -8,6 +14,7 @@ from p2plc.dsl.stdlib import (
     STD_FUNCTIONS,
 )
 from p2plc.dsl.types import TYPE_BY_NAME
+from p2plc.dsl.vocabulary import BLOCK_NAMES, FUNCTION_NAMES, block, function
 from p2plc.ir.program import IoKind, Language, TagKind
 from p2plc.ir.types import IEC_BOOL, IEC_INT, IEC_REAL, IEC_TIME
 
@@ -232,3 +239,106 @@ def test_marker_decorators_record_their_keyword_arguments() -> None:
     assert P.__plc_program_doc__ == "program doc"  # type: ignore[attr-defined]
     assert P.run.__plc_routine_language__ is dsl.LD
     assert P.run.__plc_routine_doc__ == "routine doc"
+
+
+# The vocabulary's Python names: every one bound, and the stub agreeing.
+#
+# Two claims, and they are different claims. The runtime binding is what makes
+# `from p2plc import TON` resolve at all. The stub is what makes an editor check
+# `jam(IN=x)` and reject `jam(NOPE=x)` — and a stub that drifted from the tables
+# would be worse than none, because it would be confidently wrong.
+
+STUB = Path(__file__).resolve().parents[2] / "src" / "p2plc" / "dsl" / "vocabulary.pyi"
+
+
+def test_every_block_name_is_bound() -> None:
+    """The completeness rule, from the vocabulary's side: a name the frontend
+    accepts and this module does not bind is a name the user's editor refuses."""
+    assert set(BLOCK_NAMES) == set(stdlib.FB_PARAMS)
+
+
+def test_every_function_name_is_bound() -> None:
+    assert set(FUNCTION_NAMES) == set(stdlib.STD_FUNCTIONS)
+
+
+def test_every_bound_name_is_a_real_attribute() -> None:
+    import p2plc.dsl.vocabulary as vocabulary
+
+    for name in (*BLOCK_NAMES, *FUNCTION_NAMES):
+        assert getattr(vocabulary, name, None) is not None, name
+
+
+def test_the_stub_declares_every_name() -> None:
+    """Read with `ast`, not imported: a `.pyi` is for tools, and importing one
+    is not what a tool does."""
+    declared = {
+        node.name
+        for node in ast.parse(STUB.read_text(encoding="utf-8")).body
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+    }
+    missing = (set(BLOCK_NAMES) | set(FUNCTION_NAMES)) - declared
+    assert not missing, f"the stub does not declare: {sorted(missing)}"
+
+
+def test_the_stub_declares_nothing_the_tables_do_not_know() -> None:
+    """The other direction, and the more dangerous one: a stub that promises a
+    parameter the frontend rejects would let a user write a program their editor
+    approves and this compiler refuses."""
+    declared = {
+        node.name
+        for node in ast.parse(STUB.read_text(encoding="utf-8")).body
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef))
+    }
+    # `_Block` is the helper base class the block classes inherit, so it is a
+    # declaration for the checker rather than a vocabulary name — measured, it is
+    # the one entry this reports without the exclusion.
+    unknown = declared - (set(BLOCK_NAMES) | set(FUNCTION_NAMES)) - {"_Block"}
+    assert not unknown, f"the stub declares names the vocabulary does not have: {sorted(unknown)}"
+
+
+def test_a_block_s_class_carries_every_input_and_member() -> None:
+    """`jam.IN`, `jam.Q`, `jam.ET` and `jam.PT` — the members a program reads —
+    must exist with the types `FB_PARAM_TYPES` and `FB_MEMBERS` give them."""
+    for name in BLOCK_NAMES:
+        cls = block(name)
+        declared = getattr(cls, "__annotations__", {})
+        expected = set(stdlib.FB_PARAMS[name])
+        assert expected <= set(declared), (name, expected - set(declared))
+
+
+def test_a_block_s_class_refuses_to_be_constructed() -> None:
+    """Every one of these exists for a reader, never for a running program. A
+    block that could be instantiated would invite someone to run one and get a
+    value that means nothing."""
+    with pytest.raises(RuntimeError, match="never executed"):
+        block("TON")(IN=True, PT=1)
+
+
+def test_a_function_refuses_to_be_called() -> None:
+    with pytest.raises(RuntimeError, match="never executed"):
+        function("TO_INT")(True)
+
+
+def test_the_bound_block_is_the_same_object_every_time() -> None:
+    """Two `from p2plc import TON` sites must be the same class, or an editor
+    would report a mismatch between two annotations that are the same."""
+    assert block("TON") is block("TON")
+
+
+def test_an_unknown_name_is_a_key_error_not_a_new_class() -> None:
+    """Inventing a class for `TONN` would make a typo resolve and then fail in
+    the compiler with a message about a different thing."""
+    with pytest.raises(KeyError):
+        block("TONN")
+    with pytest.raises(KeyError):
+        function("TO_BOOL")
+
+
+def test_the_public_package_exports_the_vocabulary() -> None:
+    """The gap, as one assertion: this is the line that used to raise."""
+    import p2plc
+
+    for name in (*BLOCK_NAMES, *FUNCTION_NAMES):
+        assert hasattr(p2plc, name), f"from p2plc import {name} does not resolve"
+    for name in ("BOOL", "TIME", "TIMER", "COUNTER", "INPUT", "OUTPUT", "routine", "plc_program"):
+        assert hasattr(p2plc, name), name

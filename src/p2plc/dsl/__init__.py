@@ -4,15 +4,17 @@ This module defines names. It performs no translation, and the frontend never
 executes it: everything here exists so the vocabulary has one definition, and so
 the names resolve for an editor or ``mypy`` reading this module.
 
-A program's ``from p2plc import BOOL`` line is *parsed* by the frontend and never
-imported by Python: this package does not re-export the vocabulary, so that
-spelling is an ``ImportError`` under a real interpreter. Import ``p2plc.dsl`` for
-the names it binds — the types, the constructors, the decorators and the
-languages; the block and function names are table entries here rather than Python
-names, so ``from p2plc.dsl import TON`` is an ``ImportError`` too, and they exist
-only inside a program's source, where the frontend reads them syntactically.
+A program's ``from p2plc import BOOL`` line is *parsed* by the frontend, never
+imported by Python: the frontend reads a program's import syntactically, so that a
+PLC-Python file is a description of a program rather than a program with
+controller side effects. The names resolve all the same — the types, the
+constructors, the decorators and the languages, and the block and function names
+that ``vocabulary.py`` binds so that a reader can resolve them. None of them
+executes: the vocabulary's blocks and functions raise if they are called, and the
+tables in ``stdlib.py`` remain the single definition the frontend checks against.
 """
 
+from . import vocabulary as _vocabulary
 from .decorators import FBD, IL, LD, SFC, ST, plc_program, routine
 from .io import INPUT, INTERNAL, OUTPUT, RETAIN, TagSpec
 from .stdlib import (
@@ -86,3 +88,10 @@ __all__ = [
     "plc_program",
     "routine",
 ]
+
+# The names themselves, bound here too, so that `dsl.__all__` is the whole list a
+# reader can import from either module. The loop is what keeps the tables the one
+# definition: a name added to `FB_PARAMS` appears in both without a second edit.
+for _name in _vocabulary.__all__:
+    globals()[_name] = getattr(_vocabulary, _name)
+__all__ = [*__all__, *_vocabulary.__all__]
