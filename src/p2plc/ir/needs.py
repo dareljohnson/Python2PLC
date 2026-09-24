@@ -14,6 +14,7 @@ from enum import StrEnum
 from .nodes import Call, FbInvoke, Lit, Ref, SourceSpan, Stmt, TimeLit, walk
 from .program import (
     CounterPreset,
+    InitialValue,
     Language,
     Pou,
     Project,
@@ -218,6 +219,24 @@ def _take_body(
                 pass
 
 
+def _tag_duration(initial: InitialValue | None) -> int:
+    """A `TIME` tag's initial as nanoseconds, or 0 when it is not an integer.
+
+    Only an `int` that is not a `bool` counts, and both exclusions are load
+    bearing. `TimeUse.ns` is an `int`, so folding a `float` would break the type;
+    and `bool` is a subclass of `int`, so `True` would become a one-nanosecond
+    duration that the user never wrote. Neither can be ruled out upstream: the
+    frontend accepts any literal for any declared type — `_initial_value`
+    (`frontend/symbols.py`) names the `iec_type` it is handed in an error message
+    and never compares the value against it — so `250.5`, `True` and `"two
+    seconds"` all reach here on a `TIME` tag and all keep the `0` this use had
+    before.
+    """
+    if isinstance(initial, int) and not isinstance(initial, bool):
+        return initial
+    return 0
+
+
 def _take_tag(
     tag: Tag,
     path: str,
@@ -239,7 +258,18 @@ def _take_tag(
         # `base_type`, not `tag.type`: an `ARRAY[0..3] OF TIME` is a TIME tag too,
         # and `_value_element` converts its elements to whole milliseconds exactly
         # as it does a scalar's — a retype nothing would record without this.
-        time_uses.append(TimeUse(0, TimeUseKind.TAG, path, tag.span))
+        #
+        # The `ns` is the tag's own initial and not a hard-coded `0`: the IR holds
+        # a `TIME` in nanoseconds (`sim/memory.py`), so `INTERNAL(initial=2_500_000)`
+        # is 2.5 ms, and `W-CAP-011` exists to say a 1 ms base cannot hold it.
+        # Filing `0` made that warning unreachable for every `TIME` tag — the one
+        # input it is for — while `W-CAP-012` said the tag's type had changed, so
+        # a user's 2.5 ms became 3 ms with nothing in the build saying so.
+        #
+        # Folded into *this* use rather than appended as a second one: `negotiate`
+        # raises `W-CAP-012` once per `TimeUseKind.TAG` use (`:140`), so two uses
+        # for one tag would make one change of type warn twice.
+        time_uses.append(TimeUse(_tag_duration(tag.initial), TimeUseKind.TAG, path, tag.span))
     match tag.initial:
         case TimerPreset(ns=ns):
             time_uses.append(TimeUse(ns, TimeUseKind.PRESET, path, tag.span))

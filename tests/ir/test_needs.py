@@ -85,11 +85,17 @@ def test_time_uses_cover_the_preset_and_the_literal() -> None:
 
 
 def test_a_time_typed_tag_is_a_time_use_of_kind_tag() -> None:
-    """The tag's own type produces the use, not its value: the ns is 0.
+    """The tag's own *type* produces the use, whatever the tag's value is.
 
     It is the case W-CAP-012 exists for — a target that cannot declare a TIME at
     all — and it is tag-shaped rather than value-shaped, so a program whose only
     times are presets and literals never reaches it.
+
+    The `ns` is `0` here because this fixture's `delay` is initialised to `0`, and
+    a TIME's IR unit is nanoseconds: the use carries the tag's own initial when it
+    has an integer one, which `test_a_time_tags_initial_is_the_duration_it_requires`
+    below is what pins — folding `0` gives `0`, the same answer the hard-coded `0`
+    this replaced gave, so this fixture cannot show the rule at all.
     """
     need = need_of()
     assert {use.kind for use in need.time_uses} == {
@@ -98,6 +104,35 @@ def test_a_time_typed_tag_is_a_time_use_of_kind_tag() -> None:
         TimeUseKind.TAG,
     }
     assert [use.ns for use in need.time_uses if use.kind is TimeUseKind.TAG] == [0]
+
+
+# `SOURCE` with one line changed, and `replace` rather than a second literal so
+# the two programs cannot drift apart anywhere but in that line. Only the initial
+# differs, and it must be nonzero: see the test above for why `SOURCE` cannot show
+# this rule.
+NONZERO_INITIAL_SOURCE = SOURCE.replace(
+    "delay: TIME = INTERNAL(initial=0)", "delay: TIME = INTERNAL(initial=2_500_000)"
+)
+
+
+def test_a_time_tags_initial_is_the_duration_it_requires() -> None:
+    """The tag's *value*, which is the half the type does not decide.
+
+    A TIME's IR unit is nanoseconds (`sim/memory.py`), so `INTERNAL(initial=2_500_000)`
+    asks a target for 2.5 ms — exactly the fact `W-CAP-011` is the warning about
+    ("a `TIME` value lost precision on a 1 ms base", §10). Filing a hard-coded `0`
+    for every TIME tag made that warning unreachable for the one input it exists
+    for, and left `2_500_000` becoming `3` in an `.L5X` with nothing saying so.
+
+    Two claims, and the second is the shape rather than the value: the fold is
+    into the *existing* TAG use, never a second one, because `negotiate` raises
+    `W-CAP-012` once per TAG use and two would make one change of type warn twice.
+    """
+    assert NONZERO_INITIAL_SOURCE != SOURCE, "the fixture's initial is not the one replaced"
+    need = need_of(NONZERO_INITIAL_SOURCE)
+    tag_uses = [use for use in need.time_uses if use.kind is TimeUseKind.TAG]
+    assert [use.ns for use in tag_uses] == [2_500_000]
+    assert len(tag_uses) == 1
 
 
 def test_every_diagnostic_can_point_at_the_source_line() -> None:

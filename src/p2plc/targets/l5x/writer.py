@@ -237,16 +237,21 @@ def _value_text(iec: IecType, value: object) -> str:
     here on a `DINT`, an `INT` or a `TIME` tag alike, writing `Value="250.5"`,
     `Value="x"` and `Value="true"` beside a `DataType` that says otherwise. A
     `TIME` tag holding a bare `250` is converted as 250 *nanoseconds* — 0 whole
-    milliseconds — and no `W-CAP-011` fires, because `ir/needs.py` files a TIME
-    tag under a hard-coded `TimeUse(0, …)` rather than the value the tag carries.
+    milliseconds — and `W-CAP-011` is what reports that, not this function:
+    `ir/needs.py` files a `TIME` tag under a `TimeUse` carrying the tag's own
+    initial, so an integer initial a whole-millisecond base cannot hold is
+    announced *before* any output exists, and the conversion here is unchanged.
 
-    So a document can be emitted that is **not valid for that tag**, and it is
-    rendered exactly as it stands rather than rounded into something plausible or
-    raised over, which is this function's one design rule: a raise here would be
-    this project's bug escaping `build_target`, and the writer must not do that.
-    The cause is upstream of this file, so the repair is too — both are recorded
-    for the final review as known frontend and IR defects rather than papered over
-    here, and neither is this function's to fix.
+    So a document can still be emitted that is **not valid for that tag** — `TIME
+    = INTERNAL(initial="two seconds")` writes `Value="two seconds"` beside
+    `DataType="DINT"` — and it is rendered exactly as it stands rather than rounded
+    into something plausible or raised over, which is this function's one design
+    rule: a raise here would be this project's bug escaping `build_target`, and the
+    writer must not do that. That remaining case is a *frontend* defect and is
+    recorded as one rather than papered over here: nothing compares an initial
+    against the type it is an initial *for*, so it is `_initial_value`'s to fix and
+    not this function's. The IR half of the pair this paragraph used to disclose is
+    fixed; this half is not, and `E-TYP-041`'s set is frozen for this cycle.
     """
     if isinstance(iec, TimeType) and isinstance(value, int) and not isinstance(value, bool):
         return _escape(_render(duration_ticks(value)))

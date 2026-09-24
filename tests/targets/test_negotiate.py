@@ -282,6 +282,82 @@ def test_w_cap_011_when_a_duration_loses_precision() -> None:
     assert diagnostics.warnings[0].span is not None
 
 
+# A TIME tag whose declaration carries an integer, which is the one input
+# `W-CAP-011` could not see at all before the fix: `ir/needs.py` filed every TIME
+# tag under a hard-coded `TimeUse(0, …)`, so the warning was unreachable for the
+# shape it exists for and a `2_500_000` (2.5 ms) initial was written as `3` with
+# nothing in the build saying so. `NEED` above cannot show this — its `elapsed` is
+# initialised to `0`, and folding `0` gives `0`.
+TIME_TAG_SOURCE = '''
+from p2plc import BOOL, TIME, INTERNAL, plc_program, routine, ST
+
+
+elapsed: TIME = INTERNAL(initial={initial})
+
+
+@plc_program(name="Elapsed")
+class Elapsed:
+    flag: BOOL = INTERNAL(initial=False)
+
+    @routine(language=ST)
+    def run(self) -> None:
+        self.flag = False
+'''
+
+
+def a_time_tag_need(initial: str) -> Requirement:
+    """The requirement of a program whose only TIME is one tag's own initial."""
+    compiled = compile_source(TIME_TAG_SOURCE.format(initial=initial), project_name="Elapsed")
+    assert isinstance(compiled, Ok)
+    return requirement_of(compiled.value.project)
+
+
+def test_w_cap_011_for_a_time_tags_own_initial() -> None:
+    """§10: "a `TIME` value lost precision on a 1 ms base", for the value a *tag*
+    states rather than a preset or a literal.
+
+    `2_500_000` is nanoseconds of IR (2.5 ms) and a 1 ms base cannot hold it, so
+    the warning must fire — exactly once, and naming both numbers, because the
+    point of the row is that the controller's value is the one the author did not
+    write.
+    """
+    target = a_target(time_base_ns=1_000_000, time_limit_ns=None)
+    diagnostics = negotiate(a_time_tag_need("2_500_000"), target)
+    assert not diagnostics.errors
+    assert [d.code for d in diagnostics.warnings] == ["W-CAP-011"]
+    assert "2500000 ns" in diagnostics.warnings[0].message
+    assert "3000000 ns" in diagnostics.warnings[0].message
+    assert diagnostics.warnings[0].span is not None
+
+
+def test_w_cap_011_does_not_fire_for_an_exact_millisecond() -> None:
+    """The other side of the same rule, and the half a fix that warned on every
+    numeric initial would fail: `1_000_000` ns *is* one millisecond, so a 1 ms
+    base holds it exactly and there is nothing to announce."""
+    target = a_target(time_base_ns=1_000_000, time_limit_ns=None)
+    diagnostics = negotiate(a_time_tag_need("1_000_000"), target)
+    assert not diagnostics.errors
+    assert [d.code for d in diagnostics.warnings] == []
+
+
+def test_w_cap_012_fires_once_for_a_time_tag_that_carries_a_value() -> None:
+    """§10: "`W-CAP-011` and `W-CAP-012` can both fire on one tag" — and each once.
+
+    The count is the claim. `W-CAP-012` is raised per `TimeUseKind.TAG` use, so a
+    fix that *appended* a second TAG use to carry the duration would warn twice
+    about one tag, which no reading of §10 asks for. `W-CAP-012` is listed first
+    because its loop runs first; the ordering is `negotiate`'s, not this rule's.
+    """
+    target = a_target(
+        types=capable_capabilities().types - {TimeType()},
+        time_base_ns=1_000_000,
+        time_limit_ns=None,
+    )
+    diagnostics = negotiate(a_time_tag_need("2_500_000"), target)
+    assert [d.code for d in diagnostics.warnings] == ["W-CAP-012", "W-CAP-011"]
+    assert [d.code for d in diagnostics.warnings].count("W-CAP-012") == 1
+
+
 def test_w_cap_012_when_a_time_tag_is_retyped() -> None:
     """`TIME` is not in the target's types, which is the same fact as "a time tag
     becomes a DINT of milliseconds" seen from the type checker's side.
