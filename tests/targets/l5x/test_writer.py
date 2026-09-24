@@ -362,6 +362,63 @@ def test_a_multi_line_routine_keeps_every_line_and_its_number() -> None:
     assert "]]]]><![CDATA[>" in carried
 
 
+# A routine text that ends in a newline, which is what every routine this project
+# generates is: `StGenerator.emit_routine` returns `"\n".join(statements) + "\n"`,
+# so the trailing newline is a *separator* and not a line. That is exactly what the
+# corpus documents carried as a phantom `<Line>` — a `<Line Number="N">` holding
+# nothing, numbered past the last line the routine has — because `split("\n")`
+# answers with one more element than the text has lines.
+#
+# The blank line is second and not last, which is the half of the rule that is not
+# about the trailing newline: it must survive as an empty `<Line>` in the middle,
+# so the text still round-trips and nothing after it is renumbered.
+TRAILING_NEWLINE_LINES = (
+    "First line.",
+    "",
+    "Third line.",
+)
+TRAILING_NEWLINE = "\n".join(TRAILING_NEWLINE_LINES) + "\n"
+
+
+def test_a_trailing_newline_does_not_become_a_line() -> None:
+    """The phantom element, which no other test in this file can see.
+
+    A text ending in a newline has no line after that newline, so a splitter that
+    answers with the empty string following it manufactures a `<Line>` the routine
+    does not have — and every generated routine ends in one, so the element count
+    is one more than the line count for the whole corpus. The rule is one element
+    per line *of the text*, and the round trip is therefore the text with a single
+    trailing newline removed: the newline is the separator between lines, and the
+    text does not end in an empty line.
+
+    Three things are pinned, each a way a writer could be wrong in the other
+    direction: the count and the numbers; the round trip, which a writer that
+    dropped the *interior* blank line would also shorten; and that blank line
+    being an empty element that is not the last one.
+    """
+    text = document(PROJECT, {("Conveyor", "latch"): TRAILING_NEWLINE}, ControllerFacts())
+    root = ET.fromstring(text)  # and the whole document still parses
+    routine = root.find("./Controller/Programs/Program/Routines/Routine")
+    assert routine is not None
+    lines = routine.findall("./STContent/Line")
+    assert len(lines) == len(TRAILING_NEWLINE_LINES), (
+        f"{len(lines)} <Line> elements for a {len(TRAILING_NEWLINE_LINES)}-line text: "
+        f"{[line.text for line in lines]}"
+    )
+    assert [line.get("Number") for line in lines] == [
+        str(index) for index in range(len(TRAILING_NEWLINE_LINES))
+    ]
+    # And the text has a trailing newline at all, so the splitter was exercised.
+    assert TRAILING_NEWLINE.endswith("\n")
+    expected = TRAILING_NEWLINE[:-1]
+    assert "\n".join(line.text or "" for line in lines) == expected
+    # The blank line survived as an empty element, and it is not the last: the
+    # `Number` before the end is the one that would disappear with it.
+    assert (lines[1].text or "") == ""
+    assert lines[-1].get("Number") == str(len(TRAILING_NEWLINE_LINES) - 1)
+    assert (lines[-1].text or "") == TRAILING_NEWLINE_LINES[-1]
+
+
 def test_a_routine_with_no_text_still_gets_a_routine_element() -> None:
     """`texts` is keyed by `(program, routine)` and a caller that omits a key is
     a caller bug, not a user's — but the document must still be well-formed and

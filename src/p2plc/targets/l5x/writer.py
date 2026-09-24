@@ -366,20 +366,31 @@ def _description(doc: str | None) -> str:
 
 
 def _line(number: int, text: str) -> str:
-    """One `<Line Number="N">`. §6: 0-based and contiguous, one per line."""
+    """One `<Line Number="N">`. 0-based and contiguous, one per line of the text.
+
+    §6's own sentence says "one element per non-empty line", which is not the rule
+    this code implements and is not one it can: the numbering rule for N > 1 is
+    §15's open item, and §6's word "non-empty" was never measured. What is
+    implemented is one element per line *of the routine's text* — an interior
+    blank line is an empty element rather than an absent one, so the text
+    round-trips through the numbers — and §2 records the difference.
+    """
     return f'<Line Number="{number}">{_cdata(text)}</Line>'
 
 
 def _routine(routine: Routine, text: str) -> str:
     """One `<Routine Type="ST">`, its description, and its lines.
 
-    A blank line in the text becomes a `<Line>` holding the empty string rather
-    than being skipped: the numbers are the file's record of which line is which,
-    and dropping one renumbers every line after it.
+    The split is `splitlines` and not `split("\\n")`, and that is the whole of what
+    this function decides about the count: `split("\\n")` manufactures an element
+    for the empty string *after* a text's terminating newline, which is not a line
+    the routine has — every routine `generators/st.py` emits ends in one, so every
+    routine carried a phantom last `<Line>` numbered past its own text. A blank
+    line *inside* the text is still an empty `<Line>` rather than a skipped one:
+    dropping it would renumber every line after it, and the numbers are the file's
+    record of which line is which.
     """
-    lines = "".join(
-        _line(number, line) for number, line in enumerate(text.split("\n"))
-    )
+    lines = "".join(_line(number, line) for number, line in enumerate(text.splitlines()))
     return (
         f'<Routine Name="{_escape(identifier(routine.name))}" Type="{routine.language.value}">'
         f"{_description(routine.doc)}"
