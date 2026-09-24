@@ -68,7 +68,7 @@ Five deliberate departures, each argued here so a reviewer can reject one withou
 | `src/p2plc/targets/l5x/capabilities.py` | create | the pack's `Capabilities` and its identifier policy |
 | `src/p2plc/targets/l5x/dialect.py` | create | `LogixDialect` |
 | `src/p2plc/targets/l5x/writer.py` | create | the document builder; total, pure, deterministic |
-| `src/p2plc/targets/l5x/__init__.py` | create | `L5xTarget`; registers on import |
+| `src/p2plc/targets/l5x/__init__.py` | create | `L5xTarget`; the registry imports it, and `register`s it |
 | `src/p2plc/build.py` | create | the composition root: `BuildResult`, `build_target`, `routine_texts` |
 | `src/p2plc/cli/main.py` | modify | `build --target`/`--processor`; the `targets` command |
 | `src/p2plc/dsl/vocabulary.py` | create | every `FB_PARAMS`/`STD_FUNCTIONS` name bound |
@@ -974,7 +974,7 @@ Spec §4's protocols, with departure 2's four added fields.
 - Test: `tests/targets/test_base.py`
 
 **Interfaces:**
-- Consumes: `Artifact` from `generators/base.py`; `Dialect` from `generators/dialect.py`; `DiagnosticSet` from `diagnostics.py`; `Language`, `Project` from `ir/program.py`; `IecType` from `ir/types.py`; `LiteralKind` from `ir/needs.py` (**Task 6 creates it; if you implement tasks in order, write `LiteralKind` when you reach this import and finish the rest of Task 6 at its own steps**).
+- Consumes: `Artifact` from `generators/base.py`; `Dialect` from `generators/dialect.py`; `Language`, `Project` from `ir/program.py`; `IecType` from `ir/types.py`; `LiteralKind` from `ir/needs.py` (**Task 6 creates it; if you implement tasks in order, write `LiteralKind` when you reach this import and finish the rest of Task 6 at its own steps**). Not `DiagnosticSet`: `Target.write` is total and returns an `Artifact`, so nothing in this module produces a diagnostic.
 - Produces:
   - `IoModel` — `StrEnum`: `TAG_BASED`, `DATA_TABLE`, `FIXED_CHANNEL`.
   - `Capabilities` — frozen, slots, fields in this order: `languages: frozenset[Language]`, `types: frozenset[IecType]`, `time_base_ns: int`, `io_model: IoModel`, `supports_retain: bool`, `vendor_packs: frozenset[str]`, `blocks: frozenset[str]`, `functions: frozenset[str]`, `refusals: Mapping[str, str]`, `unspellable_literals: frozenset[LiteralKind]`, `time_limit_ns: int | None`.
@@ -988,7 +988,6 @@ Spec §4's protocols, with departure 2's four added fields.
 ```python
 """The target value types, and the invariants they hold."""
 
-from p2plc.generators.dialect import IEC
 from p2plc.ir.program import Language
 from p2plc.ir.types import IEC_BOOL, IEC_INT
 from p2plc.targets.base import Capabilities, ControllerFacts, IoModel
@@ -1047,7 +1046,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from ..diagnostics import DiagnosticSet
 from ..generators.base import Artifact
 from ..generators.dialect import Dialect
 from ..ir.needs import LiteralKind
@@ -1189,10 +1187,12 @@ Spec §4 and §5 step 3. `E-CAP-004` names the unknown target and lists what the
 ```python
 """The target registry: a missing target is a diagnostic, not an exception."""
 
+from collections.abc import Mapping
+
 from p2plc.diagnostics import Err, Ok
 from p2plc.generators.base import Artifact
 from p2plc.generators.dialect import IEC
-from p2plc.ir.program import Language
+from p2plc.ir.program import Language, Project
 from p2plc.targets import TARGETS, available_targets, register, target_for
 from p2plc.targets.base import Capabilities, ControllerFacts, IoModel
 
@@ -1220,7 +1220,18 @@ class Stub:
     def identifier(self, raw: str) -> str:
         return raw
 
-    def write(self, project, texts, facts: ControllerFacts) -> Artifact:
+    def write(
+        self,
+        project: Project,
+        texts: Mapping[tuple[str, str], str],
+        facts: ControllerFacts,
+    ) -> Artifact:
+        """Writes nothing: the registry tests never build a document.
+
+        The three annotations are `Target.write`'s, copied from the protocol
+        rather than loosened: `register` takes a `Target`, so mypy checks this
+        class against that protocol at every call below.
+        """
         return Artifact(f"{project.name}.txt", Language.ST, "")
 
 
@@ -1270,8 +1281,11 @@ the same shape as the generator registry, for the same reason: asking this build
 for MicroLogix is a user asking for something the tool cannot do, not a bug in
 the tool.
 
-`targets/l5x/` registers itself at the bottom of this module. A pack imports
-`targets.base`, never this module, so the import runs one way.
+`targets/l5x/` is imported at the bottom of this module and registered there, so
+a pack is reachable as soon as one exists and nothing has to be added to a list
+anywhere else. A pack imports `targets.base`, never this module, so the import
+runs one way — the registry knows the pack, and the pack does not know the
+registry.
 """
 
 from __future__ import annotations
@@ -1324,7 +1338,7 @@ __all__ = [
 ]
 ```
 
-The `targets/l5x` import and its `register(...)` call are **not** added here yet — Task 11 adds them, because until the pack exists this module has to import cleanly with an empty registry.
+The `targets/l5x` import, the `register(L5X)` call and the `"L5X"` entry in `__all__` are **not** added here yet — Task 11 Step 4 adds all three, at the bottom, because until the pack exists this module has to import cleanly with an empty registry.
 
 - [ ] **Step 4: Run it and make it pass**
 
@@ -1376,8 +1390,8 @@ Spec §4 and §5 step 2. `Requirement` is a derived view of the IR, like `net.py
 ```python
 """`walk` sees every node, in a fixed order, and `referenced_paths` still agrees."""
 
-from p2plc.ir.nodes import Assign, Call, Lit, Ref, SourceSpan, Unary, UnaryOp, walk
-from p2plc.ir.types import IEC_BOOL, IEC_INT
+from p2plc.ir.nodes import Assign, Call, FbInvoke, Lit, Ref, SourceSpan, Unary, UnaryOp, walk
+from p2plc.ir.types import IEC_BOOL, IEC_INT, FbInstanceType
 
 
 def span() -> SourceSpan:
@@ -1406,7 +1420,8 @@ def test_walk_reaches_nested_expressions() -> None:
 
 
 def test_walk_reaches_every_operand_of_every_node() -> None:
-    """One node of each shape whose operand could be missed by a shallow walk."""
+    """An assignment's target and a unary's operand: two operands a shallow walk
+    reaches past, and the assignment's is the one `referenced_paths` returns."""
     unary = Unary(
         op=UnaryOp.NOT, operand=a_ref("P.a"), type=IEC_BOOL, span=span()
     )
@@ -1414,6 +1429,26 @@ def test_walk_reaches_every_operand_of_every_node() -> None:
     found = walk((statement,))
     assert {node.path for node in found if isinstance(node, Ref)} == {"P.a", "P.b"}
     assert unary in found
+
+
+def test_walk_reaches_an_invocations_instance() -> None:
+    """The third operand a shallow walk drops, and the only one nothing else sees.
+
+    `tests/ir/test_nodes.py`'s invocation case cannot catch a missing instance:
+    measured, it gives the instance and the member's base the same `Ref`, so the
+    path is found through the argument even when the walk never visits the
+    instance. With `visit_expr(instance)` deleted, every other test here and in
+    `test_nodes.py` still passes — which is why this case is written down.
+    """
+    r_trig = FbInstanceType("R_TRIG", ("CLK", "Q"))
+    statement = FbInvoke(
+        instance=Ref(path="P.edge", type=r_trig, span=span()),
+        fb_name="R_TRIG",
+        args=(("CLK", a_lit(1)),),
+        span=span(),
+    )
+    found = walk((statement,))
+    assert {node.path for node in found if isinstance(node, Ref)} == {"P.edge"}
 
 
 def test_walk_is_depth_first_and_deterministic() -> None:
@@ -1430,7 +1465,7 @@ def test_walk_is_depth_first_and_deterministic() -> None:
 
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
-from p2plc.ir.needs import LiteralKind, NameKind, TimeUseKind, requirement_of
+from p2plc.ir.needs import LiteralKind, NameKind, Requirement, TimeUseKind, requirement_of
 from p2plc.ir.nodes import SourceSpan
 from p2plc.ir.program import Language, Pou, PouKind, Project
 from p2plc.ir.types import IEC_DINT
@@ -1484,7 +1519,7 @@ class Conveyor:
 # bare; `Conveyor.` in front of one is E-TYP-052.
 
 
-def need_of(source: str = SOURCE):
+def need_of(source: str = SOURCE) -> Requirement:
     compiled = compile_source(source, project_name="Conveyor")
     assert isinstance(compiled, Ok)
     return requirement_of(compiled.value.project)
@@ -1545,7 +1580,9 @@ def test_literals_are_classified() -> None:
 def test_names_carry_their_kind_and_scope() -> None:
     need = need_of()
     found = {(name.kind, name.scope, name.raw) for name in need.names}
-    assert (NameKind.CONTROLLER, "", "speed") in found
+    # A controller-scoped tag is a `TAG`: `CONTROLLER` is the project's own name,
+    # which is the one `Name` with no scope and no span (see the test above).
+    assert (NameKind.TAG, "", "speed") in found
     assert (NameKind.PROGRAM, "", "Conveyor") in found
     assert (NameKind.ROUTINE, "Conveyor", "run") in found
     assert (NameKind.TAG, "Conveyor", "jam") in found
@@ -1615,6 +1652,12 @@ Expected: FAIL — `ImportError: cannot import name 'walk'`.
 def walk(statements: Sequence[Stmt]) -> tuple[Stmt | Expr, ...]:
     """Every statement and expression in a body, in a fixed depth-first order.
 
+    Every operand of every node is reached, an assignment's target and an
+    invocation's instance included. Those two are the ones a shallow walk drops,
+    and dropping them is silent: `referenced_paths` would return a set that is
+    short by exactly the tag an assignment writes to and the instance a block is
+    invoked on, and every caller would believe it.
+
     One traversal, so that the several questions asked of a routine body — which
     tags does it reference, what types does it touch, does it contain this
     construct — cannot answer differently from one another. The order is
@@ -1647,9 +1690,11 @@ def walk(statements: Sequence[Stmt]) -> tuple[Stmt | Expr, ...]:
     def visit_stmt(statement: Stmt) -> None:
         found.append(statement)
         match statement:
-            case Assign(value=value):
+            case Assign(target=target, value=value):
+                visit_expr(target)
                 visit_expr(value)
-            case FbInvoke(args=args):
+            case FbInvoke(instance=instance, args=args):
+                visit_expr(instance)
                 for _, value in args:
                     visit_expr(value)
             case If(branches=branches, orelse=orelse):
@@ -1676,15 +1721,22 @@ def walk(statements: Sequence[Stmt]) -> tuple[Stmt | Expr, ...]:
     return tuple(found)
 ```
 
-Then reimplement `referenced_paths` on it, keeping the existing signature exactly (read the current one and keep its return type — the goldens and `_externals` depend on it). It is `statements: Iterable[Stmt]` (`src/p2plc/ir/nodes.py:178`), so the parameter is not narrowed to `Sequence`:
+Then reimplement `referenced_paths` on it, keeping the existing signature exactly (read the current one and keep its return type — `st.py:219`'s `_externals` builds every golden's `VAR_EXTERNAL` block from this answer, so the refactor has to answer exactly as it did). It is `statements: Iterable[Stmt]` (`src/p2plc/ir/nodes.py:178`), so the parameter is not narrowed to `Sequence`:
 
 ```python
 def referenced_paths(statements: Iterable[Stmt]) -> frozenset[str]:
     """Every ``Ref`` path a body mentions, and nothing else.
 
-    Built on ``walk`` so the project has one traversal rather than two: the
-    corpus's `.st` goldens pin this refactor, because the `VAR_EXTERNAL` blocks
-    are built from what it returns.
+    Built on ``walk`` so the project has one traversal rather than two. The net
+    for this refactor is ``tests/ir/test_nodes.py``'s five cases over this
+    function: three of them name an assignment's target in their expected set
+    (``…finds_every_tag_a_statement_mentions``, ``…descends_into_nested_bodies``,
+    ``…finds_a_tag_passed_to_a_standard_function``), so a walk that stopped
+    reaching ``Assign.target`` fails them by name. The corpus's ``.st`` goldens
+    are **not** the net: measured, they pass with either traversal, because in
+    the corpus every tag an assignment writes to is also reached from a position
+    the walk does visit, so dropping the two fields changes no ``VAR_EXTERNAL``
+    block.
 
     The signature is the one this function already had, and an iterable is not a
     sequence, so it is materialised for ``walk`` — its only caller
@@ -1703,7 +1755,7 @@ uv run pytest -q && uv run ruff check . && uv run mypy
 git status --porcelain tests/golden
 ```
 
-Expected: green, clean, and nothing at all for `tests/golden`.
+Expected: green, clean, and nothing at all for `tests/golden`. The last line is a check that the refactor did not move the ST generator's output; it is not a check that the traversal reaches everything, which is what `tests/ir/test_nodes.py` and `tests/ir/test_walk.py` are for.
 
 - [ ] **Step 5: Write `src/p2plc/ir/needs.py`**
 
@@ -1963,7 +2015,7 @@ def _take_tag(
         retains.append(tag)
 ```
 
-Two things to fix as the type checker names them, both one-liners: the `Stmt` name in `_take_body`'s annotation comes from `ir.nodes` (`from .nodes import Stmt`), and the `Scope` import is only needed if the implementation chooses to branch on `tag.scope` rather than passing `scope` in — delete whichever import is unused. `types` deliberately includes an `FbInstanceType` for a declared instance, because the instance *is* a structure the document declares; the `Ref` case excludes one, because a reference to it is not a type requirement.
+Two things to fix as the type checker names them, both one-liners: the `Stmt` name in `_take_body`'s annotation comes from `ir.nodes` (`from .nodes import Stmt`) — and delete the `# type: ignore[name-defined]` beside that parameter when you add the import, because that comment exists only to keep this fence readable before the import does; measured, mypy reports it as `unused-ignore` once `Stmt` resolves, and `warn_unused_ignores` is on. And the `Scope` import is only needed if the implementation chooses to branch on `tag.scope` rather than passing `scope` in — delete whichever import is unused. `types` deliberately includes an `FbInstanceType` for a declared instance, because the instance *is* a structure the document declares; the `Ref` case excludes one, because a reference to it is not a type requirement.
 
 - [ ] **Step 6: Run the tests, fixing those details as the failures name them**
 
@@ -2016,6 +2068,7 @@ function, which is how the function row of the table is reached.
 
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any
 
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
@@ -2096,12 +2149,21 @@ def capable_capabilities() -> Capabilities:
     )
 
 
-def a_target(**overrides: object) -> Stub:
+def a_target(**overrides: Any) -> Stub:
     """A capable target with capabilities replaced, so each test names its row.
 
     One spelling for every edit: `dataclasses.replace` on the capable set, which
     cannot silently drop a field the way a hand-written constructor can when
     `Capabilities` gains one.
+
+    `**overrides: Any` rather than `object`: mypy checks a `**kwargs` dict
+    against every field of the dataclass `replace` is called on, so `object`
+    produces one `arg-type` per `Capabilities` field at the `replace` call below
+    — nine today, one more per field the design adds — and each is a false
+    alarm about a test that passes. A narrower annotation cannot be written
+    (each caller names a different field), and `Any` is what this repo already
+    uses where a test helper is genuinely dynamic (`dsl/decorators.py`,
+    `frontend/builder.py`), so no `# type: ignore` is needed.
     """
     target = Stub("l5x")
     target.capabilities = replace(capable_capabilities(), **overrides)
@@ -2213,7 +2275,7 @@ def test_e_cap_003_for_a_retained_tag_when_the_target_has_no_retain() -> None:
 def test_e_cap_003_for_text_xml_cannot_carry() -> None:
     """A control character in a doc is not an escaping problem: XML 1.0 cannot
     represent it at all, so no document any writer could produce will hold it."""
-    hostile = replace(NEED, texts=NEED.texts + (Text("a\x07b", "Conveyor", None),))
+    hostile = replace(NEED, texts=(*NEED.texts, Text("a\x07b", "Conveyor", None)))
     assert "E-CAP-003" in [d.code for d in negotiate(hostile, capable_target()).items]
 
 
@@ -2380,7 +2442,7 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
                     f"target {target.name!r} does not support {language.value}",
                     None,
                     f"rewrite as one of: "
-                    f"{', '.join(sorted(l.value for l in capabilities.languages))}"
+                    f"{', '.join(sorted(spoken.value for spoken in capabilities.languages))}"
                     if capabilities.languages
                     else "this target accepts no language this build emits",
                 )
@@ -2985,12 +3047,13 @@ Spec §4's dialect, implemented for Logix from Task 1's table and from nothing e
 - Test: `tests/targets/l5x/test_dialect.py`
 
 **Interfaces:**
-- Consumes: `Dialect` from `generators/dialect.py`; `format_time` from `generators/dialect.py` (tests only); `LiteralKind` from `ir/needs.py`; `identifier` from `targets/l5x/capabilities.py`; `FB_PARAMS` from `dsl/stdlib.py` (tests only).
+- Consumes: `Dialect` from `generators/dialect.py`; `format_time` from `generators/dialect.py` (tests only); `LiteralKind` from `ir/needs.py`; `identifier` from `targets/l5x/capabilities.py`; `quantize` from `targets/base.py` (Task 4 — the same rule `negotiate` rounds with); `CAPABILITIES` from `targets/l5x/capabilities.py` (tests only); `FB_PARAMS` from `dsl/stdlib.py` (tests only).
 - Produces:
   - `p2plc.targets.l5x.dialect.Spelling` — frozen, slots: `text: str`, `source: str`.
   - `p2plc.targets.l5x.dialect.Invocation` — frozen, slots: `operands: tuple[str, ...]`, `feeds: Mapping[str, str]`, `source: str`.
   - `p2plc.targets.l5x.dialect.Duration` — frozen, slots: `unit_ns: int`, `template: str`, `source: str`.
   - `p2plc.targets.l5x.dialect.INVOCATIONS: Mapping[str, Invocation]`, `MEMBERS: Mapping[str, Mapping[str, Spelling]]`, `CONVERSIONS: Mapping[str, Spelling]`, `LITERALS: Mapping[LiteralKind, Spelling]`, `COMMENT: Spelling`, `DURATION: Duration | None`, `PRESET_BLOCKS: frozenset[str]`
+  - `p2plc.targets.l5x.dialect.duration_ticks(ns: int) -> int` — the target's count for a duration in nanoseconds: `quantize` on `DURATION.unit_ns`, and the one place a duration is rounded. Raises when `DURATION` is `None`, like `time_literal`.
   - `p2plc.targets.l5x.dialect.LogixDialect` — implements `Dialect`, exactly the seven methods Task 3 declared.
   - `p2plc.targets.l5x.dialect.LOGIX = LogixDialect()`
 
@@ -3033,6 +3096,7 @@ import pytest
 
 from p2plc.generators.dialect import format_time
 from p2plc.ir.needs import LiteralKind
+from p2plc.targets.base import quantize
 from p2plc.targets.l5x.capabilities import CAPABILITIES, REFUSALS, identifier
 from p2plc.targets.l5x.dialect import (
     COMMENT,
@@ -3062,7 +3126,13 @@ def duration_as_spelling() -> Spelling:
 # publication alone where the row came from the whole document, or the real
 # exported file ("test.L5X" / E2). Everything this project has measured so far
 # is one of those, so anything else is a row somebody meant to fill in later.
-_CITATION = re.compile(r"\b(?:p\.\s?\d+|\d+\s?–\s?\d+|E\d|RM\d+|PM\d+|test\.L5X)\b")
+# The page range's dash is taken from `chr`, not written here: the notes cite
+# ranges with an en dash, and `ruff`'s RUF001 refuses a non-ASCII dash in a
+# string. The pattern is otherwise unchanged, so it matches the same citations.
+EN_DASH = chr(0x2013)
+_CITATION = re.compile(
+    rf"\b(?:p\.\s?\d+|\d+\s?{EN_DASH}\s?\d+|E\d|RM\d+|PM\d+|test\.L5X)\b"
+)
 
 
 def every_spelling() -> list[tuple[str, Spelling]]:
@@ -3158,14 +3228,14 @@ def test_a_duration_and_a_preset_stand_or_fall_together() -> None:
     takes one is refused. There is no third state — the alternative is a routine
     body that reads `jam.PT := <something>` and means nothing."""
     if DURATION is None:
-        assert PRESET_BLOCKS <= frozenset(REFUSALS)
+        assert frozenset(REFUSALS) >= PRESET_BLOCKS
     else:
-        assert PRESET_BLOCKS <= frozenset(CAPABILITIES.blocks)
+        assert frozenset(CAPABILITIES.blocks) >= PRESET_BLOCKS
 
 
 def test_the_duration_unit_is_the_capability_time_base() -> None:
-    """`W-CAP-011` rounds to `time_base_ns` and `time_literal` divides by
-    `unit_ns`. Two numbers, one fact — so this test is what keeps them one."""
+    """`W-CAP-011` rounds to `time_base_ns` and the pack counts in `unit_ns`.
+    Two numbers, one fact — so this test is what keeps them one."""
     if DURATION is not None:
         assert DURATION.unit_ns == CAPABILITIES.time_base_ns
 
@@ -3178,13 +3248,23 @@ def test_a_duration_is_a_count_in_the_targets_unit() -> None:
     )
 
 
-def test_a_duration_does_not_round_a_second_time() -> None:
-    """`quantize` ran in `negotiate` and `W-CAP-011` said so. Dividing again here
-    is a floor, not a second decision."""
+def test_a_duration_rounds_once_and_the_warning_agrees() -> None:
+    """`quantize` is the only rounding rule, and this is where the pack applies it.
+
+    The alternative — flooring where the value is written — disagrees with
+    `W-CAP-011` for every duration in the upper half of a tick: on a 1 ms base
+    the warning announces 3_000_000 ns for a 2_500_000 ns preset, and a floor
+    where the value is written would put 2 ms in the document while the warning
+    had said 3 ms. The loop is the claim, and the explicit case under it is the
+    same claim spelled as a number a reader can check.
+    """
     if DURATION is None:
         pytest.skip("no duration spelling: every preset block is refused")
-    assert LOGIX.time_literal(1) == DURATION.template.format(ticks=0)
-    assert LOGIX.time_literal(2_500_000) == DURATION.template.format(ticks=2)
+    for ns in (0, 1, 999_999, 1_000_000, 1_400_000, 1_500_000, 2_500_000, 5_000_000_000):
+        assert LOGIX.time_literal(ns) == DURATION.template.format(
+            ticks=quantize(ns, CAPABILITIES.time_base_ns)
+        ), ns
+    assert LOGIX.time_literal(2_500_000) == DURATION.template.format(ticks=3)
 
 
 def test_the_dialect_names_a_tag_exactly_as_the_target_does() -> None:
@@ -3248,18 +3328,27 @@ whose source says the row is *open*. Those tests are the design spec's §8 rule
 cannot reach a document, and a construct nobody could settle is in the pack's
 `REFUSALS` instead.
 
-Nothing here decides a duration's value: `negotiate` quantized it to the
-target's base and warned if that changed it (`W-CAP-011`), so `time_literal`
-prints what it was handed rather than rounding a second place.
+One rule decides a duration's value and one function applies it:
+`duration_ticks` below, which is `quantize` on the target's base — the same call
+`negotiate` makes to compute the value `W-CAP-011` announces. Everything that
+writes a duration, body literal and timer preset alike, goes through it, so the
+warning and the document cannot state two different numbers.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any, TypeVar
 
 from ...ir.needs import LiteralKind
+from ..base import quantize
 from .capabilities import identifier
+
+# The three tables `_lookup` reads are keyed alike but valued differently —
+# `INVOCATIONS` holds `Invocation`, the rest hold `Spelling` — so the returned
+# rule's type is the caller's to fix, not this module's to widen to `object`.
+_Rule = TypeVar("_Rule")
 
 
 @dataclass(frozen=True, slots=True)
@@ -3359,9 +3448,31 @@ Two of those need a word:
 - **`PRESET_BLOCKS`** is the names in `FB_PARAMS` that take a time preset. It is written here rather than read from `dsl/stdlib.py` because that table records each block's parameters but not which of them is a duration. It exists only to bind a duration's spellability to the blocks that need one, and `test_a_duration_and_a_preset_stand_or_fall_together` is what would catch it being wrong.
 - **`COMMENT`'s source and text both come from Task 1's comment row**, and neither is filled here. This is the one row the plan deliberately leaves owed rather than transcribed, because the notes have no comment evidence in them at all yet — Task 1's term list greps for both `//` and `(*`, and its table has a `<!-- -->` in the Comment cell, so the measurement is Task 1's to make. Until it is made, `COMMENT`'s source is `"unmeasured"` and `test_every_spelling_cites_its_source` fails on it by name. **Do not make that test pass by editing this row to something citation-shaped**: fill it from the notes, or leave it red and say so. A row that fails loudly is a task not yet done; a row that passes and is wrong is a routine the controller rejects at its first comment.
 
-Then the dialect itself, whose body is dispatch and nothing else:
+Then the dialect itself, whose body is dispatch and nothing else. The one rule that is not dispatch comes first, because two writers need it and neither may own it:
 
 ```python
+def duration_ticks(ns: int) -> int:
+    """A duration as a count in the target's time base — the one rounding rule.
+
+    `quantize` *is* the rule, and this is the same call `negotiate` makes to
+    compute the value `W-CAP-011` announces. That identity is the point: a
+    second rounding here would be a second answer, and for every duration in the
+    upper half of a tick the two answers differ — the warning would announce
+    2_000_000 ns about a document that holds 1_000_000 ns, which is a false
+    statement in the one user-facing product of this cycle.
+
+    `writer._timer_structure` calls this rather than dividing by a millisecond of
+    its own, because `PRE` is a count in the same unit (§7) and the preset, the
+    body literal and the tag's own value must be one value.
+    """
+    if DURATION is None:
+        raise AssertionError(
+            "a duration reached the pack with no spelling; the negotiation "
+            "should have refused every block that takes a preset"
+        )
+    return quantize(ns, DURATION.unit_ns)
+
+
 class LogixDialect:
     """`Dialect` for Logix 5000, read from 1756-RM014D and 1756-PM007 (E1)."""
 
@@ -3387,13 +3498,17 @@ class LogixDialect:
         raise AssertionError(f"unhandled literal {value!r}")
 
     def time_literal(self, ns: int) -> str:
-        """A duration, as the target writes one. Already quantized."""
+        """A duration, as the target writes one.
+
+        `duration_ticks` decides the count and this spells it, so the value here
+        is the value `W-CAP-011` announced. Nothing in this method rounds.
+        """
         if DURATION is None:
             raise AssertionError(
                 "a duration reached the dialect with no spelling; the negotiation "
                 "should have refused every block that takes a preset"
             )
-        return DURATION.template.format(ticks=ns // DURATION.unit_ns)
+        return DURATION.template.format(ticks=duration_ticks(ns))
 
     def function(self, iec_name: str, args: Sequence[str]) -> str:
         """A standard function or conversion, spelled the target's way.
@@ -3454,11 +3569,11 @@ class LogixDialect:
         return feeders[0]
 
     @staticmethod
-    def _spell(table: Mapping, key: object) -> str:
+    def _spell(table: Mapping[Any, Spelling], key: object) -> str:
         return LogixDialect._lookup(table, key).text
 
     @staticmethod
-    def _lookup(table: Mapping, key: object):
+    def _lookup(table: Mapping[Any, _Rule], key: object) -> _Rule:
         rule = table.get(key)
         if rule is None:
             raise AssertionError(
@@ -3471,11 +3586,12 @@ class LogixDialect:
 LOGIX = LogixDialect()
 ```
 
-Three things in that file are decisions worth naming rather than leaving to be read off:
+Four things in that file are decisions worth naming rather than leaving to be read off:
 
 - **`invoke` requires every operand to be fed by exactly one parameter.** That is stronger than a lookup, and it is the point: the manual's operand list is the shape, and a block whose shape our IR cannot fill is refused rather than half-filled. It is also what makes the enable question impossible to paper over — a `TON` row whose `IN` had no operand would leave the enable unused, and the timer would never run.
 - **A member of a block is *only* spelled from `MEMBERS`.** `LOGIX.member("TON", "t", "PRE")` raises if the notes did not settle `.PRE`, rather than falling through to `t.PRE` because that happens to look plausible. Same rule as everywhere else in this cycle, applied where it is easiest to forget.
 - **`literal` dispatches on the Python type, not on a caller-supplied kind.** The traversal has the value, not its kind, and the two cannot disagree if there is only one of them.
+- **A duration is rounded once, by `duration_ticks`, and only there.** `W-CAP-011` announces `quantize`'s answer and this pack writes it; a floor at either writer would make the two disagree for half of all inexact durations, silently, in the direction of the file being wrong rather than the warning.
 
 If `LITERALS` needs a `STRING` row whose escaping differs from IEC's, write the pack's own escape here rather than calling `generators/dialect.py`'s `string_literal`: a shared escaping helper would be a second place the two dialects could diverge, and the manual's rule belongs in this table.
 
@@ -3506,13 +3622,13 @@ Spec §6's skeleton and §7's mapping table, as one pure function. Hand-written 
 - Test: `tests/targets/l5x/test_writer.py`
 
 **Interfaces:**
-- Consumes: `Artifact` from `generators/base.py`; `IDENTIFIER_LIMIT`, `identifier` from `targets/l5x/capabilities.py`; `Tag`, `Pou`, `Routine`, `Project`, `TagKind`, `Scope` from `ir/program.py`; `IecType` and its subclasses from `ir/types.py`; `TimerPreset`, `CounterPreset` from `ir/program.py`; `ControllerFacts` from `targets/base.py`.
+- Consumes: `Artifact` from `generators/base.py`; `IDENTIFIER_LIMIT`, `identifier` from `targets/l5x/capabilities.py`; `duration_ticks` from `targets/l5x/dialect.py` (Task 9 — the one rounding rule for a duration); `Tag`, `Pou`, `Routine`, `Project`, `TagKind`, `Scope` from `ir/program.py`; `IecType` and its subclasses from `ir/types.py`; `TimerPreset`, `CounterPreset` from `ir/program.py`; `ControllerFacts` from `targets/base.py`.
 - Produces:
   - `p2plc.targets.l5x.writer.SCHEMA_REVISION = "1.0"`, `SOFTWARE_REVISION = "30.00"`
   - `p2plc.targets.l5x.writer.STRUCT_TYPES: Mapping[str, str]`, `STRUCT_MEMBERS: Mapping[str, Mapping[str, tuple[str, str]]]`
   - `p2plc.targets.l5x.writer.document(project: Project, texts: Mapping[tuple[str, str], str], facts: ControllerFacts) -> str`
   - `p2plc.targets.l5x.writer.artifact_name(project: Project) -> str`
-  - private, and named here only so a later reader can find them: `_escape`, `_cdata`, `_attribute`, `_data_type`, `_value_element`, `_render`, `_timer_structure`, `_tag`, `_described`, `_io_note`, `_description`, `_line`, `_routine`, `_program`, `_task`
+  - private, and named here only so a later reader can find them: `_escape`, `_cdata`, `_attribute`, `_data_type`, `_value_element`, `_render`, `_timer_structure`, `_counter_structure`, `_tag`, `_described`, `_io_note`, `_description`, `_line`, `_routine`, `_program`, `_task`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3530,18 +3646,17 @@ document: that is the corpus's job (`tests/golden`), where a diff is readable.
 import xml.etree.ElementTree as ET
 from dataclasses import replace
 
-import pytest
-
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
 from p2plc.generators.st import StGenerator
-from p2plc.ir.program import Language
+from p2plc.ir.program import TimerPreset
 from p2plc.targets.base import ControllerFacts
-from p2plc.targets.l5x.capabilities import IDENTIFIER_LIMIT, identifier
-from p2plc.targets.l5x.dialect import LOGIX
+from p2plc.targets.l5x.capabilities import identifier
+from p2plc.targets.l5x.dialect import LOGIX, duration_ticks
 from p2plc.targets.l5x.writer import (
     SCHEMA_REVISION,
     SOFTWARE_REVISION,
+    _timer_structure,
     artifact_name,
     document,
 )
@@ -3640,7 +3755,7 @@ def test_processor_type_is_written_when_given() -> None:
 
 
 def test_the_component_order_is_the_manual_s_order() -> None:
-    """E1 p.37–38 lists the components in order; `<Tags>` precedes `<Programs>`
+    """E1 p.37-38 lists the components in order; `<Tags>` precedes `<Programs>`
     precedes `<Tasks>`. A reader of the diff sees it, and so does this."""
     controller = parsed().find("Controller")
     assert controller is not None
@@ -3827,6 +3942,19 @@ def test_a_timer_tag_is_a_timer_structure() -> None:
     assert tag.get("DataType") == "TIMER"
 
 
+def test_the_preset_is_written_where_the_warning_rounds() -> None:
+    """The preset path holds the same number `W-CAP-011` announces.
+
+    `_timer_structure` is the only writer of a `TIMER`'s `PRE`, and `PRE` is a
+    count in the pack's base — so it counts with `duration_ticks`, the same call
+    `negotiate` rounds with. A floor of this function's own would put `2` in the
+    file for a 2_500_000 ns preset whose warning named 3 ms, and the fixture
+    above could not catch that: its preset is an exact 250 ms.
+    """
+    for ns in (250_000_000, 1_500_000, 2_500_000):
+        assert f'Value="{duration_ticks(ns)}"' in _timer_structure(TimerPreset(ns=ns)), ns
+
+
 def test_the_document_parses_with_the_standard_parser() -> None:
     """The self-check the writer runs is this one, so a writer that emits
     something `ElementTree` rejects fails here rather than at import."""
@@ -3865,7 +3993,7 @@ machines produce the same bytes, which is what the corpus's goldens compare.
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 
 from ...ir.program import (
     CounterPreset,
@@ -3887,6 +4015,7 @@ from ...ir.types import (
 )
 from ..base import ControllerFacts
 from .capabilities import identifier
+from .dialect import duration_ticks
 
 SCHEMA_REVISION = "1.0"
 SOFTWARE_REVISION = "30.00"
@@ -3897,7 +4026,7 @@ SOFTWARE_REVISION = "30.00"
 # which would need an <AddOnInstructionDefinitions> section this cycle does not
 # emit. `STRUCT_MEMBERS` maps our member name to the manual's member name and its
 # Logix data type, from the worked examples the manual gives for a TIMER
-# structure (E1, pp. 42–46). The *names* here and the names in the dialect's
+# structure (E1, pp. 42-46). The *names* here and the names in the dialect's
 # `MEMBERS` must agree, and Task 11's tests are where they are compared.
 
 STRUCT_TYPES: Mapping[str, str] = {
@@ -3951,7 +4080,7 @@ def _cdata(text: str) -> str:
     """Text as CDATA, split so a literal `]]>` cannot end the section early.
 
     The split inserts `]]]]><![CDATA[>`, which is the standard trick and the one
-    the manual's own `$$` escape table (E1, p.40–41) is a different answer to.
+    the manual's own `$$` escape table (E1, p.40-41) is a different answer to.
     Both work; this one keeps the text byte-identical, which the goldens read.
     """
     return f"<![CDATA[{text.replace(']]>', ']]]]><![CDATA[>')}]]>"
@@ -3998,6 +4127,12 @@ def _value_element(iec: IecType, value: object, tag_name: str) -> str:
     `Radix` is deliberately absent: §7 calls it a display preference. The
     manual's own examples carry `Radix="Decimal"`, so if a controller is ever
     found to require it, this is the one function that changes.
+
+    `value` arrives as `object` because the IR holds an initial value as one,
+    and each branch narrows it to the shape its type needs. The array branch's
+    `isinstance` is not decoration: without it `enumerate` is handed an `object`
+    and the check that would have caught a malformed IR is a `# type: ignore`
+    instead.
     """
     data_type, _ = _data_type(iec)
     if isinstance(value, TimerPreset):
@@ -4005,9 +4140,14 @@ def _value_element(iec: IecType, value: object, tag_name: str) -> str:
     if isinstance(value, CounterPreset):
         return _counter_structure(value)
     if isinstance(iec, ArrayType):
+        if not isinstance(value, Sequence):
+            raise AssertionError(
+                f"{tag_name} is an array of {iec.length} and its value is "
+                f"{value!r}; an array's initial value is a sequence"
+            )
         elements = "".join(
             f'<Element Index="[{index}]" Value="{_escape(item)}"/>'
-            for index, item in enumerate(value)  # type: ignore[call-overload]
+            for index, item in enumerate(value)
         )
         return f'<Array DataType="{data_type}" Dimensions="{iec.length}">{elements}</Array>'
     return f'<DataValue DataType="{data_type}" Value="{_escape(_render(value))}"/>'
@@ -4028,16 +4168,38 @@ def _render(value: object) -> str:
 def _timer_structure(preset: TimerPreset) -> str:
     """A TIMER's initial value: the preset in whole milliseconds, bits clear.
 
-    `PRE` is milliseconds because the target's base is (§7), and `negotiate`
-    already refused a preset the target cannot hold, so the conversion here is a
-    division rather than a decision.
+    `PRE` is milliseconds because the target's base is (§7), which is the same
+    unit `duration_ticks` counts in — so the preset is converted by the pack's
+    one rounding rule rather than by a division of this function's own. A floor
+    here would put 1 in the file while `W-CAP-011` announced 2_000_000 ns for
+    the same preset; `test_the_preset_is_written_where_the_warning_rounds` is
+    what fails if this ever becomes a second decision.
     """
     members = STRUCT_MEMBERS["TIMER"]
     pre_name, pre_type = members["PRE"]
     return (
         '<Structure DataType="TIMER">'
         f'<DataValueMember Name="{pre_name}" DataType="{pre_type}" '
-        f'Value="{preset.ns // 1_000_000}"/>'
+        f'Value="{duration_ticks(preset.ns)}"/>'
+        "</Structure>"
+    )
+
+
+def _counter_structure(preset: CounterPreset) -> str:
+    """A COUNTER's initial value: the preset, bits clear.
+
+    `PRE` is a count rather than a duration: `CounterPreset.value` is already in
+    the unit the controller counts in, and `negotiate` files a counter preset
+    under no `TimeUse` at all, so this is the one preset `duration_ticks` must
+    not round. The member name is read from the table rather than spelled here,
+    so a counter and a timer take their names from one place.
+    """
+    members = STRUCT_MEMBERS["COUNTER"]
+    pre_name, pre_type = members["PRE"]
+    return (
+        '<Structure DataType="COUNTER">'
+        f'<DataValueMember Name="{pre_name}" DataType="{pre_type}" '
+        f'Value="{preset.value}"/>'
         "</Structure>"
     )
 ```
@@ -4236,7 +4398,7 @@ def artifact_name(project: Project) -> str:
 
 `facts.processor or None` is deliberate and is the §6 rule in one expression: `--processor ""` and `--processor` absent are the same fact — the user did not say — and both leave the attribute out.
 
-Two things the first run will name, both expected: the `# type: ignore[call-overload]` on `enumerate(value)` (an array's initial is a sequence the type checker cannot see through; if `Tag.initial` is typed as a union that admits `tuple`, drop the comment and the ignore with it), and `IecType`'s `element`/`length`/`type_name`/`fb_name` attribute names, which come from `ir/types.py` and are worth confirming rather than assuming.
+One thing the first run will name, and it is expected: `IecType`'s `element`/`length`/`type_name`/`fb_name` attribute names, which come from `ir/types.py` and are worth confirming rather than assuming. The array branch above needs no ignore comment: `isinstance(value, Sequence)` is what gives `enumerate` its argument type, and it is also what raises on an array whose value is not a sequence — narrowing it away would trade a loud check for a quiet one.
 
 - [ ] **Step 4: Run the tests, then the whole suite**
 
@@ -4255,17 +4417,18 @@ git commit -m "feat(targets): the L5X document writer"
 
 ### Task 11: `targets/l5x/__init__.py` — `L5xTarget`
 
-Spec §4's `Target`, put together from the three files above, and registering itself on import so `available_targets()` knows it exists.
+Spec §4's `Target`, put together from the three files above, and reachable through the registry — which is this task's own last step, because a pack nothing imports is a pack a user cannot select.
 
 **Files:**
 - Modify: `src/p2plc/targets/l5x/__init__.py` (currently the empty package marker Task 8 created)
+- Modify: `src/p2plc/targets/__init__.py` (the registration line Task 5 left for this task, at the bottom of the file)
 - Test: `tests/targets/l5x/test_target.py`
 
 **Interfaces:**
-- Consumes: `Capabilities`, `ControllerFacts`, `Target` from `targets/base.py`; `Artifact` from `generators/base.py`; `Dialect` from `generators/dialect.py`; `Language`, `Project` from `ir/program.py`; `register` from `targets/__init__.py`; `CAPABILITIES`, `identifier` from `.capabilities`; `LOGIX` from `.dialect`; `artifact_name`, `document` from `.writer`.
+- Consumes: `Capabilities`, `ControllerFacts` from `targets/base.py`; `Artifact` from `generators/base.py`; `Dialect` from `generators/dialect.py`; `Language`, `Project` from `ir/program.py`; `CAPABILITIES`, `identifier` from `.capabilities`; `LOGIX` from `.dialect`; `artifact_name`, `document` from `.writer`. `Target` is deliberately *not* imported here: `L5xTarget` satisfies the protocol structurally, and the conformance check is the one that matters — `register(L5X)` in `targets/__init__.py` takes a `Target`, so that is where mypy checks it. An import here would be an import nothing uses (`ruff`'s `F401`), and the module is assembly.
 - Produces:
   - `p2plc.targets.l5x.L5xTarget` — the class; `p2plc.targets.l5x.L5X` — the singleton.
-  - Registering `L5X` on import of `p2plc.targets.l5x`.
+  - `p2plc.targets.L5X` — the singleton, re-exported by the registry, which is what registers it.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -4313,9 +4476,17 @@ assert isinstance(COMPILED, Ok)
 PROJECT = COMPILED.value.project
 
 
-def test_the_target_is_in_the_registry_by_importing_it() -> None:
-    """Importing the pack is what registers it — no install step, no list to
-    edit, so a pack cannot be written and then forgotten."""
+def test_the_pack_is_registered_under_its_own_name() -> None:
+    """`available_targets()` and `target_for` see the pack, and the one that is
+    registered is this module's singleton — not a second, differently configured
+    instance built by whoever asked.
+
+    Registration itself is `targets/__init__.py`'s bottom line, not an import of
+    this module (see Step 4): this test can see that the name resolves, but it
+    cannot see whether a *production* import path can reach the pack, because
+    this file imports the pack directly. `tests/cli/test_main.py` is where that
+    is checked, and it is deliberately written without a pack import.
+    """
     assert "l5x" in available_targets()
     found = target_for("l5x")
     assert isinstance(found, Ok)
@@ -4332,7 +4503,9 @@ def test_the_target_is_a_target() -> None:
 
 
 def test_write_returns_an_artifact_a_build_can_write() -> None:
-    artifact = L5X.write(PROJECT, {("Timers", "timers"): "on_delay(IN := start);"}, ControllerFacts())
+    artifact = L5X.write(
+        PROJECT, {("Timers", "timers"): "on_delay(IN := start);"}, ControllerFacts()
+    )
     assert isinstance(artifact, Artifact)
     assert artifact.name == "Timers.L5X"
     assert artifact.language is Language.ST
@@ -4387,9 +4560,17 @@ Expected: FAIL — `ImportError: cannot import name 'L5X' from 'p2plc.targets.l5
 ```python
 """The Studio 5000 pack: Logix 5000, as this project understands it.
 
-Importing this module registers the target. That is the whole install step, and
-it is deliberate: a pack that needed a line added somewhere else could be written
-and then never reachable, and a user would get `E-CAP-004` naming a target that
+Nothing in this module registers anything. `targets/__init__.py` imports `L5X`
+and registers it at the bottom of *that* file, which is where the pack becomes
+reachable and which keeps the dependency one-way: a pack imports `targets.base`,
+and only the registry imports the pack. The shape is `generators/__init__.py`'s,
+for the reason recorded there.
+
+The consequence worth stating, because it is what the last step of this task
+exists for: importing this module is not what puts the pack in the registry, and
+a test that imports it cannot tell you whether the production entry points can
+see it. A missing registration line is invisible to any test file that imports
+this one, and what a user gets instead is `E-CAP-004` naming a target that
 exists.
 
 The three files beside this one are the pack's three jobs — what it can do
@@ -4404,9 +4585,8 @@ from collections.abc import Mapping
 
 from ...generators.base import Artifact
 from ...generators.dialect import Dialect
-from ...ir.program import Project
-from .. import register
-from ..base import Capabilities, ControllerFacts, Target
+from ...ir.program import Language, Project
+from ..base import Capabilities, ControllerFacts
 from .capabilities import CAPABILITIES, identifier
 from .dialect import LOGIX
 from .writer import artifact_name, document
@@ -4444,7 +4624,7 @@ class L5xTarget:
         )
 
     @staticmethod
-    def _language(project: Project):
+    def _language(project: Project) -> Language:
         """The language the artifact is *in*.
 
         §6: the container carries ST routines in cycle 2, so this is `ST` even
@@ -4463,20 +4643,65 @@ class L5xTarget:
 
 L5X = L5xTarget()
 
-register(L5X)
-
 __all__ = ["L5X", "L5xTarget"]
 ```
 
 `Language` needs importing from `ir.program` beside `Project`; the fallback return is only reached for a project with no routines at all, which `negotiate` refuses as a headless POU.
 
-- [ ] **Step 4: Run the tests, then the whole suite**
+- [ ] **Step 4: Register the pack in `src/p2plc/targets/__init__.py`**
+
+Task 5 left this line for this task, and until it exists the pack is unreachable in production: `p2plc.targets` is what `build.py` and `cli/main.py` import, and neither of them imports `l5x`. Nothing in Task 11's own test file can catch the omission, because that file imports the pack.
+
+Add `from .l5x import L5X` to the module's import block, after `from .base import ...` — `targets/base.py` has to be fully loaded before the pack imports it:
+
+```python
+from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok, error
+from .base import Capabilities, ControllerFacts, IoModel, Target
+from .l5x import L5X
+```
+
+Add `"L5X",` to `__all__` so the re-export is declared rather than incidental — and add it **first**, above `"TARGETS",`:
+
+```python
+__all__ = [
+    "L5X",
+    "TARGETS",
+    "Capabilities",
+    "ControllerFacts",
+    "IoModel",
+    "Target",
+    "available_targets",
+    "register",
+    "target_for",
+]
+```
+
+Measured rather than reasoned: `ruff check` runs `RUF022`, which sorts `__all__` isort-style by kind, and an all-uppercase name is a *constant*, not a class — `"L5X"`, `"TARGETS", "Capabilities", …` passes and `"TARGETS", "L5X", "Capabilities", …` fails with `RUF022 __all__ is not sorted`. The same rule is why `"L5X"` stays first in `targets/l5x/__init__.py`'s two-name list.
+
+Then register it at the bottom of the file, after `__all__`, exactly as `generators/__init__.py:87` does and with the same reason:
+
+```python
+# The registry is a mechanism until something is in it. Registering here, after
+# `register` exists, keeps the dependency one-way: a pack imports `base`, and
+# only the package imports the pack.
+register(L5X)
+```
+
+Then prove it from the outside, with no import of the pack anywhere in the command:
+
+```bash
+uv run python -c "from p2plc.targets import available_targets; print(available_targets())"
+```
+
+Expected: `('l5x',)`. If it prints `()`, the line above is wrong or missing and this is the only place that says so.
+
+- [ ] **Step 5: Run the tests, then the whole suite**
 
 ```bash
 uv run pytest tests/targets -q && uv run pytest -q && uv run ruff check . && uv run mypy
 ```
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add -A
@@ -4518,7 +4743,7 @@ from dataclasses import replace
 
 from p2plc.build import BuildResult, build_target, routine_texts
 from p2plc.diagnostics import Err, Ok
-from p2plc.frontend.compiler import compile_source
+from p2plc.frontend.compiler import Compiled, compile_source
 from p2plc.generators.base import Artifact
 from p2plc.ir.needs import requirement_of
 from p2plc.ir.program import Project
@@ -4541,7 +4766,11 @@ class Conveyor:
 '''
 
 
-def compiled():
+def compiled() -> Compiled:
+    """`Compiled` is Task 2's type and is not generic — it holds a `Project` and
+    a `DiagnosticSet` — so the annotation is `Compiled`, not `Compiled[Project]`.
+    Without it every call below is a `no-untyped-call` under the strict config,
+    which is how six lines of test code become six gate errors."""
     result = compile_source(SOURCE, project_name="Conveyor")
     assert isinstance(result, Ok), result.diagnostics.items
     return result.value
@@ -4693,8 +4922,8 @@ from dataclasses import dataclass
 
 from .diagnostics import CompileResult, DiagnosticSet, Err, Ok
 from .frontend.compiler import Compiled
-from .generators.st import StGenerator
 from .generators.base import Artifact
+from .generators.st import StGenerator
 from .ir.needs import requirement_of
 from .ir.program import Project
 from .targets import target_for
@@ -4811,7 +5040,9 @@ The existing `build` keeps its behaviour when `--target` is absent. Cycle 1's ou
 
 - [ ] **Step 1: Write the failing tests**
 
-Append to `tests/cli/test_main.py`, using the file's existing `run`, `conveyor`, `written` helpers — and add one name to that file's import block, `from p2plc.targets.l5x import L5X`: a pack registers itself on import, so that import is half of what this block tests, and the other half is the registry line below:
+Append to `tests/cli/test_main.py`, using the file's existing `run`, `conveyor`, `written` helpers — and add two names to that file's import block, `from p2plc.targets import Target, target_for`.
+
+**Do not import `p2plc.targets.l5x` anywhere in this file.** This file reaches `l5x` the way the command line does — through `p2plc.targets`, which is what `cli/main.py` imports — and that is the whole value of these tests. An import of the pack module would make every `--target l5x` test pass under *either* arrangement, the registry importing the pack or the pack registering itself, so the tests would be green while the arrangement the plan chose (Task 11 Step 4, one-way dependency) had been undone. The helper below is how this file gets the singleton instead, and it goes through `target_for` — the same call `build` makes — rather than reaching past the registry:
 
 ```python
 # ── Targets, from cycle 2 ──
@@ -4842,6 +5073,18 @@ class Conveyor:
 @pytest.fixture
 def l5x_conveyor(tmp_path: Path) -> Path:
     return written(tmp_path, "conveyor.py", L5X_SOURCE)
+
+
+def registered(name: str) -> Target:
+    """The target the registry hands a user for this name.
+
+    `target_for` is what `build` calls, so this is the same object the command
+    resolves — obtained without an import of the pack, which is what keeps the
+    tests below honest about the registry (see the note above this block).
+    """
+    found = target_for(name)
+    assert isinstance(found, Ok)
+    return found.value
 
 
 def test_build_without_a_target_still_emits_iec(conveyor: Path, tmp_path: Path) -> None:
@@ -4939,7 +5182,7 @@ def test_targets_names_what_each_target_spells() -> None:
     with `vendor_packs` empty, so the command prints a name, a `languages` line
     and a `refuses` line — "Studio 5000" appears in no line of it.
     """
-    capabilities = L5X.capabilities
+    capabilities = registered("l5x").capabilities
     output = run("targets").stdout
     assert "l5x" in output
     languages = ", ".join(sorted(language.value for language in capabilities.languages))
@@ -4965,7 +5208,9 @@ def test_targets_says_so_when_there_is_nothing_to_list() -> None:
 
 `test_targets_says_so_when_there_is_nothing_to_list` mutates a module-level registry and restores it in a `finally`. That is the same shape `tests/generators/test_registry.py` already uses for `GENERATORS` — check how that file does it and match, rather than inventing a second convention.
 
-Every test in this block that sees `l5x` sees it because *something imported the pack*: `from ..targets import target_for` gives the registry the mechanism and the pack the registration. It is the same arrangement cycle 1 uses for the generators — `generators/__init__.py` imports `st` at its bottom, after `register` exists — and `targets/__init__.py` takes the matching line from Task 11, so the command line and this test file read one registry rather than two. If `run("targets")` prints "no targets are registered in this build", that import is what is missing, and the answer is to check it rather than to register the pack from this file.
+Every test in this block that sees `l5x` sees it through `p2plc.targets`, which is what `cli/main.py` imports, and the pack is in the registry because that module imports it at the bottom, after `register` exists — the same arrangement cycle 1 uses for the generators (`generators/__init__.py` imports `st` and calls `register(StGenerator())` at its bottom). Task 11 Step 4 is where that line is written, so this task's `Files` list does not include `targets/__init__.py`: the command line and this test file read one registry rather than two. If `run("targets")` prints "no targets are registered in this build", that line is what is missing, and the answer is to check it rather than to register the pack from this file.
+
+`test_targets_says_so_when_there_is_nothing_to_list` imports `TARGETS` inside the test rather than at the top of the file, and that is deliberate: the rest of this block reads the registry through `target_for`, and a module-level `TARGETS` import in a file that also empties it is how a later edit turns one test's cleanup into every test's problem.
 
 - [ ] **Step 2: Run them and watch them fail**
 
@@ -5525,7 +5770,7 @@ for _name in _dsl.__all__:
 __all__ = ["__version__", *_dsl.__all__]
 ```
 
-`import p2plc` must not import `p2plc.targets` or any pack — the targets register themselves on import, and having `import p2plc` decide which controller vendors exist would make `available_targets()` depend on import order. Confirm with the task's run that `available_targets()` is still exactly `("l5x",)` after `import p2plc`.
+`import p2plc` must not import `p2plc.targets` or any pack — a pack is registered when `p2plc.targets` is imported (Task 11 Step 4), so having `import p2plc` decide which controller vendors exist would make `available_targets()` depend on import order. Confirm with the task's run that `available_targets()` is still exactly `("l5x",)` after `import p2plc`.
 
 - [ ] **Step 6: Run the tests, then the whole suite**
 
@@ -5797,7 +6042,9 @@ def test_every_program_names_a_routine_it_contains(case: Case, document: ET.Elem
 def test_every_scheduled_program_exists(case: Case, document: ET.Element) -> None:
     """The other half: a task scheduling a program that is not there would leave
     the program unscheduled in fact and scheduled on paper."""
-    declared = {program.get("Name") for program in document.findall("./Controller/Programs/Program")}
+    declared = {
+        program.get("Name") for program in document.findall("./Controller/Programs/Program")
+    }
     scheduled = {
         program.get("Name")
         for program in document.findall(
@@ -5811,7 +6058,9 @@ def test_every_scheduled_program_exists(case: Case, document: ET.Element) -> Non
 def test_every_declared_program_is_scheduled(case: Case, document: ET.Element) -> None:
     """And the third direction, which is the one that silently loses work: a
     program present and unreferenced is a program that never runs."""
-    declared = {program.get("Name") for program in document.findall("./Controller/Programs/Program")}
+    declared = {
+        program.get("Name") for program in document.findall("./Controller/Programs/Program")
+    }
     scheduled = {
         program.get("Name")
         for program in document.findall(
