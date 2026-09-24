@@ -14,6 +14,7 @@ user caused it.
 from __future__ import annotations
 
 import ast
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok, error
@@ -96,12 +97,25 @@ def _build_pous(decls: Declarations, spans: SpanFactory) -> CompileResult[tuple[
     return Ok(tuple(pous))
 
 
+@dataclass(frozen=True, slots=True)
+class Compiled:
+    """A project that compiled, and everything the frontend wants to say about it.
+
+    Warnings are part of a *successful* result. Before this existed, a pass whose
+    diagnostics were all warnings returned ``Ok(project)`` and the set was
+    dropped, so the only way to see a warning was to make the compile fail.
+    """
+
+    project: Project
+    diagnostics: DiagnosticSet
+
+
 def compile_source(
     text: str,
     path: str = "<string>",
     project_name: str | None = None,
-) -> CompileResult[Project]:
-    """Compile DSL source text into a validated project."""
+) -> CompileResult[Compiled]:
+    """Compile DSL source text into a validated project and its diagnostics."""
     loaded = load_source_text(text, path)
     if isinstance(loaded, Err):
         return loaded
@@ -126,12 +140,12 @@ def compile_source(
         pous=pous.value,
     )
     validate_project(project)
-    return Ok(project)
+    return Ok(Compiled(project=project, diagnostics=subset))
 
 
-def compile_file(path: str | Path) -> CompileResult[Project]:
+def compile_file(path: str | Path, project_name: str | None = None) -> CompileResult[Compiled]:
     """Read, parse and compile a file. Every failure is a diagnostic."""
     loaded = load_source(path)
     if isinstance(loaded, Err):
         return loaded
-    return compile_source(loaded.value.text, loaded.value.path)
+    return compile_source(loaded.value.text, loaded.value.path, project_name)

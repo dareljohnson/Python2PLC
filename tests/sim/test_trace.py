@@ -37,7 +37,7 @@ class P:
 def recorder_for(source: str, watch: list[str] | None = None) -> TraceRecorder:
     result = compile_source(textwrap.dedent(source), "t.py")
     assert isinstance(result, Ok), result.diagnostics.items
-    return TraceRecorder(ScanRuntime(result.value), watch=watch)
+    return TraceRecorder(ScanRuntime(result.value.project), watch=watch)
 
 
 def alternating() -> TraceRecorder:

@@ -43,7 +43,7 @@ def compile_fresh(source: str) -> Project:
     result = compile_source(source, path="<property>")
     if isinstance(result, Err):
         raise AssertionError(result.diagnostics.items)
-    return result.value
+    return result.value.project
 
 
 @cache

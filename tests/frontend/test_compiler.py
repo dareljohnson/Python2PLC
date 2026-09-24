@@ -1,7 +1,7 @@
 import textwrap
 
-from p2plc.diagnostics import CompileResult, Err, Ok
-from p2plc.frontend.compiler import compile_source
+from p2plc.diagnostics import CompileResult, DiagnosticSet, Err, Ok
+from p2plc.frontend.compiler import Compiled, compile_source
 from p2plc.ir.nodes import Assign, Binary, FbInvoke, For, Lit, Member
 from p2plc.ir.program import IoKind, Language, PouKind, Project, Scope, TagKind
 from p2plc.ir.types import IEC_BOOL, IEC_INT
@@ -51,14 +51,14 @@ class Conveyor:
 '''
 
 
-def compile_example(source: str = SPEC_EXAMPLE) -> CompileResult[Project]:
+def compile_example(source: str = SPEC_EXAMPLE) -> CompileResult[Compiled]:
     return compile_source(textwrap.dedent(source), "conveyor.py")
 
 
 def project() -> Project:
     result = compile_example()
     assert isinstance(result, Ok), result.diagnostics.items
-    return result.value
+    return result.value.project
 
 
 def first_error(source: str) -> str:
@@ -234,7 +234,7 @@ def test_the_project_name_defaults_to_the_file_stem() -> None:
         "C:/work/MyProgram.py",
     )
     assert isinstance(result, Ok)
-    assert result.value.name == "MyProgram"
+    assert result.value.project.name == "MyProgram"
 
 
 def test_diagnostics_survive_as_a_set_and_not_a_traceback() -> None:
@@ -262,11 +262,33 @@ class P:
 '''
 
 
+def test_a_successful_compile_carries_its_warnings() -> None:
+    """A warning-only pass is a success that says something, not a silent one.
+
+    No pass emits a warning yet, so this drives the contract with the one
+    diagnostic `validate_subset` can produce today: a program that compiles
+    cleanly must arrive with an empty set rather than with nothing to hang one
+    on, and the shape must be `Compiled(project, diagnostics)`.
+    """
+    result = compile_source(SPEC_EXAMPLE, project_name="conveyor")
+    assert isinstance(result, Ok)
+    assert result.value.project.name == "conveyor"
+    assert result.value.diagnostics == DiagnosticSet()
+
+
+def test_compiled_project_is_what_the_simulator_compiles_from() -> None:
+    """`.project` is the IR; nothing downstream reaches into the box."""
+    result = compile_source(SPEC_EXAMPLE)
+    assert isinstance(result, Ok)
+    project = result.value.project
+    assert [pou.name for pou in project.pous] == ["Conveyor"]
+
+
 def test_a_for_loop_survives_the_whole_pipeline() -> None:
     """The builder accepts range() as a loop bound, so the validator must too."""
     result = compile_example(FOR_LOOP)
     assert isinstance(result, Ok), result.diagnostics.items
-    (pou,) = result.value.pous
+    (pou,) = result.value.project.pous
     (routine,) = pou.routines
     (stmt,) = routine.body
     assert isinstance(stmt, For)

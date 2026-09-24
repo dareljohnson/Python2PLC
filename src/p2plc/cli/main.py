@@ -27,7 +27,7 @@ from ..diagnostics import (
     Severity,
     error,
 )
-from ..frontend.compiler import compile_file
+from ..frontend.compiler import Compiled, compile_file
 from ..generators import Artifact, emit_project
 from ..ir.program import Language, Project, Tag
 from ..ir.types import BoolType, IecType, NumType, StringType
@@ -263,7 +263,7 @@ def _cannot_write(destination: Path, exc: OSError) -> DiagnosticSet:
 # ── Shared front half ──
 
 
-def compile_or_report(source: Path) -> Project | None:
+def compile_or_report(source: Path) -> Compiled | None:
     """Compile a file, printing every diagnostic. ``None`` means it failed."""
     result = compile_file(source)
     if isinstance(result, Err):
@@ -333,10 +333,11 @@ def build(
     ] = False,
 ) -> None:
     """Translate SOURCE and write one file per program organisation unit."""
-    project = compile_or_report(source)
-    if project is None:
+    compiled = compile_or_report(source)
+    if compiled is None:
         raise typer.Exit(EXIT_USER_ERROR)
 
+    project = compiled.project
     require_a_pou(project, source)
 
     emitted = emit_project(project, language)
@@ -357,10 +358,11 @@ def build(
 @app.command()
 def inspect(source: SourceArgument) -> None:
     """Parse SOURCE and print what the compiler understood from it."""
-    project = compile_or_report(source)
-    if project is None:
+    compiled = compile_or_report(source)
+    if compiled is None:
         raise typer.Exit(EXIT_USER_ERROR)
 
+    project = compiled.project
     typer.echo(f"project {project.name}")
     if project.tags:
         typer.echo("")
@@ -411,10 +413,11 @@ def sim(
     if scans < 1:
         raise typer.BadParameter("--scans must be at least 1")
 
-    project = compile_or_report(source)
-    if project is None:
+    compiled = compile_or_report(source)
+    if compiled is None:
         raise typer.Exit(EXIT_USER_ERROR)
 
+    project = compiled.project
     require_a_pou(project, source)
 
     runtime = ScanRuntime(project, scan_ns=scan_ms * 1_000_000)

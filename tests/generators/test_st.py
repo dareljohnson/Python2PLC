@@ -59,7 +59,7 @@ def one_pou(source: str, tags: str = DEFAULTS) -> str:
 def compile_program(source: str) -> Project:
     result = compile_source(source, "t.py")
     assert isinstance(result, Ok), result.diagnostics.items
-    return result.value
+    return result.value.project
 
 
 def emitted(source: str, tags: str = DEFAULTS) -> str:

@@ -157,7 +157,7 @@ class P:
 def runtime_for(source: str, scan_ns: int = S) -> ScanRuntime:
     result = compile_source(textwrap.dedent(source), "t.py")
     assert isinstance(result, Ok), result.diagnostics.items
-    return ScanRuntime(result.value, scan_ns=scan_ns)
+    return ScanRuntime(result.value.project, scan_ns=scan_ns)
 
 
 def set_in(rt: ScanRuntime, path: str, value: object = True) -> None:

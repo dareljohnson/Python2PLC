@@ -85,7 +85,7 @@ def compile_case(case: Case) -> Project:
     result = compile_file(program_of(case))
     if not isinstance(result, Ok):
         raise AssertionError(result.diagnostics.items)
-    return result.value
+    return result.value.project
 
 
 def artifacts_of(case: Case) -> tuple[Artifact, ...]:

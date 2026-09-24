@@ -80,7 +80,7 @@ def _clean_registry() -> Iterator[None]:
 def project(source: str = PROGRAM) -> Project:
     result = compile_source(textwrap.dedent(source), "t.py")
     assert isinstance(result, Ok), result.diagnostics.items
-    return result.value
+    return result.value.project
 
 
 def test_the_registry_starts_without_a_generator_for_il() -> None:

@@ -95,7 +95,7 @@ def divider(tmp_path: Path) -> Path:
 
 
 def project(source: str = CONVEYOR) -> Project:
-    return accepted(compile_source(textwrap.dedent(source), "conveyor.py"))
+    return accepted(compile_source(textwrap.dedent(source), "conveyor.py")).project
 
 
 # ── build ──
