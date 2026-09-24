@@ -100,16 +100,19 @@ Two more things are rejected outright: `while` (no provable scan bound) and
 
 ## What is not here yet
 
-This is cycle 1 of the project, and it is deliberately narrow:
+The build is deliberately narrow, and this list is what it does not do:
 
 - **Structured Text only.** The IR and the generator registry are built for the
   other four languages, but Ladder Diagram, Function Block Diagram, Sequential
   Function Chart and Instruction List are cycle 3.
-- **No `.L5X`.** The Studio 5000 export, the CCW/Micro800 target and the
-  MicroLogix target are cycle 2, which is also where the format study lands.
-  Note that Instruction List has no `.L5X` representation at all, and that SFC
-  needs the paid Logix 5000 target — the format study says which combinations
-  are honest and which are not.
+- **`.L5X` for Studio 5000 only, and only for what that target can spell.**
+  `build --target l5x` writes a Rockwell Studio 5000 project, and `p2plc targets`
+  lists exactly what that target refuses: a construct the pack cannot express
+  (most timers, counters, edge blocks and conversion functions, for now) is
+  refused with a reason rather than guessed at. The CCW/Micro800 and MicroLogix
+  targets are not here yet, and the format study says which language/target
+  combinations are honest and which are not. Note that Instruction List has no
+  `.L5X` representation at all, and that SFC needs the paid Logix 5000 target.
 - **No GUI.** The Flet editor is not wired to the compiler yet; the spikes in
   `docs/spikes/` say what packaging and the code editor cost.
 
