@@ -132,7 +132,7 @@ document says which it used; here they do not differ.
 | Conversion function | `TO_INT(x)` | **no conversion function is documented.** PM007's function table is arithmetic only | PM007 p.15 (ABS, ACOS, ASIN, ATAN, COS, DEG, LN, LOG, RAD, SIN, SQRT, TAN, TRUNC); `TO_INT`, `INT(` and `REAL(` are 0 despaced occurrences and the word "convert" does not occur in PM007 at all | **open** |
 | Comment | `(* … *)` | `(* … *)` is available; so are `//` and `/* … */`, on a line of their own, at the end of a line, inside a line, and spanning lines | PM007 p.10 (comment row of the components table), p.33 (the Comments section and its examples) | **settled** |
 | FOR loop | `FOR i := a TO b BY s DO` | `FOR count := initial_value TO final_value BY increment DO <statement>; END_FOR;` — `BY` is optional and defaults to 1; the counter and both bounds are `SINT`/`INT`/`DINT`, never `REAL` | PM007 pp.25–26; RM014D p.293 | **settled** |
-| Identifier rules | Annex A: letters, digits and `_`, not case-sensitive, no leading digit | **not stated.** No maximum length, no character set and no first-character rule appears in either manual | measured: no rule sentence in either text. The only length limit found is "40 characters" for an AOI's `Vendor` attribute (RM014D p.99) | **open** — *no refusal*; the pack applies a conservative rule of this project's own choosing and says so (below) |
+| Identifier rules | Annex A: letters, digits and `_`, not case-sensitive, no leading digit | **no general rule is stated.** No character set and no first-character rule appears in either manual, and no general maximum length. The only name lengths the manual states are for specific names, not for identifiers: a program's `MainRoutineName` and `Fault` routine names are "40 characters maximum" | measured: no general rule sentence in either text; RM014D p.196 for the routine-name limit, p.99 for the AOI `Vendor` (40) and `RevisionNote` (128) fields | **open** — *no refusal*; the pack applies a conservative rule of this project's own choosing and says so (below) |
 | Construct absent on the target | — | `REPEAT` and `GOTO` are reserved and not available | PM007 p.20 ("Some Key Words are Reserved — These constructs are not available: GOTO, REPEAT") | **settled** |
 
 **Notes on the settled rows, where the manuals disagree or are thinner than the row looks.**
@@ -154,10 +154,9 @@ document says which it used; here they do not differ.
   the parameter names look the same.
 - The **dot-member syntax** `instance.Member` is itself documented (PM007 p.20, `osri_1.InputBit`), so it
   is the member *names* that are open, not the way a member is written.
-- PM007 p.34 and p.35 are about the editor's code snippets and outlining, and PM007 has no
-  `TON`, `TOF`, `TONR`, `CTU`, `CTD` or `CTUD` anywhere: the only three occurrences of the string
-  "timer" in PM007 are "the watchdog timer for the task" (pp.26, 28, 31). **PM007 cannot answer the
-  instruction-level questions at all**; that is a measurement, not an assumption.
+- PM007 has no `TON`, `TOF`, `TONR`, `CTU`, `CTD` or `CTUD` anywhere, and the only three occurrences of
+  the string "timer" in it are "the watchdog timer for the task" (pp.26, 28, 31). **PM007 cannot answer
+  the instruction-level questions at all**; that is a measurement, not an assumption.
 
 ### The enable question: open, and why it is not "expressible with a condition"
 
@@ -219,10 +218,12 @@ By name, in the pack's `refusals` table:
   table, with `VisiblePins:="InputBit,OutputBit"` on p.253) — not a block with a `CLK` input and a `Q`
   member. `SR` and `RS` appear in neither manual's tables. This is outside the ruling's named list;
   reported rather than silently folded in.
-- **No refusal, declared as ours:** the identifier rule. Both manuals state none (the row above), so the
-  pack applies a conservative rule — ASCII letters, digits and `_`, not starting with a digit, and a
-  length the pack states — and its docstring must say which parts are documented and which are this
-  project's own choice, so a reader can tell the two apart.
+- **No refusal, declared as ours:** the identifier rule. Both manuals state none in general (the row
+  above), so the pack applies a conservative rule — ASCII letters, digits and `_`, not starting with a
+  digit, and a length the pack states. Its anchor for the length is the one documented number that is
+  about a name a controller must accept: 40 characters, the stated maximum for a program's
+  `MainRoutineName` and `Fault` routine names (RM014D p.196). The docstring must say which parts are
+  documented and which are this project's own choice, so a reader can tell the two apart.
 
 ## The `<Tags>` data forms (E1)
 
@@ -365,11 +366,14 @@ manual that lists a `TIMER`'s members, their order and their types:
 **The order is `PRE`, `ACC`, `EN`, `TT`, `DN`; `Radix="Decimal"` is on the two `DINT` members only; the
 three `BOOL` members carry no `Radix`.** The array of three (pp.44–46) wraps the same `<Structure>` in
 `<Array DataType="TIMER" Dimensions="3">` with `<Element Index="[n]">` children, each `Structure`
-repeating all five members. The array's three presets are 1, 2 and 5 and its three accumulators 5, 7
-and 9, i.e. the L5K `[[[0,1,5],[0,2,7],[0,5,9]]]` of p.43 is the same data — three trailing-order
-values per instance in the member order above, **which is the only statement of the L5K member order on
-those pages and is not spelled out anywhere**; that is one more reason the pack emits **Decorated**,
-which the manual recommends (p.43), and not L5K.
+repeating all five members; its three presets are 1, 2 and 5 and its three accumulators 5, 7 and 9.
+
+**The decorated form is the one to emit, and not only because p.43 recommends it.** It is the only form
+on pp.42–46 that names every member: the L5K form for the same single `TIMER` is `[0,1,5]` (p.43) — three
+values against the decorated form's five members — and no page on that range states the L5K element order,
+or which members its values are. The raw form is a hex dump the manual says "is not intended to be
+readable" (p.42). So the decorated member order printed above is the only member order the manual gives,
+and emitting L5K instead would mean inventing the order those three values are in.
 
 ### The `COUNTER` instance is open (RM014D)
 
