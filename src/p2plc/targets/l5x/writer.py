@@ -95,7 +95,8 @@ STRUCT_TYPES: Mapping[str, str] = {
 }
 
 STRUCT_MEMBERS: Mapping[str, Mapping[str, str]] = {
-    # the manual's member name -> the Logix data type it holds
+    # member name -> the Logix data type it holds; the block comment above gives
+    # each half's provenance
     "TIMER": {
         "EN": "BOOL",
         "TT": "BOOL",
