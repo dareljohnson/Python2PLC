@@ -114,10 +114,13 @@ def artifacts_of(case: Case) -> tuple[Artifact, ...]:
 def l5x_of(case: Case) -> Artifact | None:
     """The case's controller document, or ``None`` when the pack refuses it.
 
-    ``None`` rather than an assertion, because several of the seven cases may have
-    no document at all: the pack refuses an edge block unconditionally (§10 names
-    R_TRIG and F_TRIG), and whether a timer, a counter and a conversion function
-    can be spelled is Task 1's measurement. Returning ``None`` makes every caller
+    ``None`` rather than an assertion, because five of the seven cases have no
+    document at all: the pack refuses an edge block unconditionally (§10 names
+    R_TRIG and F_TRIG) and refuses `TON`, `CTU` and every conversion function by
+    name in `REFUSALS`, so `edges`, `timers`, `counters` and `functions` are
+    refused for the same reason a construct is — and `conveyor` needs a `CTU` and
+    a `R_TRIG` of its own. Only `control_flow` and `fault_divide` reach a writer.
+    Returning ``None`` makes every caller
     state what it does about that, which is the point — ``approve`` writes no golden
     for a case with no document, and the corpus test checks that no stale one was
     left behind.

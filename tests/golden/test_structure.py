@@ -75,9 +75,15 @@ def document(case: Case) -> ET.Element:
 # The three cells marked "Task 1" are filled from the research, which Task 15
 # runs after. The rule for filling one is not "whatever the build said": it is
 # that every `E-CAP-003` here must name a construct the pack lists in `REFUSALS`
-# or in `unspellable_literals`, which the second test below checks. A code with
-# no entry behind it is the pack being unable to do something it claims it can,
-# and that is a bug to fix rather than a baseline to approve.
+# — or in `unspellable_literals`, which no case in this corpus reaches today —
+# which `test_every_refused_construct_is_backed_by_the_pack_own_tables` checks. A
+# code with no entry behind it is the pack being unable to do something it claims
+# it can, and that is a bug to fix rather than a baseline to approve.
+#
+# That sentence used to say "which the second test below checks", and the second
+# test below is `test_every_case_refuses_exactly_what_it_is_pinned_to`: it compares
+# the codes against this table and never asks what they name, so the pointer named
+# the wrong test. The count is gone; the test is named instead.
 PINNED: Mapping[str, frozenset[str]] = {
     # `conveyor` carries a counter and an edge block of its own — `part_count :=
     # parts.CV;` and `sealed := (((edge.Q OR sealed) AND stop_btn) …` — so the
@@ -206,8 +212,13 @@ def test_every_refused_construct_is_backed_by_the_pack_own_tables(case: Case) ->
 
     What this does *not* cover, so that silence is not read as approval: the other
     six raising sites, which refuse for reasons that are not constructs in a
-    capability table and are pinned by their own tests under `tests/targets/l5x/`;
-    and `CAPABILITIES.unspellable_literals`, the pack's *other* refusal table. The
+    capability table and are pinned one test apiece in `tests/targets/test_negotiate.py`
+    — the headless POU, a type with no counterpart, a duration past the target's
+    range, a retained tag, text XML cannot carry, and two names that sanitize to
+    one. This sentence used to send the reader to `tests/targets/l5x/`, which names
+    `E-CAP-003` once and only in a docstring; the six are in the negotiate file.
+    What it also does not cover: `CAPABILITIES.unspellable_literals`, the pack's
+    *other* refusal table. The
     old rule read both tables, and this one reads `REFUSALS` alone: no case in the
     corpus refuses a literal today (`l5x` cannot spell `TIME`, and none of the
     seven writes one), so widening the loop to literals would add a branch nothing
@@ -215,6 +226,7 @@ def test_every_refused_construct_is_backed_by_the_pack_own_tables(case: Case) ->
     code check above and not by the token check below, and that is a gap to close
     when such a case exists rather than one to paper over with an assertion no
     case runs.
+
     What it keeps from the old rule is its positive half, in the only form that is
     actually checkable — a construct the requirement carries and the pack refuses
     must be *named*, as a whole token, by an `E-CAP-003` the build produced — which
