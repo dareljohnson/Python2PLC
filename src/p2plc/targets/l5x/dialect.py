@@ -1,0 +1,389 @@
+"""How Logix spells the parts of Structured Text that differ from IEC 61131-3.
+
+Every entry in every table below carries the publication and the printed page it
+was read from, and the pack's tests fail on an entry that does not — or on one
+whose source says the row is *open*. Those tests are the design spec's §8 rule
+("mapping by inference is not permitted") with teeth: a spelling nobody measured
+cannot reach a document, and a construct nobody could settle is in the pack's
+`REFUSALS` instead.
+
+One rule decides a duration's value and one function applies it:
+`duration_ticks` below, which is `quantize` on the target's base — the same call
+`negotiate` makes to compute the value `W-CAP-011` announces. Everything that
+writes a duration, body literal and timer preset alike, goes through it, so the
+warning and the document cannot state two different numbers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, TypeVar
+
+from ...ir.needs import LiteralKind
+from ..base import quantize
+from .capabilities import CAPABILITIES, identifier
+
+# The three tables `_lookup` reads are keyed alike but valued differently —
+# `INVOCATIONS` holds `Invocation`, the rest hold `Spelling` — so the returned
+# rule's type is the caller's to fix, not this module's to widen to `object`.
+_Rule = TypeVar("_Rule")
+
+
+@dataclass(frozen=True, slots=True)
+class Spelling:
+    """One construct's Logix spelling, and where it was read.
+
+    ``source`` is a citation — a publication and a printed page — or the word
+    ``open``, which no table may contain: an open row belongs in `REFUSALS`.
+    """
+
+    text: str
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class Invocation:
+    """How one block is called, and which of our parameters feed which operand.
+
+    ``operands`` is the manual's operand list in the manual's order — the one
+    authority on the call's shape. ``feeds`` maps our parameter name to the
+    operand it supplies: that is where the two vocabularies are joined, and where
+    the enable question is either answered or refused.
+    """
+
+    operands: tuple[str, ...]
+    feeds: Mapping[str, str]
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class Duration:
+    """How a duration is *spelled*: the text, and where it was read.
+
+    ``unit_ns`` is the unit of the number ``template`` prints — a fact about the
+    spelling and nothing more. The number itself is not this dataclass's business:
+    `duration_ticks` computes every count a document carries from
+    `CAPABILITIES.time_base_ns`, the unit the controller stores and the unit
+    `W-CAP-011` announces, so the two are one number by construction.
+    `test_the_duration_unit_is_the_capability_time_base` holds the equality that
+    construction implies: on every target today the spelled unit *is* the time
+    base, and a target where it were not would fail that test loudly rather than
+    write two numbers silently.
+
+    `DURATION` being ``None`` means the target has no *spelling* for a duration —
+    every block that takes a preset is refused in that world, and
+    `test_a_duration_and_a_preset_stand_or_fall_together` holds the two together.
+    It does not mean a count cannot be computed: `PRE` is a count in the time base,
+    which is a known fact about the controller, so `duration_ticks` answers in
+    every world. What that state cannot produce is the text, which is where
+    `time_literal` raises.
+    """
+
+    unit_ns: int
+    template: str
+    source: str
+
+
+# ── The tables ───────────────────────────────────────────────────────────────
+#
+# `INVOCATIONS` and `MEMBERS` are keyed by our block name — the name in
+# `dsl/stdlib.py`'s `FB_PARAMS` — and their texts are the manual's.
+#
+# The shape, worked for the one row the notes already carry, so nothing is left
+# to invention:
+#
+#   INVOCATIONS = {
+#       "TON": Invocation(
+#           operands=("preset", "accum"),   # RM014D p.221, minus `timer`
+#           feeds={"PT": "preset", "ACC": "accum"},  # ← the enable question:
+#           source="RM014D p.221",                   #   where does `IN` go?
+#       ),
+#   }
+#
+# `operands` lists what the *call* supplies, not the manual's listing entire: the
+# listing puts the timer structure first, and `invoke` writes that itself (it
+# builds `operands = [instance]` before it demands a feeder for each entry here),
+# so a `"timer"` entry would be an operand no parameter can feed — exactly what
+# `test_every_operand_is_fed_by_exactly_one_parameter` fails on, with
+# `operand 'timer' is fed by []`.
+#
+# That commented `feeds` is the whole decision Task 1 Step 3c exists to make. The
+# notes do not settle it — the FB-enable row is open, and no source in hand says
+# that a skipped `TON` resets a timer the way IEC's `IN := FALSE` does — so `TON`
+# is in `REFUSALS` and this table has no `TON` row at all. `test_every_claimed_
+# block_is_spelled` and `test_every_block_the_dialect_spells_is_claimed` fail in
+# opposite directions until the two files agree, and they agree today by both
+# being empty: `CAPABILITIES.blocks` is empty because every name in `FB_PARAMS`
+# carries that same open row or is absent from both manuals outright.
+#
+# The same emptiness is why `MEMBERS` is empty: a member is only spellable in the
+# context of the block that owns it, and `REFUSALS` carries `TON.Q`, `TON.ET`,
+# `CTU.CV` and their neighbours instead. This table does not duplicate those
+# refusals — it holds nothing, and `member` raises for every block until the
+# notes settle one.
+
+INVOCATIONS: Mapping[str, Invocation] = {}
+
+MEMBERS: Mapping[str, Mapping[str, Spelling]] = {}
+
+# `CONVERSIONS` is keyed by the name the IR carries — the DSL name, the one
+# `ir/needs.py` adds to a `Requirement`'s `functions` and the traversal hands to
+# `Dialect.function` — and each text is that name as the target spells it. Two
+# tests hold the two files together, one in each direction: a row here that
+# `CAPABILITIES.functions` does not claim would never be reached, because
+# `negotiate` refuses the call first, and a name the table claims with no row
+# here would raise inside `function` on a program the pack promised to express.
+#
+# Two rows, and the other ten names in `STD_FUNCTIONS` are refused by name rather
+# than spelled here: the six `TO_*` conversions go on the notes' open conversion
+# row ("no conversion function is documented" — `TO_INT`, `INT(` and `REAL(` are
+# 0 despaced occurrences in PM007 and the word "convert" does not occur in it at
+# all), and `MIN`, `MAX`, `LIMIT` and `SEL` are measured absent from ST
+# (`MIN(`, `MAX(` and `LIMIT(` are 0 occurrences raw and despaced in both
+# manuals, and `SEL(`'s single hit is inside `ESEL(ESEL_tag)`).
+#
+# Both surviving rows are read from two places, and the two agree. PM007 p.15's
+# arithmetic function table is where the names are documented as functions with
+# an operand (`ABS(numeric_expression)`, `SQRT(numeric_expression)`), and
+# RM014D's own ST instruction table carries the same two names in an ST statement
+# — `dest:=ABS(source);` on p.291, `dest:=SQRT(source);` on p.299. The
+# `dest :=` in those rows is the assignment the statement wraps the call in, not
+# part of the function's spelling: `function` returns the call and the traversal
+# writes the assignment.
+CONVERSIONS: Mapping[str, Spelling] = {
+    "ABS": Spelling("ABS", "RM014D p.291; PM007 p.15"),
+    "SQRT": Spelling("SQRT", "RM014D p.299; PM007 p.15"),
+}
+
+# Four rows, and the fifth kind is refused rather than spelled: `TIME` has no
+# literal in this world, so `CAPABILITIES.unspellable_literals` holds it and
+# `negotiate` refuses a duration written in an expression before the dialect is
+# reached. That partition is asserted — `LITERALS` and `unspellable_literals`
+# split the five kinds with nothing in both and nothing in neither — so a row
+# added here for a refused kind, or a kind left in neither, fails by name.
+#
+# Each text is a `str.format` template and the rendered value is what `literal`
+# passes in, so a row supplies the *shape* and never the value. `BOOL` is the
+# clearest case: the notes' row is `1` / `0` (PM007 p.14, "an expression that
+# produces the BOOL value of 1 (true) or 0 (false)", p.16 "True → 1", "False →
+# 0"; RM014D p.298's ST table, `data_bit:=1;` and `data_bit:=0;`), and `literal`
+# renders which of the two it is.
+#
+# `NUMBER` and `REAL` are the two numeric families, and the manual documents only
+# the first one's grammar: PM007 p.13's "Integer literals" table gives the
+# suffixes (`None` → DINT, `L` → LINT, `U` → UDINT, `UL` → ULINT) with each one's
+# range, so a bare integer with no suffix is a DINT and is what `str(value)`
+# renders.
+#
+# `REAL` is the one row in this file whose evidence is *thinner than the row
+# looks*, and it is recorded here rather than left for a reader to assume: no
+# page in either manual prints a floating-point *literal*. PM007's literal
+# sections (pp.12-14) cover character strings and integer suffixes only — the
+# same measurement that leaves `TIME` open — and RM014D's ST table (pp.291-300)
+# shows `0` and `1` and no decimal point anywhere. What the sources do print is a
+# REAL *value*, and all three agree on its shape: a decimal point with a digit
+# either side. The real file a product exported carries
+# `<DataValueMember Name="DayOW1" DataType="REAL" Radix="Float" Value="6.2"/>`
+# (test.L5X, E2), RM014D's tag-initial-value example writes a REAL tag's value as
+# `0.0` (p.176), and the radix table's Float display option is `15.0` (p.41).
+# The row is kept because the alternative is worse rather than safer: `REAL` is in
+# `CAPABILITIES.types` and not in `unspellable_literals`, so a program with
+# `speed := 1.5` is one the pack claims to express, and an absent row would make
+# `literal` raise a traceback inside a target that promised it. Two things that
+# row does *not* settle, and neither is this task's to guess at: the exponential
+# form (RM014D p.41 prints `1.5000000e+01`, which is not `repr`'s shape, so a
+# magnitude Python renders exponentially is a form no page evidences), and
+# whether ST accepts one at all.
+#
+# `STRING` is PM007's character string literal: "a sequence of zero or more
+# characters that are prefixed and terminated by the single quote character (')."
+# (pp.12-13), with its own example for a string holding a quote, `'$''`. The row
+# supplies the two quotes and the manual's escape table (`$$` for a dollar,
+# `$'` for a single quote, `$L`/`$N`/`$P`/`$R`/`$T` and `$` plus two hex digits
+# for the control characters) is *not* applied here: `literal` hands the row the
+# Python string's own characters, so a value containing a quote or a newline
+# reaches the body as it stands. That is a gap in this fence, not a decision:
+# see the task's report.
+LITERALS: Mapping[LiteralKind, Spelling] = {
+    LiteralKind.BOOL: Spelling("{value}", "PM007 pp.14,16; RM014D p.298"),
+    LiteralKind.NUMBER: Spelling("{value}", "PM007 pp.13-14"),
+    LiteralKind.REAL: Spelling(
+        "{value}",
+        "RM014D p.41 (Float 15.0), p.176 (REAL initial 0.0); test.L5X (REAL 6.2)",
+    ),
+    LiteralKind.STRING: Spelling("'{value}'", "PM007 pp.12-13"),
+}
+
+# Task 1's comment row, transcribed, and it settles both halves rather than one:
+# `//` is available, and so are `(* … *)` and `/* … */`, "on a single line, at the
+# end of a line of structured text, within a line of structured text, that spans
+# more than one line" (PM007 p.33, whose examples show `//` both heading a line
+# and trailing one; the components table's comment row on p.10 gives the three
+# forms). The `//` form is the one this row spells, because it is the form the
+# generator wants: a note at the end of a statement's own line.
+#
+# The row cannot carry every text, and that is the one residue to record rather
+# than fix: `//` runs to the end of its line, so a text containing a newline —
+# `st.py` passes a routine's or a tag's docstring to `comment`, and a docstring is
+# free to span lines — would emit a second line of raw text into the routine body.
+# `(* … *)` is equally settled at the same row and can span lines, so the form is
+# available if the `.L5X` writer decides to emit multi-line docs (Task 13).
+COMMENT = Spelling("// {text}", "PM007 p.10, p.33")
+
+# The blocks in `FB_PARAMS` that take a time preset. Written here rather than read
+# from `dsl/stdlib.py`, because that table records each block's parameters but not
+# which of them is a duration. It exists only to bind a duration's spellability to
+# the blocks that need one, and the test that holds a duration and a preset
+# together is what would catch it being wrong.
+PRESET_BLOCKS = frozenset({"TON", "TOF", "TP"})
+
+# `None` is a designed state rather than an owed row. The pack refuses every block
+# that takes a preset until the notes settle the FB-enable row, and a target that
+# refuses every preset needs no duration *text* — which is exactly what `None`
+# records, and why `time_literal` raises rather than guessing. Nothing here is
+# waiting for an implementer to fill in: the only thing that clears it is the
+# notes settling `IN`, and Task 1 owns that. A *count* is a different matter and
+# is not owed: `PRE` is a count in the target's own time base (§7, and the notes'
+# preset row — milliseconds, DINT), which is known, so `duration_ticks` answers
+# in every world, spelling or no spelling.
+DURATION: Duration | None = None
+
+
+def duration_ticks(ns: int) -> int:
+    """A duration as a count in the target's time base — the one rounding rule.
+
+    `quantize` *is* the rule, and this is *literally the same call* `negotiate`
+    makes to compute the value `W-CAP-011` announces:
+    `quantize(ns, capabilities.time_base_ns)`. The identity is the point, and it
+    is an identity rather than a coincidence to keep in step: a second rounding
+    here would be a second answer, and for every duration in the upper half of a
+    tick the two answers differ — the warning would announce 2_000_000 ns about a
+    document that holds 1_000_000 ns, which is a false statement in the one
+    user-facing product of this cycle.
+
+    Nothing here consults `DURATION`. `PRE` is a count in the target's time base
+    (§7, and the notes' preset row: milliseconds, DINT) — a known fact about the
+    controller rather than an owed measurement — so the count is available in
+    every world, including the one where `DURATION` is ``None`` because every
+    preset block is refused. What that state cannot produce is the *text*:
+    `time_literal` raises, and the negotiation is what makes that safe.
+
+    `writer._timer_structure` calls this rather than dividing by a millisecond of
+    its own, because the preset, the body literal and the tag's own value must be
+    one value.
+    """
+    return quantize(ns, CAPABILITIES.time_base_ns)
+
+
+class LogixDialect:
+    """`Dialect` for Logix 5000, read from 1756-RM014D and 1756-PM007 (E1)."""
+
+    def name(self, raw: str) -> str:
+        """A declared name, spelled per the pack's identifier rule.
+
+        Deliberately the same function `Target.identifier` exposes: `W-CAP-014`
+        is raised by comparing the two, so they must not be two rules.
+        """
+        return identifier(raw)
+
+    def literal(self, value: bool | int | float | str) -> str:
+        """A literal in a routine body, by the kind of value it is."""
+        match value:
+            case bool():
+                return self._literal(LiteralKind.BOOL, "1" if value else "0")
+            case float():
+                return self._literal(LiteralKind.REAL, repr(value))
+            case str():
+                return self._literal(LiteralKind.STRING, value)
+            case int():
+                return self._literal(LiteralKind.NUMBER, str(value))
+        raise AssertionError(f"unhandled literal {value!r}")
+
+    def time_literal(self, ns: int) -> str:
+        """A duration, as the target writes one.
+
+        `duration_ticks` decides the count and this spells it, so the value here
+        is the value `W-CAP-011` announced. Nothing in this method rounds.
+        """
+        if DURATION is None:
+            raise AssertionError(
+                "a duration reached the dialect with no spelling; the negotiation "
+                "should have refused every block that takes a preset"
+            )
+        return DURATION.template.format(ticks=duration_ticks(ns))
+
+    def function(self, iec_name: str, args: Sequence[str]) -> str:
+        """A standard function or conversion, spelled the target's way.
+
+        A name with no row is our bug: `negotiate` refuses a function the
+        capabilities do not claim, so a fallback would quietly pass an IEC name
+        through and the only thing that would notice is a controller.
+        """
+        return f"{self._spell(CONVERSIONS, iec_name)}({', '.join(args)})"
+
+    def invoke(self, fb_name: str, instance: str, args: Sequence[tuple[str, str]]) -> str:
+        """A call of one FB instance, in the manual's operand order.
+
+        The semicolon is not written here: the traversal adds it once, for every
+        statement, so a call and an assignment end their lines in one place.
+        """
+        rule = self._lookup(INVOCATIONS, fb_name)
+        passed = dict(args)
+        operands = [instance]
+        for operand in rule.operands:
+            name = self._feeder(rule, operand)
+            if name not in passed:
+                raise AssertionError(
+                    f"{fb_name} needs {name!r} for its {operand!r} operand and the "
+                    f"call did not pass it"
+                )
+            operands.append(passed[name])
+        return f"{fb_name}({', '.join(operands)})"
+
+    def member(self, fb_name: str, instance: str, member: str) -> str:
+        """A member read.
+
+        An empty `fb_name` is a member of something that is not a block — a
+        nested structure, an array element — and is spelled as it stands. A
+        block's member is looked up, because `Q` on a timer and `Q` on a counter
+        are different bits and the block is the only thing that says which.
+        """
+        if not fb_name:
+            return f"{instance}.{member}"
+        return f"{instance}.{self._spell(self._lookup(MEMBERS, fb_name), member)}"
+
+    def comment(self, text: str) -> str:
+        """A comment."""
+        return COMMENT.text.format(text=text)
+
+    @staticmethod
+    def _literal(kind: LiteralKind, rendered: str) -> str:
+        return LogixDialect._spell(LITERALS, kind).format(value=rendered)
+
+    @staticmethod
+    def _feeder(rule: Invocation, operand: str) -> str:
+        feeders = [name for name, feed in rule.feeds.items() if feed == operand]
+        if len(feeders) != 1:
+            raise AssertionError(
+                f"operand {operand!r} is fed by {feeders}; each operand is fed by "
+                f"exactly one parameter, or the block belongs in REFUSALS"
+            )
+        return feeders[0]
+
+    @staticmethod
+    def _spell(table: Mapping[Any, Spelling], key: object) -> str:
+        return LogixDialect._lookup(table, key).text
+
+    @staticmethod
+    def _lookup(table: Mapping[Any, _Rule], key: object) -> _Rule:
+        rule = table.get(key)
+        if rule is None:
+            raise AssertionError(
+                f"{key!r} reached the dialect unspelled; the negotiation should "
+                f"have refused it first"
+            )
+        return rule
+
+
+LOGIX = LogixDialect()
