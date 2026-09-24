@@ -1,4 +1,5 @@
 import textwrap
+from collections.abc import Sequence
 from dataclasses import replace
 
 import pytest
@@ -6,7 +7,8 @@ import pytest
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
 from p2plc.generators import available_languages, generator_for
-from p2plc.generators.st import StGenerator, format_time
+from p2plc.generators.dialect import IEC, IecDialect, format_time
+from p2plc.generators.st import StGenerator
 from p2plc.ir.program import Language, Project
 
 IMPORTS = (
@@ -490,3 +492,89 @@ def test_a_whole_program_emits_exactly_the_expected_text() -> None:
         "\n"
         "END_PROGRAM\n"
     )
+
+
+# ── The routine alone, through a dialect ──
+
+TIMER_SOURCE = '''
+from p2plc import (
+    BOOL, INT, TIME, TON, TO_INT,
+    INPUT, OUTPUT, INTERNAL, plc_program, routine, ST,
+)
+
+
+@plc_program
+class Timers:
+    start: BOOL = INPUT(di=0)
+    done: BOOL = OUTPUT(do=0)
+    ticks: INT = INTERNAL(initial=0)
+    jam: TON = TIMER(preset=TIME(s=5))
+
+    @routine(language=ST)
+    def run(self) -> None:
+        self.jam(IN=self.start, PT=TIME(s=5))
+        self.ticks = TO_INT(self.start)
+        if self.jam.Q:
+            self.done = True
+'''
+
+
+def test_emit_routine_is_the_routine_without_the_file_around_it() -> None:
+    """The L5X document carries logic in CDATA and tags in XML.
+
+    So there is no PROGRAM keyword, no VAR block and no terminator in what the
+    document carries — and the routine's own heading comment is still there, so a
+    reader of the CDATA knows which routine this is.
+    """
+    project = compile_program(CONVEYOR)
+    pou = project.pous[0]
+    routine = pou.routines[0]
+    text = StGenerator().emit_routine(project, pou, routine, IEC)
+    assert "PROGRAM" not in text
+    assert "VAR" not in text
+    assert "END_PROGRAM" not in text
+    assert text.startswith(f"(* {routine.name} [ST] *)")
+
+
+def test_the_traversal_speaks_every_dialect_member() -> None:
+    """A dialect that rewrites all seven members changes all seven places.
+
+    This is the test that makes "parameterized by a dialect" more than a claim:
+    if any member stops being consulted, a marker below goes missing.
+    """
+
+    class Shouting(IecDialect):
+        """Marks every spelling it is asked for, so the traversal is visible."""
+
+        def name(self, raw: str) -> str:
+            return f"<name:{raw}>"
+
+        def literal(self, value: bool | int | float | str) -> str:
+            return f"<lit:{value}>"
+
+        def time_literal(self, ns: int) -> str:
+            return f"<time:{ns}>"
+
+        def function(self, iec_name: str, args: Sequence[str]) -> str:
+            return f"<fn:{iec_name}>({', '.join(args)})"
+
+        def invoke(self, fb_name: str, instance: str, args: Sequence[tuple[str, str]]) -> str:
+            # The rendered parameters have to survive into the marker: the TIME
+            # literal below is reached only as an invocation argument, so dropping
+            # them here would hide a member the traversal did consult.
+            passed = ", ".join(f"{name} := {value}" for name, value in args)
+            return f"<inv:{fb_name}:{instance}>({passed})"
+
+        def member(self, fb_name: str, instance: str, member: str) -> str:
+            return f"<mem:{fb_name}:{instance}.{member}>"
+
+        def comment(self, text: str) -> str:
+            return f"<comment:{text}>"
+
+    compiled = compile_source(TIMER_SOURCE, project_name="Timers")
+    assert isinstance(compiled, Ok)
+    project = compiled.value.project
+    pou = project.pous[0]
+    text = StGenerator().emit_routine(project, pou, pou.routines[0], Shouting())
+    for marker in ("<comment:", "<name:", "<inv:", "<mem:", "<time:", "<lit:", "<fn:"):
+        assert marker in text, f"the traversal never asked the dialect for {marker}"

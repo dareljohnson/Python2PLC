@@ -45,8 +45,9 @@ from ..ir.program import (
     TagKind,
     TimerPreset,
 )
-from ..ir.types import NumType
+from ..ir.types import FbInstanceType, NumType
 from .base import Artifact
+from .dialect import IEC, Dialect, comment, format_time, literal
 
 BINARY_OPERATORS: dict[BinaryOp, str] = {
     BinaryOp.AND: "AND",
@@ -79,73 +80,6 @@ DECLARATION_GROUPS: tuple[tuple[str, tuple[TagKind, ...]], ...] = (
     ("VAR CONSTANT", (TagKind.CONST,)),
 )
 
-UNITS: tuple[tuple[str, int], ...] = (
-    ("d", 86_400_000_000_000),
-    ("h", 3_600_000_000_000),
-    ("m", 60_000_000_000),
-    ("s", 1_000_000_000),
-    ("ms", 1_000_000),
-    ("us", 1_000),
-    ("ns", 1),
-)
-
-
-def format_time(ns: int) -> str:
-    """An IEC TIME literal, in the largest units that divide evenly.
-
-    ``T#5s`` and ``T#1s500ms`` rather than ``T#1.5s``: the decimal form is legal
-    IEC but not universally parsed, and the compound form always is.
-    """
-    if ns == 0:
-        return "T#0s"
-    sign = "-" if ns < 0 else ""
-    remaining = abs(ns)
-    parts: list[str] = []
-    for suffix, size in UNITS:
-        if remaining >= size:
-            count, remaining = divmod(remaining, size)
-            parts.append(f"{count}{suffix}")
-    return f"{sign}T#{''.join(parts)}"
-
-
-def comment(text: str) -> str:
-    """An IEC comment.
-
-    IEC comments do not nest, so an embedded ``(*`` or ``*)`` would end the
-    comment early and leave a broken file behind it. A space goes into each, so
-    the text survives intact and the comment cannot be escaped out of.
-    """
-    safe = text.replace("(*", "( *").replace("*)", "* )")
-    return f"(* {safe} *)"
-
-
-def string_literal(value: str) -> str:
-    """An IEC STRING literal.
-
-    IEC escapes with ``$`` rather than a backslash, so a backslash in the source
-    stays a backslash and a quote becomes ``$'``.
-    """
-    return "'" + value.replace("$", "$$").replace("'", "$'") + "'"
-
-
-def literal(value: bool | int | float | str) -> str:
-    """A literal in IEC spelling.
-
-    ``repr`` for floats, so 1.0 stays ``1.0``: an IEC parser reads a bare ``1``
-    as an integer literal and would narrow or reject it.
-    """
-    match value:
-        case bool():
-            return "TRUE" if value else "FALSE"
-        case str():
-            return string_literal(value)
-        case float():
-            return repr(value)
-        case int():
-            return str(value)
-    raise AssertionError(f"unhandled literal {value!r}")
-
-
 def groups(tags: tuple[Tag, ...]) -> tuple[tuple[str, tuple[Tag, ...]], ...]:
     """Split a POU's tags into the VAR block each one belongs in.
 
@@ -173,7 +107,19 @@ class StGenerator:
     language: ClassVar[Language] = Language.ST
 
     def emit(self, project: Project, pou: Pou) -> CompileResult[Artifact]:
-        return Ok(_Emitter(project, pou).artifact())
+        return Ok(_Emitter(project, pou, IEC).artifact())
+
+    def emit_routine(
+        self, project: Project, pou: Pou, routine: Routine, dialect: Dialect
+    ) -> str:
+        """One routine's body in a target's spelling, as text.
+
+        The L5X document carries a routine's *logic* in CDATA and its tags in its
+        XML, so this is the routine without the file around it: no POU keyword, no
+        VAR blocks, no terminator. The heading comment stays — whoever reads the
+        CDATA should still see which routine it is — and the dialect spells it.
+        """
+        return "\n".join(_Emitter(project, pou, dialect).routine(routine)) + "\n"
 
 
 class _Emitter:
@@ -184,9 +130,10 @@ class _Emitter:
     prefix to strip.
     """
 
-    def __init__(self, project: Project, pou: Pou) -> None:
+    def __init__(self, project: Project, pou: Pou, dialect: Dialect) -> None:
         self.project = project
         self.pou = pou
+        self.dialect = dialect
 
     def artifact(self) -> Artifact:
         """The whole file: header, declarations, routines, terminator."""
@@ -196,7 +143,7 @@ class _Emitter:
             blocks.append(self._block("VAR_EXTERNAL", externals))
         for keyword, tags in groups(self.pou.tags):
             blocks.append(self._block(keyword, tags))
-        blocks.extend(self._routine(routine) for routine in self.pou.routines)
+        blocks.extend(self.routine(routine) for routine in self.pou.routines)
         blocks.append([f"END_{POU_KEYWORDS[self.pou.kind]}"])
         text = "\n\n".join("\n".join(block) for block in blocks) + "\n"
         return Artifact(f"{self.pou.name}.st", Language.ST, text)
@@ -251,16 +198,16 @@ class _Emitter:
         line += ";"
         return f"{line} {comment(' | '.join(notes))}" if notes else line
 
-    def _routine(self, routine: Routine) -> list[str]:
+    def routine(self, routine: Routine) -> list[str]:
         """One routine's body, headed by what a reader cannot recover from it.
 
         The authoring language is part of that. A ladder routine translated to ST
         is still a ladder routine to the person who maintains it, and the rungs
         it came from are gone from this file.
         """
-        lines = [comment(f"{routine.name} [{routine.language.value}]")]
+        lines = [self.dialect.comment(f"{routine.name} [{routine.language.value}]")]
         if routine.doc:
-            lines.append(comment(routine.doc))
+            lines.append(self.dialect.comment(routine.doc))
         for statement in routine.body:
             lines.extend(self._statement(statement))
         return lines
@@ -274,11 +221,10 @@ class _Emitter:
                 return [
                     f"{pad}{self._local(target.path)} := {self._assigned(target, value)};"
                 ]
-            case FbInvoke(instance=instance, args=args):
-                passed = ", ".join(
-                    f"{name} := {self._expression(value)}" for name, value in args
-                )
-                return [f"{pad}{self._local(instance.path)}({passed});"]
+            case FbInvoke(instance=instance, fb_name=fb_name, args=args):
+                passed = tuple((name, self._expression(value)) for name, value in args)
+                call = self.dialect.invoke(fb_name, self._local(instance.path), passed)
+                return [f"{pad}{call};"]
             case If(branches=branches, orelse=orelse):
                 return self._if(branches, orelse, depth)
             case For(var=var, start=start, stop=stop, step=step, body=body):
@@ -376,11 +322,11 @@ class _Emitter:
             case Ref(path=path):
                 return self._local(path)
             case Lit(value=value):
-                return literal(value)
+                return self.dialect.literal(value)
             case TimeLit(ns=ns):
-                return format_time(ns)
+                return self.dialect.time_literal(ns)
             case Member(base=base, name=name):
-                return f"{self._expression(base)}.{name}"
+                return self._member(base, name)
             case Unary(op=UnaryOp.NOT, operand=operand):
                 return f"NOT {self._expression(operand)}"
             case Unary(op=UnaryOp.NEG, operand=operand):
@@ -395,6 +341,18 @@ class _Emitter:
                 return f"({self._expression(left)} {operator} {self._expression(right)})"
         raise AssertionError(f"unhandled expression {expr!r}")
 
+    def _member(self, base: Expr, name: str) -> str:
+        """A member read, through the dialect, with the FB it belongs to if any.
+
+        The FB's name is what tells a target whether ``Q`` is a timer's output or
+        something else's; a member of anything that is not an FB instance — a
+        nested structure — arrives with an empty name and is spelled as it is.
+        """
+        fb_name = ""
+        if isinstance(base, Ref) and isinstance(base.type, FbInstanceType):
+            fb_name = base.type.fb_name
+        return self.dialect.member(fb_name, self._expression(base), name)
+
     def _call(self, func: str, args: tuple[Expr, ...]) -> str:
         """A standard function call.
 
@@ -404,22 +362,31 @@ class _Emitter:
         the standard functions whose result type is not a function of their
         argument — so it is the table to ask, rather than a second list of names
         that could drift away from it.
+
+        The IEC name is worked out here, where the argument types are; the dialect
+        only re-spells it.
         """
         if func in STD_FUNCTION_RESULTS and len(args) == 1:
             source = args[0].type.name
             target = STD_FUNCTION_RESULTS[func].name
             if source == target:
                 return self._expression(args[0])
-            return f"{source}_TO_{target}({self._expression(args[0])})"
-        passed = ", ".join(self._expression(argument) for argument in args)
-        return f"{func}({passed})"
+            return self.dialect.function(
+                f"{source}_TO_{target}", (self._expression(args[0]),)
+            )
+        return self.dialect.function(
+            func, tuple(self._expression(argument) for argument in args)
+        )
 
     def _local(self, path: str) -> str:
         """A qualified path as it is spelled inside this POU.
 
         The IR qualifies a program tag as ``P.sealed``, so that two programs can
         each own a ``sealed``. Inside ``P`` the tag is declared bare, and so it
-        must be used bare: an IEC program does not prefix its own variables.
+        must be used bare: an IEC program does not prefix its own variables. The
+        bare name then goes through the dialect, because a target may not accept
+        it as it stands.
         """
         prefix = f"{self.pou.name}."
-        return path[len(prefix) :] if path.startswith(prefix) else path
+        bare = path[len(prefix) :] if path.startswith(prefix) else path
+        return self.dialect.name(bare)
