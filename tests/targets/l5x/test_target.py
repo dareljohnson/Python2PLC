@@ -88,10 +88,15 @@ def test_the_dialect_and_the_writer_name_the_same_members() -> None:
     in XML. If they disagreed, a routine would read `t.DN` and the document would
     declare `TT`, and only a controller would notice.
 
-    The loop below is empty until a `MEMBERS` row exists — the table is empty
-    today, because a member is only spellable in the context of the block that
-    owns it and `REFUSALS` carries `TON.Q` and its neighbours instead — so the
-    assertion above it is what holds the two files together in the meantime.
+    The loop below checks nothing until a `MEMBERS` row exists — the table is
+    empty today, because a member is only spellable in the context of the block
+    that owns it and `REFUSALS` carries `TON.Q` and its neighbours instead. The
+    assertion above it is not a cross-file check either: both of its operands
+    are the writer's own tables, and all it guarantees is that every
+    `logix_type` is a key of `STRUCT_MEMBERS`, which is what makes the loop's
+    lookup total the day a row appears. Until then, the tie between the
+    dialect's member names and the writer's structure members is exercised by
+    no assertion here.
     """
     assert set(STRUCT_TYPES.values()) <= set(STRUCT_MEMBERS)
     for fb_name, logix_type in STRUCT_TYPES.items():
