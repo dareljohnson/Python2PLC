@@ -8,18 +8,25 @@ document: that is the corpus's job (`tests/golden`), where a diff is readable.
 
 import xml.etree.ElementTree as ET
 from dataclasses import replace
+from typing import cast
+
+import pytest
 
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
 from p2plc.generators.st import StGenerator
-from p2plc.ir.program import TimerPreset
+from p2plc.ir.program import CounterPreset, InitialValue, TimerPreset
+from p2plc.ir.types import ArrayType, NumType, TimeType
 from p2plc.targets.base import ControllerFacts
 from p2plc.targets.l5x.capabilities import identifier
 from p2plc.targets.l5x.dialect import LOGIX, duration_ticks
 from p2plc.targets.l5x.writer import (
     SCHEMA_REVISION,
     SOFTWARE_REVISION,
+    _counter_structure,
+    _tag,
     _timer_structure,
+    _value_element,
     artifact_name,
     document,
 )
@@ -395,6 +402,89 @@ def test_the_preset_is_written_where_the_warning_rounds() -> None:
     """
     for ns in (250_000_000, 1_500_000, 2_500_000):
         assert f'Value="{duration_ticks(ns)}"' in _timer_structure(TimerPreset(ns=ns)), ns
+
+
+def test_a_counter_structure_writes_its_preset_unrounded() -> None:
+    """`_counter_structure` is brief-mandated and no test reached it — and no DSL
+    source can: `CAPABILITIES.blocks` is `frozenset()`, so `negotiate` refuses
+    every preset block before a `CounterPreset` exists, and this function is
+    reachable only by hand. The same coverage gap as the multi-line routine, and
+    the same reason the timer test above builds its own `TimerPreset`.
+
+    Three things are pinned: the `COUNTER` shape, the member's name (the manual's,
+    read from the table), and the preset going in **raw** — the whole difference
+    between the two structures, because a counter's `PRE` is a count and not a
+    duration, so `duration_ticks` must not touch it. The fixture is chosen so the
+    two answers differ, or a rounding writer would pass this test as well.
+    """
+    preset = CounterPreset(value=2_500_000)
+    assert duration_ticks(preset.value) != preset.value, "this fixture cannot tell the two apart"
+    assert _counter_structure(preset) == (
+        '<Structure DataType="COUNTER">'
+        '<DataValueMember Name="PRE" DataType="DINT" Value="2500000"/>'
+        "</Structure>"
+    )
+
+
+def test_an_array_tag_writes_its_dimensions_and_each_element() -> None:
+    """The array branch is unreachable from the frontend today — `grep -rn
+    "ArrayType(" src/` finds only the class definition, so nothing constructs one
+    — and the brief mandates it while carrying no test for it. It is pinned
+    because it is the writer's contract, not because a user can reach it: the
+    `<Array>` shape and its `Dimensions`, the per-element recursion in order, a
+    `TIME` element rounded by `duration_ticks` exactly as a scalar is, and the
+    `AssertionError` that documents the invariant a malformed IR would break.
+
+    The `cast`s are not test scaffolding. `Tag.initial` is typed
+    `InitialValue = bool | int | float | str | TimerPreset | CounterPreset`,
+    which has **no sequence member**, so no `Tag` can legally carry the value this
+    branch exists to render and `mypy .` rejects the fixture without them. The
+    writer expects a `Sequence` and the IR's own type forbids one; that gap is
+    carried to the final review, and `ir/` is not this task's to change.
+    """
+    tag = replace(
+        PROJECT.pous[0].tags[0],
+        name="readings",
+        type=ArrayType(element=NumType("DINT", bits=32, signed=True), length=3),
+        initial=cast(InitialValue, [1, 2, 3]),
+        io=None,
+        doc=None,
+    )
+    root = ET.fromstring(_tag(tag))
+    assert root.get("Dimensions") == "3"
+    array = root.find("./Data/Array")
+    assert array is not None
+    assert array.get("DataType") == "DINT"
+    assert array.get("Dimensions") == "3"
+    assert [(item.get("Index"), item.get("Value")) for item in array] == [
+        ("[0]", "1"),
+        ("[1]", "2"),
+        ("[2]", "3"),
+    ]
+
+    # An element recurses through the same `_value_text` a scalar does, so a TIME
+    # element is a `DINT` count of whole milliseconds: 1_500_000 ns is 1.5 ms and
+    # quantizes away from zero to 2, where the raw nanoseconds would be written.
+    durations = ET.fromstring(
+        _tag(
+            replace(
+                tag,
+                name="durations",
+                type=ArrayType(element=TimeType(), length=2),
+                initial=cast(InitialValue, [250_000_000, 1_500_000]),
+            )
+        )
+    )
+    time_elements = durations.find("./Data/Array")
+    assert time_elements is not None
+    assert time_elements.get("DataType") == "DINT"
+    assert [item.get("Value") for item in time_elements] == ["250", "2"]
+    assert duration_ticks(1_500_000) == 2, "the fixture cannot tell rounding from truncation"
+
+    # The invariant the `AssertionError` documents, so a malformed IR fails loudly
+    # here rather than writing an `<Array>` with no elements in it.
+    with pytest.raises(AssertionError, match="an array's initial value is a sequence"):
+        _value_element(tag.type, 5, tag.name)
 
 
 def test_the_document_parses_with_the_standard_parser() -> None:

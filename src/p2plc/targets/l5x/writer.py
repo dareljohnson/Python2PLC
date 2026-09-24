@@ -60,6 +60,30 @@ SOFTWARE_REVISION = "30.00"
 # `REFUSALS` carries `TON.Q`, `TON.ET`, `CTU.CV` and their neighbours). What this
 # table describes is the controller's own predefined structure, so its members are
 # the manual's and there is nowhere here for ours to go.
+#
+# **Only `PRE` is written.** `_timer_structure` and `_counter_structure` each emit
+# one `DataValueMember`, because an initial value carries a preset and nothing
+# else: `EN`, `TT` and `DN` are status bits the controller computes, and `ACC` is
+# an accumulator that starts clear. The manual's other members are recorded here
+# because the manual documents them, and its own example prints them all — but
+# that example is a structure read back from a *running* controller (`ACC="5"`),
+# not what a download writes. Two consequences a reader should not have to work
+# out. No member *order* reaches the document today, because one member is
+# written; and **this dict's order is this project's, not the manual's** — the
+# manual's example orders them `PRE`, `ACC`, `EN`, `TT`, `DN`
+# (`docs/l5x-format-notes.md`) while this table lists `EN`, `TT`, `DN`, `PRE`,
+# `ACC`. A future task that writes more than `PRE` takes its order from the
+# manual, not from this dict.
+#
+# The `TIMER` half is cited. **The `COUNTER` half is not.** `COUNTER` occurs twice
+# in RM014D's 385 pages and neither place gives a member list, a decorated example
+# or an L5K form — the notes record that row as open — so its seven members and
+# their types are this project's inference rather than the manual's, which is why
+# `REFUSALS` refuses those very members by name. It is unreachable today: no block
+# is in `CAPABILITIES.blocks`, so `negotiate` refuses every counter before a
+# `CounterPreset` exists. It is kept because the brief mandates it, and it is
+# recorded for the final review as an unevidenced guess rather than presented as
+# the manual's.
 
 STRUCT_TYPES: Mapping[str, str] = {
     "TON": "TIMER",
@@ -201,13 +225,27 @@ def _value_text(iec: IecType, value: object) -> str:
     element alike: every element of an `ARRAY[0..3] OF TIME` is a `DINT` count of
     milliseconds too, and `_data_type` already recurses to `DINT` for them.
 
-    The narrowing is deliberate. A program can only ever declare a TIME tag's
-    value as an integer of nanoseconds — measured, `INTERNAL(initial=250_000_000)`
-    is an `int` while `TIME(ms=250)`, `250`, `250.5`, `"x"` and `True` are all
-    `E-TYP-033` or `E-TYP-039`, so no such tag exists — and a non-integer reaching
-    here is a malformed IR. It is rendered as it stands rather than rounded into
-    something plausible or raised over: a raise would be this project's bug
-    escaping `build_target`, which is the one thing the writer must not do.
+    The narrowing is deliberate, and it is the whole of what this function
+    decides: a TIME whose value **is** an integer of nanoseconds is converted, and
+    nothing else is. It is not a guard on the shape of a value, and it cannot be,
+    because nothing upstream checks an initial against the type it is an initial
+    *for*: `_initial_value` (`frontend/symbols.py:371-378`) accepts any `bool`,
+    `int`, `float` or `str` for any declared type and never consults the
+    `iec_type` it is handed. Measured on the landed tree: `x: DINT =
+    INTERNAL(initial="x")` compiles `Ok`, and `250.5`, `"x"` and `True` all reach
+    here on a `DINT`, an `INT` or a `TIME` tag alike, writing `Value="250.5"`,
+    `Value="x"` and `Value="true"` beside a `DataType` that says otherwise. A
+    `TIME` tag holding a bare `250` is converted as 250 *nanoseconds* — 0 whole
+    milliseconds — and no `W-CAP-011` fires, because `ir/needs.py` files a TIME
+    tag under a hard-coded `TimeUse(0, …)` rather than the value the tag carries.
+
+    So a document can be emitted that is **not valid for that tag**, and it is
+    rendered exactly as it stands rather than rounded into something plausible or
+    raised over, which is this function's one design rule: a raise here would be
+    this project's bug escaping `build_target`, and the writer must not do that.
+    The cause is upstream of this file, so the repair is too — both are recorded
+    for the final review as known frontend and IR defects rather than papered over
+    here, and neither is this function's to fix.
     """
     if isinstance(iec, TimeType) and isinstance(value, int) and not isinstance(value, bool):
         return _escape(_render(duration_ticks(value)))
