@@ -46,6 +46,29 @@ Five measurements in this repository, which this design depends on and does not 
    is real, capitalized, and carries `Target` for the component being exported rather than
    `Context`.
 
+Two amendments to the five above, both measured against the landed code rather than reasoned, and
+each superseding one sentence of this document:
+
+6. **A program's own import line is neither an `ImportError` nor an import.** Item 4 above and
+   §12's opening sentence record a measurement taken before §12's decision, and both read as if the
+   gap were still open. It is not: `src/p2plc/__init__.py` binds every name `dsl.__all__` holds, so
+   `from p2plc import BOOL, TON, plc_program` resolves — measured, 64 names plus `__version__`. The
+   more useful fact is the second half: **that line is never evaluated at all.** `frontend/loader.py`
+   reads a program with `ast.parse` and no module under `src/` imports, `exec`s or `eval`s one, so a
+   program is a description read syntactically and the question of what its import would do under a
+   real interpreter does not arise — which is the same statement as §12's own "never executes what
+   it reads". The cycle-1 amendments plan carries the stale sentence too
+   (`docs/superpowers/plans/2026-09-22-python2plc-core-amendments.md:166`); it is a plan, and is left
+   as history rather than corrected.
+7. **A `<Line>` is one element per line of the routine's text** — 0-based and contiguous, an
+   interior blank line an empty element rather than an absent one, and a trailing newline no line at
+   all — which is `writer.py`'s `_line` and `_routine`, and is what a routine's text round-trips
+   through. §6's bullet says "one element per non-empty line"; that word was never measured, and the
+   numbering rule for N > 1 it rests on is §15's open item 3. §6 and §15 are unchanged and stand as
+   written: this is the record of where the implemented rule differs from them, and of the direction
+   the difference goes — the corpus holds no interior blank line, so nothing in the goldens exercises
+   the empty-element half.
+
 ## 3. Acceptance: how we will know it is right
 
 The decision, taken deliberately and recorded here: **the manual, structural tests and the
