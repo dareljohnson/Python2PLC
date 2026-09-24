@@ -115,10 +115,14 @@ a row that is not settled becomes a refusal, never a guess.
 
 **On page numbers.** Every page number in this section and the next is the manual's own **printed**
 page number. In both extracted files the printed number equals the PDF page index — verified page by
-page against the footers (`1756-PM007L-EN-P-September2024` + number, `1756-RM014D-EN-P-September2025`
-+ number), which are the last line of every page, and against PM007's contents list (which gives
-"Components: Instructions … 19", and p.19 is where that heading is). Where they differ anywhere, this
-document says which it used; here they do not differ.
+page against the footers, which are the last line of every page, and against PM007's contents list
+(which gives "Components: Instructions … 19", and p.19 is where that heading is). The footers are worth
+quoting exactly, because in neither manual is the number simply appended to the publication string:
+RM014D prints `<number>Publication1756-RM014D-EN-P-September2025RockwellAutomation,Inc.` (e.g. p.44 is
+`44Publication1756-RM014D-EN-P-September2025RockwellAutomation,Inc.`), so the number abuts the
+publication; PM007 splits it across two lines as `RockwellAutomation,Inc.PublicationNumber-` +
+`1756-PM007L-EN-P-September2024` and then the number, so p.19 ends `…-September202419`. Where the two
+numberings differ anywhere, this document says which it used; here they do not differ.
 
 | Divergence | IEC 61131-3 | Logix | Source | State |
 |---|---|---|---|---|
@@ -127,12 +131,12 @@ document says which it used; here they do not differ.
 | FB member assigned | `jam.IN := x` | `instance.Member := x`, the member named by the instruction's own operand names — not IEC's `IN`/`Q` | PM007 p.20 (`osri_1.InputBit := tag_xic;` then `OSRI(osri_1);` then `IF(osri_1.OutputBit)THEN`); member names per RM014D p.253 (`VisiblePins:="InputBit,OutputBit"`) | **settled** |
 | Timer members | `jam.Q`, `jam.ET` | the documented `TIMER` members are `PRE`, `ACC`, `EN`, `TT`, `DN` — there is no `Q` and no `ET`. No sentence anywhere says `DN` is what IEC's `Q` means, and none says what unit `ACC` counts in (it is a `DINT`) | RM014D pp.44–46 | **open** |
 | Counter members | `c.Q`, `c.CV` | not documented at all — `COUNTER` is named only as an example of a "non-bit member" datatype, and no member list, decorated example or L5K form for it appears in the manual | RM014D p.73 (the only substantive mention) | **open** |
-| TIME literal | `T#5s` | no TIME literal is documented. The literal sections cover character strings and integer suffixes only; the manual's own word for a timer's preset value is "a structured text expression … in milliseconds", and that sentence is about SFC step timers, not the `TIMER` structure | PM007 pp.12–14 (literal sections); RM014D pp.262–263, 267 | **open** |
+| TIME literal | `T#5s` | no TIME literal is documented. The literal sections cover character strings and integer suffixes only; the manual's own word for a timer's preset value is "a structured text expression … in milliseconds", and that sentence is about SFC step and action timers, not the `TIMER` structure | PM007 pp.12–14 (literal sections); RM014D pp.262–263 (step timer preset), 264 (step preset and limit-high alarm — the page carrying "in milliseconds" for the preset), 267 (SFC action timer preset, "a structured text expression" only) | **open** |
 | BOOL literal | `TRUE` / `FALSE` | `1` / `0` | PM007 p.14 ("an expression that produces the BOOL value of 1 (true) or 0 (false)"), p.16 ("True → 1", "False → 0"); RM014D p.298 ST table (`data_bit:=1;`, `data_bit:=0;`) | **settled** |
 | Conversion function | `TO_INT(x)` | **no conversion function is documented.** PM007's function table is arithmetic only | PM007 p.15 (ABS, ACOS, ASIN, ATAN, COS, DEG, LN, LOG, RAD, SIN, SQRT, TAN, TRUNC); `TO_INT`, `INT(` and `REAL(` are 0 despaced occurrences and the word "convert" does not occur in PM007 at all | **open** |
 | Comment | `(* … *)` | `(* … *)` is available; so are `//` and `/* … */`, on a line of their own, at the end of a line, inside a line, and spanning lines | PM007 p.10 (comment row of the components table), p.33 (the Comments section and its examples) | **settled** |
 | FOR loop | `FOR i := a TO b BY s DO` | `FOR count := initial_value TO final_value BY increment DO <statement>; END_FOR;` — `BY` is optional and defaults to 1; the counter and both bounds are `SINT`/`INT`/`DINT`, never `REAL` | PM007 pp.25–26; RM014D p.293 | **settled** |
-| Identifier rules | Annex A: letters, digits and `_`, not case-sensitive, no leading digit | **no general rule is stated.** No character set and no first-character rule appears in either manual, and no general maximum length. The only name lengths the manual states are for specific names, not for identifiers: a program's `MainRoutineName` and `Fault` routine names are "40 characters maximum" | measured: no general rule sentence in either text; RM014D p.196 for the routine-name limit, p.99 for the AOI `Vendor` (40) and `RevisionNote` (128) fields | **open** — *no refusal*; the pack applies a conservative rule of this project's own choosing and says so (below) |
+| Identifier rules | Annex A: letters, digits and `_`, not case-sensitive, no leading digit | **no general rule is stated.** No character set and no first-character rule appears in either manual, and no general maximum length. The only name lengths the manual states are for specific names, not for identifiers: a program's `MainRoutineName` and `Fault` routine names are "40 characters maximum". **There is also no reserved-word list for identifiers** — PM007 p.20's `GOTO`/`REPEAT` list is of language *constructs*, not of names a user may not use, and it is cited in the last row of this table rather than here | measured: no general rule sentence in either text; RM014D p.196 for the routine-name limit, p.99 for the AOI `Vendor` (40) and `RevisionNote` (128) fields; PM007 p.20 for the only reserved list, which is constructs | **open** — *no refusal*; the pack applies a conservative rule of this project's own choosing and says so (below) |
 | Construct absent on the target | — | `REPEAT` and `GOTO` are reserved and not available | PM007 p.20 ("Some Key Words are Reserved — These constructs are not available: GOTO, REPEAT") | **settled** |
 
 **Notes on the settled rows, where the manuals disagree or are thinner than the row looks.**
@@ -147,11 +151,16 @@ document says which it used; here they do not differ.
   the rung-style instructions converted to constructs (`XIC` → `IF data_bit THEN`, `OTL` → `IF … THEN
   data_bit := 1; END_IF;`). So the timer row we can cite is a ladder neutral-text row, which is a second
   reason the enable question is not settled by it.
-- The **only** `name := value` call form in either manual is L5K **tag data**: `myHMIBC:HMIBC(EnableIn:=
-  "false", ProgFB:="false");` inside a `TAG … END_TAG` block (RM014D p.170), whose L5X equivalent is
-  `<Data Format="HMIBC"><HMIBCParameters EnableIn="false" …/></Data>`. It is a data form for a structure
-  instance, not an ST statement, and must not be mistaken for one — an ST call is positional even where
-  the parameter names look the same.
+- Named arguments are **not** an ST spelling, and L5K component statements are full of them: `TASK
+  Task1(Description:="HelloWorld", Type:=PERIODIC, Rate:=1000, Priority:=10, Watchdog:=500,
+  DisableUpdateOutputs:=No)` (RM014D pp.40 and 50), `CONTROLLER <controller_name> [(Description:="text",
+  Controller_Attributes)]` and `PRIMARY_ACTION_SET <permission_set_name>(IsPermissionSet:=Yes)` (p.55),
+  `PRESET(LanguageType:=ST)` (p.264). The claim that matters here is narrower, and is separately cited
+  from PM007 p.9–10 and RM014D pp.220–221: **no ST _statement_ takes a named argument** — an ST call is
+  positional. The one `name := value` form that looks like a statement and is not one is L5K **tag
+  data**, `myHMIBC:HMIBC(EnableIn:="false", ProgFB:="false");` inside a `TAG … END_TAG` block (RM014D
+  p.170), whose L5X equivalent is `<Data Format="HMIBC"><HMIBCParameters EnableIn="false" …/></Data>`:
+  a data form for a structure instance, which must not be mistaken for a call.
 - The **dot-member syntax** `instance.Member` is itself documented (PM007 p.20, `osri_1.InputBit`), so it
   is the member *names* that are open, not the way a member is written.
 - PM007 has no `TON`, `TOF`, `TONR`, `CTU`, `CTD` or `CTUD` anywhere, and the only three occurrences of
@@ -179,8 +188,12 @@ PM007 p.19 does say how to condition a statement, and p.20 works an example:
 > END_IF;
 > ```
 >
-> (Spacing around the operators is normalised for readability; the extracted text has none, because the
-> despacing removed it. Everywhere else in these notes the manual's own spacing is quoted as extracted.)
+> (Spacing is normalised for readability wherever the text came through the despacing read — the extract
+> has none, because the despacing removed it. That applies to prose quotes and equally to the XML and ST
+> blocks in these notes, which are re-spaced from the despaced text: the extract has
+> `<TagName="aDINTTag"TagType="Produced"` where these notes print `<Tag Name="aDINTTag"
+> TagType="Produced"`, and `InstructionNeutralTextFormat` where they print `Instruction` and `Neutral
+> Text Format`. Quoted material is never silently reworded, but its whitespace is not the file's.)
 
 So `IF cond THEN Instr(…); END_IF;` exists as a mechanism, and that is why the row is not a flat
 "inexpressible". But the same page shows why the mechanism does **not** settle the enable: it says the
@@ -218,6 +231,17 @@ By name, in the pack's `refusals` table:
   table, with `VisiblePins:="InputBit,OutputBit"` on p.253) — not a block with a `CLK` input and a `Q`
   member. `SR` and `RS` appear in neither manual's tables. This is outside the ruling's named list;
   reported rather than silently folded in.
+- **Also measured as absent, and used by the corpus:** the standard functions `MIN`, `MAX`, `LIMIT` and
+  `SEL` (`src/p2plc/dsl/stdlib.py`, `STD_FUNCTIONS`; `tests/golden/functions/program.py` calls all
+  four). `MIN(`, `MAX(` and `LIMIT(` are **0 occurrences raw and despaced in both manuals**, and PM007
+  has no bare `MIN`, `MAX`, `LIMIT` or `SEL` at all. In RM014D the bare hits are all other identifiers —
+  `MINC`/`MAXC` (instruction names, pp.252, 295, 297) and `LIMIT_HIGH`/`LIMIT_LOW`/`LIMITHIGH`/
+  `LIMITLOW` (SFC preset components, pp.12, 262, 265) — while `SEL(`'s single despaced hit is inside
+  `ESEL(ESEL_tag)` (p.293), a different instruction, the same substring trap as `TP(` inside `MCTP(`, and
+  `SEL`'s remaining hits are `SELOperand:=SEL_01` in an FBD routine (pp.250, 254), an operand reference
+  rather than a function. The ST table's own alphabetical order corroborates two of them: p.294 jumps
+  `LES`→`LN` where `LIMIT` would fall, and p.297 jumps `MID`→`MINC` where `MIN` would fall. Task 8 must
+  refuse all four by name; emitting them would be a spelling no page evidences.
 - **No refusal, declared as ours:** the identifier rule. Both manuals state none in general (the row
   above), so the pack applies a conservative rule — ASCII letters, digits and `_`, not starting with a
   digit, and a length the pack states. Its anchor for the length is the one documented number that is
@@ -428,6 +452,9 @@ The counts, despaced over the whole of each manual:
 | `Preset` / `preset` | 0 | 0 | `TONR(` | 1 | 1 |
 | `ACC` | 0 | 0 | `.PRE` | 1 | 1 |
 | `EnableIn` | 2 | 2 | `.ACC` / `.DN` | 0 | 0 |
+| `MIN` / `MAX` / `LIMIT` / `SEL` | 0 | 0 | `MIN(` / `MAX(` / `LIMIT(` | 0 | 0 |
+| | | | `SEL(` | 1 | 1 |
+| | | | `ESEL(` | 1 | 1 |
 | | | | `ScheduledPrograms` | 1 | 1 |
 | | | | `MainRoutineName` | 1 | 1 |
 | | | | `CONTINUOUS` | 3 | 3 |
@@ -436,7 +463,11 @@ The three "timer" hits in PM007 are the watchdog timer on pp.26, 28 and 31, and 
 hits are both on p.19. `TP(`'s three despaced hits in RM014D are all false positives inside `MCTP(` and
 `SRTP(`, so a `TP(` search needs the line start; RM014D's single `TONR(`, `TOFR(`, `CTUD(`, `RESD(`,
 `OSRI(`, `OSFI(`, `ONS(`, `OSR(`, `OSF(`, `TRN(`, and its two `DTOS(` and `STOD(` are all real table
-rows.
+rows. `SEL(`'s single despaced hit is the same trap as `TP(` — it is inside `ESEL(ESEL_tag)` on p.293 —
+so a function name that is the suffix of an instruction name always needs the line start, or the longer
+name counted alongside it. `MIN(`, `MAX(` and `LIMIT(` have no such shelter: they are genuinely 0 in
+both manuals, raw and despaced, and their absence is the absence the refusal in the previous section
+rests on.
 
 ## No published schema (E1)
 
