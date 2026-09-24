@@ -314,7 +314,7 @@ def test_a_successful_compile_carries_its_warnings() -> None:
     cleanly must arrive with an empty set rather than with nothing to hang one
     on, and the shape must be `Compiled(project, diagnostics)`.
     """
-    result = compile_source(CONVEYOR_SOURCE)
+    result = compile_source(SPEC_EXAMPLE, project_name="conveyor")
     assert isinstance(result, Ok)
     assert result.value.project.name == "conveyor"
     assert result.value.diagnostics == DiagnosticSet()
@@ -322,13 +322,23 @@ def test_a_successful_compile_carries_its_warnings() -> None:
 
 def test_compiled_project_is_what_the_simulator_compiles_from() -> None:
     """`.project` is the IR; nothing downstream reaches into the box."""
-    result = compile_source(CONVEYOR_SOURCE)
+    result = compile_source(SPEC_EXAMPLE)
     assert isinstance(result, Ok)
     project = result.value.project
     assert [pou.name for pou in project.pous] == ["Conveyor"]
 ```
 
-(`CONVEYOR_SOURCE` is whatever source string the existing module already uses at the top of this file; reuse it rather than adding a second fixture.)
+Add `DiagnosticSet` to this file's existing `from p2plc.diagnostics import …` line — it
+currently imports `CompileResult, Err, Ok` only.
+
+The fixture is `SPEC_EXAMPLE`, the module's existing one (line 10; the file's other fixture is
+`FOR_LOOP`, line 250). There is no conveyor source in this file to reuse — **do not add one**. The
+first test passes `project_name="conveyor"` explicitly, because `SPEC_EXAMPLE` without it compiles
+to the project name `"<string>"`: the name is inferred from `Path(path).stem` and the default `path`
+is `"<string>"`. Measured before dispatch: `compile_source(SPEC_EXAMPLE)` is `Ok` with
+`name == "<string>"` and `pous == ["Conveyor"]`; with `project_name="conveyor"` the name is
+`"conveyor"`. `DiagnosticSet()` is empty-constructible (`items=()`), compares equal, and has
+`len == 0`.
 
 - [ ] **Step 2: Run it and watch it fail**
 
@@ -521,7 +531,7 @@ def test_emit_routine_is_the_routine_without_the_file_around_it() -> None:
     document carries — and the routine's own heading comment is still there, so a
     reader of the CDATA knows which routine this is.
     """
-    compiled = compile_source(CONVEYOR_SOURCE)
+    compiled = compile_source(SPEC_EXAMPLE)
     assert isinstance(compiled, Ok)
     project = compiled.value.project
     pou = project.pous[0]
