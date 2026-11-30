@@ -9,12 +9,14 @@ GUI's behaviour can be tested without a desktop client (see
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import flet as ft
 
 from ..cli.main import parse_io_map
 from ..diagnostics import DiagnosticSet, Err
+from ..rockwell import RockwellError, artifact_rungs, export_project, open_in_emulate
 from .controller import (
     SAMPLE_PROGRAM,
     TARGET_IEC,
@@ -22,6 +24,7 @@ from .controller import (
     TARGET_ML1100,
     TARGET_ML1400,
     Translation,
+    default_rss_path,
     diagnostics_text,
     first_error_message,
     save,
@@ -77,9 +80,40 @@ def main(page: ft.Page) -> None:
         width=460,
     )
 
+    rss_path = ft.TextField(
+        label="Compiled .RSS path",
+        hint_text=r"out\Conveyor.RSS",
+        width=420,
+    )
+    station = ft.TextField(label="Emulate station", value="1", width=140)
+    export_button = ft.OutlinedButton(content=ft.Text("Send to Starter Lite"))
+    emulate_button = ft.OutlinedButton(content=ft.Text("Run in Emulate 500"))
+
     # The last successful translation, so Save writes what the window is showing
     # rather than compiling a second time and possibly a different program.
     current: dict[str, Translation | None] = {"value": None}
+    last_rss: dict[str, Path | None] = {"path": None}
+
+    def set_status(text: str, colour: str) -> None:
+        status.value = text
+        status.color = colour
+        page.update()
+
+    def set_busy(busy: bool) -> None:
+        export_button.disabled = busy
+        emulate_button.disabled = busy
+        page.update()
+
+    def station_number() -> int | None:
+        try:
+            number = int((station.value or "1").strip())
+        except ValueError:
+            set_status("Emulate station must be a whole number.", ft.Colors.RED_400)
+            return None
+        if not 0 <= number <= 255:
+            set_status("Emulate station must be between 0 and 255.", ft.Colors.RED_400)
+            return None
+        return number
 
     def show_diagnostics(found: DiagnosticSet) -> None:
         diagnostics.controls.clear()
@@ -127,6 +161,11 @@ def main(page: ft.Page) -> None:
             show_diagnostics(result.value.diagnostics)
             status.value = f"Translated: {diagnostics_text(result.value)}"
             status.color = ft.Colors.GREEN_400
+            if target.value == TARGET_ML1100:
+                rss_path.value = str(
+                    default_rss_path(Path(outdir.value or "out"), result.value)
+                )
+                last_rss["path"] = None
         page.update()
 
     def on_save(_: object) -> None:
@@ -145,6 +184,79 @@ def main(page: ft.Page) -> None:
             status.color = ft.Colors.GREEN_400
         page.update()
 
+    def export_worker(rungs: tuple[str, ...], path: Path) -> None:
+        try:
+            written = export_project(rungs, path)
+        except RockwellError as exc:
+            set_status(str(exc), ft.Colors.RED_400)
+        except Exception as exc:  # Windows automation can raise many exception types
+            set_status(f"Starter Lite export failed: {exc}", ft.Colors.RED_400)
+        else:
+            last_rss["path"] = written
+            set_status(f"Compiled project: {written}", ft.Colors.GREEN_400)
+        finally:
+            set_busy(False)
+
+    def emulate_worker(path: Path, number: int) -> None:
+        try:
+            open_in_emulate(path, station=number)
+        except RockwellError as exc:
+            set_status(str(exc), ft.Colors.RED_400)
+        except Exception as exc:  # Windows automation can raise many exception types
+            set_status(f"Emulate step failed: {exc}", ft.Colors.RED_400)
+        else:
+            set_status(f"Emulate is running {path.name}.", ft.Colors.GREEN_400)
+        finally:
+            set_busy(False)
+
+    def on_export(_: object) -> None:
+        translation = current["value"]
+        if translation is None:
+            set_status("Translate a program first.", ft.Colors.ORANGE_400)
+            return
+        if target.value != TARGET_ML1100:
+            set_status(
+                "The Starter Lite export needs the MicroLogix 1100 target; "
+                "Starter Lite does not support the 1400.",
+                ft.Colors.ORANGE_400,
+            )
+            return
+        try:
+            rungs = artifact_rungs(translation.preview)
+        except RockwellError as exc:
+            set_status(str(exc), ft.Colors.RED_400)
+            return
+        raw = (rss_path.value or "").strip()
+        path = Path(raw) if raw else default_rss_path(Path(outdir.value or "out"), translation)
+        if path.suffix.lower() != ".rss":
+            path = path.with_suffix(".RSS")
+        rss_path.value = str(path)
+        set_busy(True)
+        set_status(f"Entering {len(rungs)} rungs in Starter Lite...", ft.Colors.BLUE_400)
+        page.run_thread(export_worker, rungs, path)
+
+    def on_emulate(_: object) -> None:
+        number = station_number()
+        if number is None:
+            return
+        raw = (rss_path.value or "").strip()
+        path = last_rss["path"]
+        if path is None and raw:
+            candidate = Path(raw)
+            if candidate.suffix.lower() != ".rss":
+                candidate = candidate.with_suffix(".RSS")
+            if candidate.exists():
+                path = candidate
+        if path is None or not path.exists():
+            set_status("Export a compiled .RSS from Starter Lite first.", ft.Colors.ORANGE_400)
+            return
+        set_busy(True)
+        set_status(f"Loading {path.name} in RSLogix Emulate 500...", ft.Colors.BLUE_400)
+        page.run_thread(emulate_worker, path, number)
+
+    export_button.on_click = on_export
+    emulate_button.on_click = on_emulate
+
     page.add(
         ft.Column(
             [
@@ -154,6 +266,22 @@ def main(page: ft.Page) -> None:
                     color=ft.Colors.GREY_600,
                 ),
                 ft.Row([target, project, processor, outdir, io_map], wrap=True, spacing=12),
+                ft.Row(
+                    [
+                        rss_path,
+                        station,
+                        export_button,
+                        emulate_button,
+                        ft.Text(
+                            "Starter Lite / Emulate 500 (Windows, run as administrator)",
+                            color=ft.Colors.GREY_600,
+                            size=12,
+                        ),
+                    ],
+                    wrap=True,
+                    spacing=12,
+                    visible=sys.platform == "win32",
+                ),
                 ft.Row(
                     [
                         ft.Column([editor], expand=3),

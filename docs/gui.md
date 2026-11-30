@@ -26,6 +26,34 @@ thin over the pieces that already exist.
   DO0=Local:1:O.Data.0`. Mapped channels become alias tags and stop warning;
   unmapped ones keep `W-CAP-013`.
 
+## Starter Lite and Emulate 500 (Windows, optional)
+
+With the `rockwell` extra installed, and `p2plc gui` started from an **elevated**
+terminal, two buttons close the loop for the MicroLogix 1100 target:
+
+- **Send to Starter Lite** takes the rungs from the current ladder preview,
+  creates a new ML1100 project, enters the rungs, runs **Edit → Verify Project**,
+  and saves the `.RSS` with **Save As**. The save must follow verification:
+  Emulate 500 rejects a project without a compiled image. The step refuses to
+  start if Starter Lite already has a project open (the new project would discard
+  it) and will not overwrite an existing `.RSS`.
+- **Run in Emulate 500** starts RSLinx first when needed, halts and closes the
+  file Emulate already has open (its station would collide with the new one),
+  opens the compiled `.RSS` with Main File #2 and the station from the window,
+  and presses Run. RSLinx must start before Emulate; when the order was wrong,
+  the status bar reports the driver's `EMU500X.DLL` failure and the recovery
+  step.
+
+The two steps are the workflow `docs/micrologix.md` records. They do not
+simulate I/O or read tags: RSLinx Classic Lite has no DDE/OPC, so a run is
+"loads and scans", not "inputs exercised". The MicroLogix 1400 needs the full
+RSLogix Micro, so the export button refuses that target.
+
+The automation lives in `src/p2plc/rockwell/`, imports pywinauto only when a
+button is pressed, and raises `RockwellError` with the message the status bar
+shows. It is deliberately outside the translation pipeline: the compiler and
+targets stay platform independent.
+
 The translation logic lives in `src/p2plc/gui/controller.py`, which imports no
 GUI toolkit, so it is tested without a window (`tests/gui/test_controller.py`).
 `src/p2plc/gui/app.py` is only the Flet control tree.
@@ -33,12 +61,15 @@ GUI toolkit, so it is tested without a window (`tests/gui/test_controller.py`).
 ## Running it
 
 ```console
-uv sync --extra gui
+uv sync --extra gui --extra rockwell
 uv run p2plc gui
 ```
 
 The `gui` extra is `flet[desktop]`; Flet 1.0 split the desktop client out of the
-core package, and without it the window fails to start.
+core package, and without it the window fails to start. The `rockwell` extra is
+`pywinauto`; it is only needed for the two MicroLogix buttons, and those buttons
+need the window to be started from an elevated terminal because both Rockwell
+applications run elevated. Translation and simulation work without either extra.
 
 ## What is next
 
@@ -70,5 +101,9 @@ Ordered by value, and each is a separate decision rather than a promise:
 - It does not validate the generated file with Studio 5000 or CCW; no such
   product is installed. The window shows the document the pack produced, not a
   vendor-accepted document.
-- It does not run the program live yet. Translation and simulation share a
-  compiler, but the first slice stops at translation.
+- It does not run the program live in a simulator panel. On Windows it can load
+  the generated `.RSS` into Emulate 500 and start the scan (the optional
+  buttons), but it does not simulate I/O or show tag values; RSLinx Classic Lite
+  has no DDE/OPC, so there is no data path from the window.
+- It does not replace RSLogix Micro or RSLogix Emulate: the buttons drive the
+  installed programs' own windows, and those programs must already be installed.

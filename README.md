@@ -118,7 +118,7 @@ Lite; the 1400 needs the paid full edition.
 ## The editor
 
 ```console
-uv sync --extra gui
+uv sync --extra gui --extra rockwell   # rockwell = pywinauto, for the two buttons
 uv run p2plc gui
 ```
 
@@ -136,6 +136,13 @@ It opens with the quick-start conveyor program, whose `R_TRIG` and `CTU` the L5X
 target now maps, so both targets produce output on the first press. Programs using
 a construct the target refuses show the refusal and its reason instead of a
 document, exactly as `p2plc build` does.
+
+On Windows, the optional `rockwell` extra adds **Send to Starter Lite** and
+**Run in Emulate 500** buttons for the MicroLogix 1100 target. The first creates
+the ML1100 project from the rungs, runs Verify Project, and saves a compiled
+`.RSS`; the second loads that `.RSS` into RSLogix Emulate 500 and starts the
+scan. Both drive the installed Rockwell applications through their own windows
+and need an elevated terminal; they do not simulate I/O or read tags.
 
 ## The five rules that surprise Python programmers
 
@@ -170,12 +177,15 @@ The build is deliberately narrow, and this list is what it does not do:
   logic, `TON`/`TOF`, `CTU` and `R_TRIG`; `if`/`for`/`return`, arithmetic,
   `CTD`/`CTUD`, `F_TRIG`, `SR`/`RS` and functions are refused by name. The 1100
   can use the free Starter Lite edition; the 1400 needs the paid full edition.
-  The `.RSS` automation helper needs a licensed full product, so the listing is
-  currently pasted into Starter Lite rather than written as a project file.
-- **The GUI is an editor, not yet a simulator.** `p2plc gui` compiles and shows
-  the artifact with its diagnostics, but it does not open or save `.py` files, jump
-  to a diagnostic's line, or run the program. `docs/gui.md` lists the next slices,
-  including the `flet-code-editor` upgrade and the simulator panel.
+  The optional Windows GUI buttons can enter the listing in Starter Lite and
+  save a compiled `.RSS`; the target itself still writes text, and the `.RSS`
+  writer through the full product remains future work.
+- **The GUI is an editor, not yet a simulator panel.** `p2plc gui` compiles and
+  shows the artifact with its diagnostics, but it does not open or save `.py`
+  files, jump to a diagnostic's line, or run the soft-PLC scan. On Windows the
+  optional Rockwell buttons can load and run the generated `.RSS` in Emulate 500,
+  but they do not simulate I/O or show tag values. `docs/gui.md` lists the next
+  slices, including the `flet-code-editor` upgrade and the simulator panel.
 
 ## Where to look next
 
