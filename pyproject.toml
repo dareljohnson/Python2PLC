@@ -18,6 +18,9 @@ dependencies = [
 # extra. Without it, `p2plc gui` fails before a window exists. (Flet 1.0 split
 # the client into `flet-desktop`, `flet-web` and `flet-cli`.)
 gui = ["flet[desktop]>=1.0"]
+# The optional Starter Lite / Emulate 500 buttons drive the installed Windows
+# programs with pywinauto. It is imported only when one of those buttons is used.
+rockwell = ["pywinauto>=0.6.9"]
 
 [project.scripts]
 p2plc = "p2plc.cli.main:app"

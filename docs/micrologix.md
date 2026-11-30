@@ -41,6 +41,10 @@ target produces **text a person imports/pastes**:
 - a short import/paste procedure for a new ML1100 project.
 
 That is a real translation, but it is deliberately not a one-click `.RSS`.
+Starter Lite has no vendor automation API; the optional GUI buttons
+(`docs/gui.md`) drive its own windows instead: enter the rungs, Verify Project,
+and Save As a compiled `.RSS`. That is Windows-only UI automation and refuses to
+start over an open project or overwrite an existing `.RSS`.
 
 ### Full RSLogix Micro route (MicroLogix 1100 and 1400)
 
@@ -154,6 +158,10 @@ stimulus and read-back. The license-free alternative is an emulator debug file:
 Starter Lite can create one (a program file with the Debug attribute), but the
 emulator rejected the debug-file project as uncompiled in this trial. That
 remains unresolved.
+
+The GUI exposes the two verified steps as **Send to Starter Lite** and **Run in
+Emulate 500** (`docs/gui.md`); the buttons do not add a data path, so they also
+stop at load-and-scan.
 
 ## Implemented so far
 

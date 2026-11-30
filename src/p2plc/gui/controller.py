@@ -142,6 +142,19 @@ def save(directory: Path, translation: Translation) -> CompileResult[tuple[Path,
     return Ok(tuple(written))
 
 
+def default_rss_path(directory: Path, translation: Translation) -> Path:
+    """The compiled-project path beside the ladder artifact, for Starter Lite.
+
+    The MicroLogix target writes ``<name>.LAD.txt``; the project Starter Lite
+    saves for Emulate is ``<name>.RSS`` in the same directory.
+    """
+    if len(translation.artifacts) != 1:
+        raise ValueError("the MicroLogix target writes exactly one ladder artifact")
+    name = translation.artifacts[0].name
+    stem = name.removesuffix(".LAD.txt") if name.endswith(".LAD.txt") else Path(name).stem
+    return directory / f"{stem}.RSS"
+
+
 def diagnostics_text(translation: Translation) -> str:
     """A one-line summary for the window's status bar."""
     errors = len(translation.diagnostics.errors)
@@ -169,6 +182,7 @@ __all__: Sequence[str] = (
     "TARGET_ML1100",
     "TARGET_ML1400",
     "Translation",
+    "default_rss_path",
     "diagnostics_text",
     "first_error_message",
     "save",

@@ -4,15 +4,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from p2plc.diagnostics import Err, Ok
+from p2plc.diagnostics import DiagnosticSet, Err, Ok
+from p2plc.generators.base import Artifact
 from p2plc.gui.controller import (
     SAMPLE_PROGRAM,
     TARGET_IEC,
     TARGET_L5X,
     TARGET_ML1100,
+    Translation,
+    default_rss_path,
     save,
     translate,
 )
+from p2plc.ir.program import Language
 
 REFUSED = '''
 from p2plc import BOOL, INPUT, SR, INSTANCE, plc_program, routine, ST
@@ -105,3 +109,12 @@ def test_a_refused_translation_has_no_artifacts() -> None:
     result = translate(REFUSED, target=TARGET_L5X, project_name="Refused")
     assert isinstance(result, Err)
     assert not hasattr(result, "value")
+
+
+def test_the_compiled_project_path_follows_the_ladder_artifact() -> None:
+    """The .RSS the Starter Lite export saves sits beside the .LAD.txt."""
+    translation = Translation(
+        artifacts=(Artifact(name="Conveyor.LAD.txt", language=Language.LD, text=""),),
+        diagnostics=DiagnosticSet(()),
+    )
+    assert default_rss_path(Path("out"), translation) == Path("out") / "Conveyor.RSS"

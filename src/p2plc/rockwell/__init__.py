@@ -1,0 +1,22 @@
+"""Optional Windows automation for RSLogix Micro Starter Lite and Emulate 500.
+
+The translation pipeline stays platform independent. This package is imported
+only by the GUI's two Rockwell buttons; pywinauto is imported inside the steps,
+so a machine without it can still translate and simulate.
+"""
+
+from __future__ import annotations
+
+from .emulate import open_in_emulate
+from .errors import EmulateError, RockwellError, StarterLiteError
+from .ladder import artifact_rungs
+from .starter_lite import export_project
+
+__all__ = [
+    "EmulateError",
+    "RockwellError",
+    "StarterLiteError",
+    "artifact_rungs",
+    "export_project",
+    "open_in_emulate",
+]
