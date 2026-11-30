@@ -1,0 +1,23 @@
+MicroLogix 1100 ladder for Program
+ASCII Edit Mode takes the text between SOR and EOR, one line per rung.
+The automation helper takes the whole SOR ... EOR line.
+The CSV section is the address/symbol database.
+
+ASCII Edit Mode (paste one line per rung):
+XIC I:0.0/0 TON T4:0 0.01 3 0
+XIC I:0.0/0 TOF T4:1 0.01 2 0
+XIC T4:0/DN OTE B3:0/0
+XIC T4:1/DN OTE B3:0/1
+
+Automation helper, InsertRungAsAscii (keep SOR/EOR):
+SOR XIC I:0.0/0 TON T4:0 0.01 3 0 EOR
+SOR XIC I:0.0/0 TOF T4:1 0.01 2 0 EOR
+SOR XIC T4:0/DN OTE B3:0/0 EOR
+SOR XIC T4:1/DN OTE B3:0/1 EOR
+
+Address,Symbol,Description
+I:0.0/0,start,
+B3:0/0,delayed,
+B3:0/1,held,
+T4:0,on_delay,
+T4:1,off_delay,

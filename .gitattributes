@@ -1,0 +1,35 @@
+# Normalise line endings in the repository; check out native per platform.
+* text=auto
+
+# Source and documentation
+*.py       text
+*.pyi      text
+*.md       text
+*.toml     text
+*.lock     text
+*.cfg      text
+*.ini      text
+*.yml      text
+*.yaml     text
+*.json     text
+*.xml      text
+*.xsd      text
+*.L5X      text
+*.gitignore text
+.gitattributes text
+
+# Binary — never normalise
+*.png      binary
+*.jpg      binary
+*.ico      binary
+*.exe      binary
+*.dll      binary
+*.RSS      binary
+
+# Golden artifacts are compared byte for byte, so they check out as LF everywhere.
+tests/golden/**/*.st text eol=lf
+tests/golden/**/*.L5X text eol=lf
+tests/targets/micrologix/expected/*.LAD.txt text eol=lf
+
+# The lock file is read by uv and compared across machines.
+uv.lock text eol=lf
