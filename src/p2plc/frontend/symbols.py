@@ -32,7 +32,14 @@ from ..ir.program import (
     TimerPreset,
 )
 from ..ir.types import FbInstanceType, IecType
-from .literal import int_constant, keyword_map, parse_time_literal, str_constant
+from .literal import (
+    int_constant,
+    keyword_map,
+    literal_constant,
+    literal_fits,
+    parse_time_literal,
+    str_constant,
+)
 from .loader import SpanFactory
 from .validator import decorator_name, is_docstring
 
@@ -374,8 +381,30 @@ def _initial_value(
     spans: SpanFactory,
     diags: list[Diagnostic],
 ) -> InitialValue | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, (bool, int, float, str)):
-        return node.value
+    """A literal initial value, checked against the type it initialises.
+
+    Both halves matter. The first refuses a value that is not a literal at all: a
+    PLC's initial values are fixed at download time. The second refuses a literal
+    the declared type cannot hold — `BOOL(initial=3)`, `INT(initial='x')`,
+    `TIME(initial=250.5)` and `INT(initial=40000)` are all type errors that used
+    to compile and then reach a generator as text no controller can accept. The
+    check uses `literal_fits`, the same rule the assignment path applies to a
+    literal, so a value accepted here is one the type can represent.
+    """
+    value = literal_constant(node)
+    if value is not None:
+        if not literal_fits(value, iec_type):
+            diags.append(
+                error(
+                    "E-TYP-041",
+                    f"{value!r} is not a valid initial value for a tag of type "
+                    f"{iec_type.name}",
+                    spans.span(node),
+                    "give a literal this type can hold, or drop the initial",
+                )
+            )
+            return None
+        return value
     diags.append(
         error(
             "E-TYP-041",

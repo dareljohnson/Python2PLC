@@ -14,6 +14,7 @@ from p2plc.cli.main import (
     app,
     format_diagnostic,
     format_fault,
+    parse_io_map,
     parse_value,
     resolve_path,
 )
@@ -418,6 +419,28 @@ def test_parse_value_rejects_a_time_from_the_command_line() -> None:
     assert found.diagnostics.errors[0].code == "E-IO-004"
 
 
+def test_parse_io_map_collects_channels_case_insensitively() -> None:
+    found = parse_io_map(["DI0=Local:1:I.Data.0", "do0=Local:1:O.Data.0"])
+    assert isinstance(found, Ok)
+    assert found.value == {
+        "DI0": "Local:1:I.Data.0",
+        "DO0": "Local:1:O.Data.0",
+    }
+
+
+@pytest.mark.parametrize("item", ["DI0", "X0=Local:1:I.Data.0", "DIx=a", "DI0="])
+def test_parse_io_map_rejects_a_pair_it_cannot_read(item: str) -> None:
+    found = parse_io_map([item])
+    assert isinstance(found, Err)
+    assert found.diagnostics.errors[0].code == "E-IO-007"
+
+
+def test_parse_io_map_rejects_a_channel_mapped_twice() -> None:
+    found = parse_io_map(["DI0=Local:1:I.Data.0", "DI0=Local:2:I.Data.0"])
+    assert isinstance(found, Err)
+    assert found.diagnostics.errors[0].code == "E-IO-007"
+
+
 def test_format_diagnostic_leads_with_the_place_then_the_code() -> None:
     diagnostic = Diagnostic(
         "E-TYP-001",
@@ -447,10 +470,10 @@ def test_format_fault_omits_a_span_it_does_not_have() -> None:
     assert format_fault(fault) == "E-RUN-002: math domain error (scan 0)"
 
 
-def test_the_app_exposes_the_three_commands() -> None:
+def test_the_app_exposes_its_commands() -> None:
     result = run("--help")
     assert result.exit_code == 0
-    for name in ("build", "inspect", "sim"):
+    for name in ("build", "inspect", "sim", "targets", "gui"):
         assert name in result.stdout
 
 
@@ -460,11 +483,11 @@ def test_a_missing_argument_is_a_usage_error_not_a_failure() -> None:
 
 # ── Targets, from cycle 2 ──
 #
-# The tests that pass `--target l5x` take `l5x_conveyor`, not the existing
-# `conveyor` fixture: that program declares `edge: R_TRIG = INSTANCE()`, and
-# `R_TRIG` is one of the five names §10 refuses by name (`E-CAP-003`), so a build
-# of it for `l5x` is an error — a test asserting on the document would be
-# asserting about a run that never wrote one.
+# The tests that pass `--target l5x` take `l5x_conveyor`, a minimal program with
+# no function blocks. The fuller `conveyor` fixture also builds now that RM003K
+# settles R_TRIG -> OSRI and CTU -> CTUD, but the minimal one keeps these tests
+# about the command, the artifact name and the registry rather than about a
+# target's instruction table.
 #
 # The program below is still named `Conveyor` in its `@plc_program`, and the
 # artifact is `conveyor.L5X` anyway: a project's name is the **file stem**, not

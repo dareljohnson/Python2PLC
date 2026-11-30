@@ -72,6 +72,18 @@ def test_languages_and_blocks() -> None:
     assert need.functions == frozenset()
 
 
+def test_members_are_recorded_as_uses() -> None:
+    """A block can be expressible while one of its members is not.
+
+    Recording the use is what lets `negotiate` say so by name instead of letting
+    the dialect raise inside a build the pack promised would work.
+    """
+    need = need_of()
+    assert [(use.block, use.member) for use in need.members] == [("TON", "Q")]
+    assert need.members[0].where == "Conveyor.run"
+    assert need.members[0].span is not None
+
+
 def test_a_type_is_required_by_its_element() -> None:
     need = need_of()
     assert IEC_DINT in need.types

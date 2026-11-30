@@ -29,3 +29,7 @@
 # Golden artifacts are compared byte for byte, so they check out as LF everywhere.
 tests/golden/**/*.st text eol=lf
 tests/golden/**/*.L5X text eol=lf
+tests/targets/micrologix/expected/*.LAD.txt text eol=lf
+
+# The lock file is read by uv and compared across machines.
+uv.lock text eol=lf

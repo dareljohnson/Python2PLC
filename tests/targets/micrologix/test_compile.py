@@ -1,0 +1,153 @@
+"""The IR-to-rung compiler: what it emits, and what it refuses by name."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from p2plc.build import BuildResult, build_target
+from p2plc.diagnostics import CompileResult, Err, Ok
+from p2plc.frontend.compiler import compile_source
+from p2plc.ir.program import Language
+
+EXPECTED = Path(__file__).parent / "expected"
+
+TIMERS = '''
+from p2plc import BOOL, TIME, TON, TOF, TIMER, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Timers")
+class Timers:
+    start: BOOL = INPUT(di=0)
+    delayed: BOOL = INTERNAL(initial=False)
+    held: BOOL = INTERNAL(initial=False)
+    on_delay: TON = TIMER(preset=TIME(ms=30))
+    off_delay: TOF = TIMER(preset=TIME(ms=20))
+
+    @routine(language=ST)
+    def run(self):
+        self.on_delay(IN=self.start)
+        self.off_delay(IN=self.start)
+        self.delayed = self.on_delay.Q
+        self.held = self.off_delay.Q
+'''
+
+CONVEYOR = '''
+from p2plc import (
+    BOOL, INT, CTU, R_TRIG, COUNTER, INSTANCE,
+    INPUT, OUTPUT, INTERNAL, plc_program, routine, ST,
+)
+
+
+@plc_program(name="Conveyor")
+class Conveyor:
+    start_btn: BOOL = INPUT(di=0)
+    stop_btn: BOOL = INPUT(di=1)
+    run_motor: BOOL = OUTPUT(do=0)
+    sealed: BOOL = INTERNAL(initial=False)
+    part_count: INT = INTERNAL(initial=0)
+    edge: R_TRIG = INSTANCE()
+    parts: CTU = COUNTER(preset=2)
+
+    @routine(language=ST)
+    def latch(self):
+        self.edge(CLK=self.start_btn)
+        self.sealed = (self.edge.Q | self.sealed) & self.stop_btn
+        self.run_motor = self.sealed
+        self.parts(CU=self.sealed)
+        self.part_count = self.parts.CV
+'''
+
+UNSUPPORTED = '''
+from p2plc import BOOL, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Branch")
+class Branch:
+    flag: BOOL = INTERNAL(initial=False)
+
+    @routine(language=ST)
+    def run(self):
+        if self.flag:
+            self.flag = False
+'''
+
+
+def build(source: str) -> CompileResult[BuildResult]:
+    compiled = compile_source(source, project_name="Program")
+    assert isinstance(compiled, Ok), compiled.diagnostics.items
+    return build_target(compiled.value, "ml1100")
+
+
+def test_timers_become_ton_and_tof_rungs_with_q_reads() -> None:
+    result = build(TIMERS)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert result.value.artifact.language is Language.LD
+    assert result.value.artifact.name == "Program.LAD.txt"
+    assert "SOR XIC I:0.0/0 TON T4:0 0.01 3 0 EOR" in text
+    assert "XIC I:0.0/0 TON T4:0 0.01 3 0" in text
+    assert "ASCII Edit Mode (paste one line per rung)" in text
+    assert "SOR XIC I:0.0/0 TOF T4:1 0.01 2 0 EOR" in text
+    assert "SOR XIC T4:0/DN OTE B3:0/0 EOR" in text
+    assert "SOR XIC T4:1/DN OTE B3:0/1 EOR" in text
+    assert "T4:0,on_delay" in text
+
+
+def test_a_counter_and_a_rising_edge_become_rungs() -> None:
+    result = build(CONVEYOR)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "ONS" in text
+    assert "SOR XIC B3:0/0 CTU C5:0 2 0 EOR" in text or "CTU C5:0 2 0" in text
+    assert "MOV C5:0.ACC N7:0" in text
+    assert "O:0.0/0" in text
+    assert "C5:0,parts" in text
+
+
+def test_an_if_is_refused_before_any_rung_exists() -> None:
+    result = build(UNSUPPORTED)
+    assert isinstance(result, Err)
+    assert any(d.code == "E-CAP-003" for d in result.diagnostics.errors)
+    assert any("if/elif" in d.message for d in result.diagnostics.errors)
+
+
+def test_an_unclaimed_block_is_refused_with_the_packs_reason() -> None:
+    source = CONVEYOR.replace("COUNTER, INSTANCE", "COUNTER, INSTANCE, CTD")
+    source = source.replace("parts: CTU = COUNTER(preset=2)", "parts: CTD = COUNTER(preset=2)")
+    source = source.replace("self.parts(CU=self.sealed)", "self.parts(CD=self.sealed)")
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("CTD" in d.message for d in result.diagnostics.errors)
+
+
+def test_reading_et_is_refused_by_member_name() -> None:
+    source = TIMERS.replace(
+        "self.delayed = self.on_delay.Q",
+        "self.elapsed = self.on_delay.ET",
+    ).replace(
+        "    delayed: BOOL = INTERNAL(initial=False)",
+        "    delayed: BOOL = INTERNAL(initial=False)\n    elapsed: TIME = INTERNAL(initial=0)",
+    )
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("TON.ET" in d.message for d in result.diagnostics.errors)
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [("timers", TIMERS), ("conveyor", CONVEYOR)],
+)
+def test_the_verified_listing_matches_its_golden(name: str, source: str) -> None:
+    """The text Starter Lite accepted is pinned byte for byte.
+
+    The goldens were approved after the listings were pasted into a new ML1100
+    project and Starter Lite's verification reported no errors. A change to the
+    header, a rung, or the symbol rows has to be approved deliberately.
+    """
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    golden = EXPECTED / f"{name}.LAD.txt"
+    with golden.open("r", encoding="utf-8", newline="") as stream:
+        assert result.value.artifact.text == stream.read()

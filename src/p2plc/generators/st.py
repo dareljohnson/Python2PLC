@@ -36,6 +36,7 @@ from ..ir.nodes import (
 )
 from ..ir.program import (
     CounterPreset,
+    InitialValue,
     Language,
     Pou,
     PouKind,
@@ -45,7 +46,7 @@ from ..ir.program import (
     TagKind,
     TimerPreset,
 )
-from ..ir.types import FbInstanceType, NumType
+from ..ir.types import FbInstanceType, NumType, TimeType
 from .base import Artifact
 from .dialect import IEC, Dialect, comment, format_time, literal
 
@@ -175,10 +176,11 @@ class _Emitter:
     def _declare(self, tag: Tag) -> str:
         """One declaration, plus the notes a declaration cannot hold.
 
-        A preset is not a declaration initialiser: it is a value written into the
-        instance's parameter on the first call, and every IEC vendor spells that
-        in configuration rather than in ST. It is carried as a comment so the
-        number is not lost between here and the L5X tag database.
+        A preset is not a declaration initialiser: it is written into the
+        instance's parameter before the call that uses it, which `_statement`
+        emits through the dialect's `prologue`. The declaration still carries the
+        same number as a comment, so a reader of the `VAR` block can see what the
+        instance is for without scrolling to its call.
         """
         line = f"    {tag.name} : {tag.type.name}"
         presets: list[str] = []
@@ -187,6 +189,12 @@ class _Emitter:
                 presets.append(f"PT := {format_time(ns)}")
             case CounterPreset(value=value):
                 presets.append(f"PV := {value}")
+            case int() as ns if isinstance(tag.type, TimeType):
+                # The IR holds a TIME as nanoseconds, and a bare integer is not a
+                # TIME literal: `t : TIME := 250000000;` declares a value no IEC
+                # parser reads as 250 ms. The initialiser goes through the same
+                # spelling the body's TIME literals use.
+                line += f" := {format_time(ns)}"
             case bool() | int() | float() | str() as value:
                 line += f" := {literal(value)}"
             case None:
@@ -223,8 +231,22 @@ class _Emitter:
                 ]
             case FbInvoke(instance=instance, fb_name=fb_name, args=args):
                 passed = tuple((name, self._expression(value)) for name, value in args)
-                call = self.dialect.invoke(fb_name, self._local(instance.path), passed)
-                return [f"{pad}{call};"]
+                local = self._local(instance.path)
+                lines: list[str] = []
+                initial = self._initial_of(instance.path)
+                # A call that supplies the preset itself overrides the declaration;
+                # emitting the declaration's value first would be a second
+                # assignment to the same input on the same scan, and the reader
+                # would have to know which one wins.
+                if isinstance(initial, TimerPreset) and any(name == "PT" for name, _ in args):
+                    initial = None
+                if isinstance(initial, CounterPreset) and any(name == "PV" for name, _ in args):
+                    initial = None
+                prologue = self.dialect.prologue(fb_name, local, initial)
+                if prologue is not None:
+                    lines.append(f"{pad}{prologue};")
+                lines.append(f"{pad}{self.dialect.invoke(fb_name, local, passed)};")
+                return lines
             case If(branches=branches, orelse=orelse):
                 return self._if(branches, orelse, depth)
             case For(var=var, start=start, stop=stop, step=step, body=body):
@@ -390,3 +412,15 @@ class _Emitter:
         prefix = f"{self.pou.name}."
         bare = path[len(prefix) :] if path.startswith(prefix) else path
         return self.dialect.name(bare)
+
+    def _initial_of(self, path: str) -> InitialValue | None:
+        """The initial value declared on the tag at ``path``, if there is one.
+
+        A preset lives on the declaration, not on the call, so a target that
+        writes it as part of the routine needs the declaration's value at the
+        call site. The lookup is by qualified path because that is what an
+        `FbInvoke` carries, and it is the one place the traversal reads a tag's
+        initial for a reason other than rendering its declaration.
+        """
+        tag = self.project.tag_index().get(path)
+        return tag.initial if tag is not None else None

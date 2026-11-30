@@ -24,7 +24,10 @@ find out.
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = REPO_ROOT / "src" / "p2plc"
@@ -66,6 +69,16 @@ def imported_modules(path: Path) -> list[tuple[str, str]]:
     ..generators.base import Artifact` — so a scan reading only `module` would see
     `generators.base`, which is neither the absolute name a rule is written in nor
     resolvable for a bare `from . import st`.
+
+    A ``from .. import targets`` names its module in the *alias*, not in `module`,
+    which is `None` there. Resolving only `module` would make that spelling
+    invisible — a hole this test's first version had, measured by adding exactly
+    that line to a throwaway package. When `module` is absent, each alias is
+    appended to the resolved package, so ``from .. import targets`` becomes
+    ``p2plc.targets`` and ``from . import st`` inside a target becomes
+    ``p2plc.targets.l5x.st``. A name imported from a named module keeps that
+    module's own resolution, because the interesting edge is the module, not the
+    name it exports.
     """
     name = module_name(path)
     package = name if path.name == "__init__.py" else name.rpartition(".")[0]
@@ -80,7 +93,11 @@ def imported_modules(path: Path) -> list[tuple[str, str]]:
                 resolved = ".".join([*base, node.module] if node.module else base)
             else:
                 resolved = node.module or ""
-            found.append((resolved, ast.unparse(node)))
+            spelling = ast.unparse(node)
+            if node.module is None:
+                found.extend((f"{resolved}.{alias.name}", spelling) for alias in node.names)
+            else:
+                found.append((resolved, spelling))
     return found
 
 
@@ -149,3 +166,43 @@ def test_a_target_module_imports_only_the_generators_protocols() -> None:
         f"a target imports a generators module that is not one of the two protocols "
         f"§4 allows {sorted(ALLOWED_EDGES)}: {forbidden}"
     )
+
+
+def test_a_submodule_named_only_in_an_alias_is_resolved(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The spelling the boundary guard used to miss, pinned directly.
+
+    ``from .. import targets`` puts the interesting name in the alias and leaves
+    `module` as `None`. A scan that resolves only `module` sees the importing
+    package and no edge, so adding that one line to `generators/base.py` would
+    cross the §4 boundary with every test green. The file is a temp path and the
+    package is supplied by monkeypatch because this test is about the resolver,
+    not about where the file sits.
+    """
+    probe = tmp_path / "probe.py"
+    probe.write_text("from .. import targets\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "module_name", lambda path: "p2plc.generators.probe")
+    assert imported_modules(probe) == [
+        ("p2plc.targets", "from .. import targets"),
+    ]
+    assert edges_into(probe, "p2plc.targets") == [
+        ("p2plc.targets", "from .. import targets"),
+    ]
+
+
+def test_a_named_module_import_is_resolved_through_its_package(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The spelling that was already covered, kept as the control.
+
+    If the alias fix above ever replaces `module` instead of extending it, this
+    assertion is what notices: the named submodule is `targets.l5x`, and
+    `writer` is a name inside it rather than a module to inspect.
+    """
+    probe = tmp_path / "probe.py"
+    probe.write_text("from ..targets.l5x import writer\n", encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "module_name", lambda path: "p2plc.generators.probe")
+    assert imported_modules(probe) == [
+        ("p2plc.targets.l5x", "from ..targets.l5x import writer"),
+    ]

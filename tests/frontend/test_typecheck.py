@@ -24,6 +24,7 @@ from p2plc.ir.types import (
     IEC_BOOL,
     IEC_DINT,
     IEC_INT,
+    IEC_LINT,
     IEC_LREAL,
     IEC_REAL,
     IEC_STRING,
@@ -110,6 +111,34 @@ def test_boolean_literal_is_bool() -> None:
 
 def test_integer_literal_is_int_not_dint() -> None:
     assert value("7").type is IEC_INT
+
+
+def test_a_large_integer_literal_takes_the_type_that_holds_it() -> None:
+    """A Python integer is unbounded; an IEC one is not.
+
+    Typing `40000` as a 16-bit `INT` makes the literal wider than its own type and
+    lets it be assigned to an `INT` tag, where the generator writes a number the
+    controller must either reject or wrap. The type follows the value instead.
+    """
+    assert value("40000").type is IEC_DINT
+    assert value("2147483648").type is IEC_LINT
+
+
+def test_an_integer_past_64_bits_is_not_a_literal() -> None:
+    assert code("9223372036854775808") == "E-TYP-050"
+
+
+def test_a_negated_literal_is_folded_and_typed_by_its_value() -> None:
+    """`-32768` is the one INT literal on the boundary.
+
+    Its magnitude, `32768`, is a DINT; its value is an INT. Folding the negation
+    into the literal is what keeps the declared type and the written number in
+    agreement.
+    """
+    node = value("-32768")
+    assert isinstance(node, Lit)
+    assert node.value == -32768
+    assert node.type is IEC_INT
 
 
 def test_float_literal_is_real() -> None:

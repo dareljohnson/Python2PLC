@@ -12,7 +12,7 @@ from __future__ import annotations
 import contextlib
 import os
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, NoReturn
 
@@ -163,6 +163,57 @@ def parse_value(text: str, iec: IecType, path: str) -> CompileResult[object]:
             )
         )
     )
+
+
+def parse_io_map(items: Sequence[str] | None) -> CompileResult[Mapping[str, str]]:
+    """``DI0=Local:1:I.Data.0`` pairs as a channel-to-address map.
+
+    A channel is one of the DSL's four logical bindings and a decimal channel
+    number; everything after ``=`` is the target's own address, which this command
+    deliberately does not parse. A duplicate key is refused rather than resolved:
+    the user named one channel twice, and picking one silently would hide the
+    other.
+    """
+    aliases: dict[str, str] = {}
+    for item in items or ():
+        key, separator, address = item.partition("=")
+        key = key.strip().upper()
+        address = address.strip()
+        valid = (
+            separator
+            and len(key) >= 3
+            and key[:2] in {"DI", "DO", "AI", "AO"}
+            and key[2:].isdigit()
+            and address
+        )
+        if not valid:
+            return Err(
+                DiagnosticSet(
+                    (
+                        error(
+                            "E-IO-007",
+                            f"{item!r} is not a channel mapping",
+                            None,
+                            "write --io-map DI0=Local:1:I.Data.0, or DO0=Local:1:O.Data.0",
+                        ),
+                    )
+                )
+            )
+        if key in aliases:
+            return Err(
+                DiagnosticSet(
+                    (
+                        error(
+                            "E-IO-007",
+                            f"channel {key} is mapped twice",
+                            None,
+                            "give each channel one address",
+                        ),
+                    )
+                )
+            )
+        aliases[key] = address
+    return Ok(aliases)
 
 
 def apply_assignment(store: TagStore, project: Project, spec: str) -> CompileResult[str]:
@@ -342,6 +393,17 @@ def build(
             help="The controller's processor type, recorded in the project. Requires --target.",
         ),
     ] = None,
+    io_map: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--io-map",
+            help=(
+                "Bind a logical I/O channel to its chassis address, for a target "
+                "that can carry an alias: DI0=Local:1:I.Data.0. Repeat for each "
+                "channel; unmentioned channels are emitted unbound with W-CAP-013."
+            ),
+        ),
+    ] = None,
     out: Annotated[
         Path, typer.Option("--out", "-o", help="Directory to write the artifacts into.")
     ] = Path("."),
@@ -361,6 +423,14 @@ def build(
         # let a user believe they had recorded a controller.
         raise typer.BadParameter("--processor needs --target: it names hardware for a vendor")
 
+    # `--io-map` is target syntax; refusing it on the IEC path is the same
+    # distinction, and better than silently dropping a map the user typed.
+    if io_map and target is None:
+        raise typer.BadParameter("--io-map needs --target: it names a controller's chassis")
+    parsed_io = parse_io_map(io_map)
+    if isinstance(parsed_io, Err):
+        refuse(parsed_io.diagnostics)
+
     compiled = compile_or_report(source)
     if compiled is None:
         raise typer.Exit(EXIT_USER_ERROR)
@@ -369,7 +439,7 @@ def build(
     require_a_pou(project, source)
 
     if target is not None:
-        _build_for_target(compiled, target, processor, out, force=force)
+        _build_for_target(compiled, target, processor, parsed_io.value, out, force=force)
         return
 
     report(compiled.diagnostics)
@@ -384,6 +454,7 @@ def _build_for_target(
     compiled: Compiled,
     target: str,
     processor: str | None,
+    io_aliases: Mapping[str, str],
     out: Path,
     *,
     force: bool,
@@ -399,7 +470,9 @@ def _build_for_target(
     the frontend's first would print each warning twice.
     """
     result = build_target(
-        compiled, target, facts=ControllerFacts(processor=processor or None)
+        compiled,
+        target,
+        facts=ControllerFacts(processor=processor or None, io_aliases=io_aliases or None),
     )
     if isinstance(result, Err):
         refuse(result.diagnostics)
@@ -472,6 +545,27 @@ def targets() -> None:
             typer.echo(f"  packs      {', '.join(sorted(capabilities.vendor_packs))}")
         refused = ", ".join(sorted(capabilities.refusals))
         typer.echo(f"  refuses    {refused}" if refused else "  refuses    nothing")
+
+
+@app.command()
+def gui() -> None:
+    """Open the editor window (requires the optional ``gui`` extra)."""
+    try:
+        from ..gui.app import run
+    except ImportError:
+        refuse(
+            DiagnosticSet(
+                (
+                    error(
+                        "E-IO-006",
+                        "the GUI needs Flet, which is not installed in this environment",
+                        None,
+                        "install it with: uv sync --extra gui",
+                    ),
+                )
+            )
+        )
+    run()
 
 
 @app.command()

@@ -11,10 +11,10 @@ import re
 
 import pytest
 
+from p2plc.dsl.stdlib import FB_PARAM_TYPES
 from p2plc.generators.dialect import format_time
 from p2plc.ir.needs import LiteralKind
-from p2plc.ir.types import TimeType
-from p2plc.targets.base import quantize
+from p2plc.ir.program import CounterPreset, TimerPreset
 from p2plc.targets.l5x.capabilities import CAPABILITIES, REFUSALS, identifier
 from p2plc.targets.l5x.dialect import (
     COMMENT,
@@ -29,12 +29,13 @@ from p2plc.targets.l5x.dialect import (
     Spelling,
     duration_ticks,
 )
+from p2plc.targets.l5x.writer import STRUCT_MEMBERS, STRUCT_TYPES
 
 
 def invocation_as_spelling(name: str) -> Spelling:
     """An invocation read as a `Spelling`, so the citation rule covers it too."""
     rule = INVOCATIONS[name]
-    return Spelling(f"{name}({', '.join(rule.operands)})", rule.source)
+    return Spelling(f"{name}->{rule.call_name}", rule.source)
 
 
 def duration_as_spelling() -> Spelling:
@@ -135,67 +136,43 @@ def test_members_are_namespaced_by_their_block() -> None:
             assert rule.text.strip(), (fb_name, name)
 
 
-def test_every_operand_is_fed_by_exactly_one_parameter() -> None:
-    """The manual's operand list is the call's shape; our parameters are what the
-    IR can supply. This is where the two are joined, and a row that does not join
-    is the enable question showing up as a test failure rather than a controller
-    that will not run."""
+def test_every_setting_names_a_member_its_structure_has() -> None:
+    """The IR's parameter names on the left, the manual's members on the right.
+
+    A setting that names a parameter the block does not take is a row the
+    frontend cannot reach; one that names a member the structure does not have is
+    a routine that will not compile. Both are failures here rather than in a
+    controller.
+    """
     for fb_name, rule in INVOCATIONS.items():
-        assert rule.operands, fb_name
-        assert len(set(rule.operands)) == len(rule.operands), f"{fb_name} repeats an operand"
-        for operand in rule.operands:
-            feeders = [name for name, feed in rule.feeds.items() if feed == operand]
-            assert len(feeders) == 1, f"{fb_name}'s {operand!r} is fed by {feeders}"
-        for name, feed in rule.feeds.items():
-            assert feed in rule.operands, f"{fb_name} feeds {name!r} to absent {feed!r}"
+        assert rule.call_name, fb_name
+        members = STRUCT_MEMBERS[STRUCT_TYPES[fb_name]]
+        assert rule.settings, fb_name
+        for parameter, member in rule.settings.items():
+            assert parameter in FB_PARAM_TYPES[fb_name], (fb_name, parameter)
+            assert member in members, (fb_name, parameter, member)
 
 
-def test_a_duration_and_a_preset_stand_or_fall_together() -> None:
-    """One question, not two: either a preset can be written, or every block that
-    takes one is refused. There is no third state — the alternative is a routine
-    body that reads `jam.PT := <something>` and means nothing.
+def test_a_preset_is_written_even_though_a_time_literal_is_not() -> None:
+    """The two halves are separate: no `T#…` literal, but a `PRE` count.
 
-    The first two implications are the state the pack is in. The next two are the
-    *safety* direction, and they are why this test is total: a preset block the
-    capabilities support — or a `TIME`-typed tag, the other way a duration reaches
-    a dialect — needs a spelling, because `time_literal` raises when `DURATION` is
-    `None` and that raise would leave `build_target` as a traceback rather than as
-    an `Err`. Both are vacuous today. The last line is the same statement for a
-    `TIME` *value*: while no duration can be spelled, the literal family is
-    refused in the same breath, so `negotiate`'s refusal of a routine's duration
-    literal is this entry seen from the literal side rather than a second
-    decision. It refuses the *literal*, and only the literal: a TIME tag is
-    retyped to a `DINT` count of milliseconds, which is a write rather than a
-    refusal. The reverse implication is deliberately not asserted: spelling a
-    duration while refusing every preset harms nothing, so this test must not
-    forbid it."""
-    if DURATION is None:
-        assert frozenset(REFUSALS) >= PRESET_BLOCKS
-    else:
-        assert frozenset(CAPABILITIES.blocks) >= PRESET_BLOCKS
-    if CAPABILITIES.blocks & PRESET_BLOCKS:
-        assert DURATION is not None
-    if TimeType() in CAPABILITIES.types:
-        assert DURATION is not None
-    assert (LiteralKind.TIME in CAPABILITIES.unspellable_literals) == (DURATION is None)
-
-
-def test_the_duration_unit_is_the_capability_time_base() -> None:
-    """One number read in two places: the count in the routine's text and the
-    count in the `PRE` member. Both come from `duration_ticks` on
-    `CAPABILITIES.time_base_ns`; `DURATION.unit_ns` is what the *spelling* claims
-    about its own number — so this is where the spelling's claim and the
-    controller's base are compared rather than assumed equal."""
-    if DURATION is not None:
-        assert DURATION.unit_ns == CAPABILITIES.time_base_ns
+    `DURATION` is `None` because neither manual evidences a TIME literal for this
+    target, so a TIME value in an expression is refused. A preset is a DINT count
+    in milliseconds (RM003K p.116) and is written by `prologue` before the call.
+    """
+    assert DURATION is None
+    assert LiteralKind.TIME in CAPABILITIES.unspellable_literals
+    assert CAPABILITIES.blocks & PRESET_BLOCKS
+    for block in PRESET_BLOCKS & CAPABILITIES.blocks:
+        assert LOGIX.prologue(block, "t", TimerPreset(ns=5_000_000_000)) == "t.PRE := 5000"
+    assert LOGIX.prologue("CTU", "c", CounterPreset(value=5)) == "c.PRE := 5"
 
 
 def test_duration_ticks_counts_on_the_time_base_in_every_world() -> None:
     """The one rounding rule, pinned to numbers a reader can check by hand.
 
-    This runs in every world on purpose: `duration_ticks` reads the capability
-    table and never `DURATION`, so a target that spells no duration — because it
-    refuses every block that takes a preset — still answers with a count.
+    `duration_ticks` reads the capability table and never `DURATION`, so a TIME
+    literal having no spelling does not stop a preset from counting.
     `quantize` rounds half away from zero, which is why 1_500_000 ns on this
     pack's 1 ms base is 2 ticks and -1_500_000 ns is -2.
     """
@@ -211,31 +188,54 @@ def test_duration_ticks_counts_on_the_time_base_in_every_world() -> None:
         assert duration_ticks(ns) == ticks, ns
 
 
-def test_a_duration_is_a_count_in_the_targets_unit() -> None:
-    if DURATION is None:
-        pytest.skip("no duration spelling: every preset block is refused")
-    assert LOGIX.time_literal(5_000_000_000) == DURATION.template.format(
-        ticks=5_000_000_000 // DURATION.unit_ns
+def test_a_preset_rounds_once_and_the_warning_agrees() -> None:
+    """`quantize` is the only rounding rule, and `prologue` applies it.
+
+    The alternative — flooring where the value is written — disagrees with
+    `W-CAP-011` for every duration in the upper half of a tick: on a 1 ms base the
+    warning announces 3_000_000 ns for a 2_500_000 ns preset, and a floor where
+    the value is written would put 2 in the document while the warning had said
+    3.
+    """
+    for ns in (0, 1, 999_999, 1_000_000, 1_400_000, 1_500_000, 2_500_000, 5_000_000_000):
+        assert LOGIX.prologue("TON", "jam", TimerPreset(ns=ns)) == (
+            f"jam.PRE := {duration_ticks(ns)}"
+        ), ns
+    assert LOGIX.prologue("TON", "jam", TimerPreset(ns=2_500_000)) == "jam.PRE := 3"
+
+
+def test_a_timer_call_sets_the_enable_and_then_invokes_tonr() -> None:
+    """RM003K p.119: the enable is a member assignment, the call takes the tag."""
+    assert LOGIX.invoke("TON", "jam", (("IN", "start"),)) == (
+        "jam.TimerEnable := start; TONR(jam)"
     )
 
 
-def test_a_duration_rounds_once_and_the_warning_agrees() -> None:
-    """`quantize` is the only rounding rule, and this is where the pack applies it.
+def test_a_counter_call_sets_its_inputs_and_invokes_ctud() -> None:
+    assert LOGIX.invoke("CTU", "c", (("CU", "x"), ("R", "y"))) == (
+        "c.CUEnable := x; c.Reset := y; CTUD(c)"
+    )
 
-    The alternative — flooring where the value is written — disagrees with
-    `W-CAP-011` for every duration in the upper half of a tick: on a 1 ms base
-    the warning announces 3_000_000 ns for a 2_500_000 ns preset, and a floor
-    where the value is written would put 2 ms in the document while the warning
-    had said 3 ms. The loop is the claim, and the explicit case under it is the
-    same claim spelled as a number a reader can check.
-    """
-    if DURATION is None:
-        pytest.skip("no duration spelling: every preset block is refused")
-    for ns in (0, 1, 999_999, 1_000_000, 1_400_000, 1_500_000, 2_500_000, 5_000_000_000):
-        assert LOGIX.time_literal(ns) == DURATION.template.format(
-            ticks=quantize(ns, CAPABILITIES.time_base_ns)
-        ), ns
-    assert LOGIX.time_literal(2_500_000) == DURATION.template.format(ticks=3)
+
+def test_an_edge_call_sets_the_input_bit_and_invokes_the_oneshot() -> None:
+    """RM003K pp.98, 101: OSRI/OSFI take InputBit and publish OutputBit."""
+    assert LOGIX.invoke("R_TRIG", "e", (("CLK", "pulse"),)) == (
+        "e.InputBit := pulse; OSRI(e)"
+    )
+    assert LOGIX.invoke("F_TRIG", "e", (("CLK", "pulse"),)) == (
+        "e.InputBit := pulse; OSFI(e)"
+    )
+
+
+def test_members_map_to_the_manuals_names() -> None:
+    """The behaviour rows: a done bit is `Q`, an accumulator is `CV`, a one-shot
+    output is `Q`. The units and the comparison outputs are not mapped."""
+    assert LOGIX.member("TON", "jam", "Q") == "jam.DN"
+    assert LOGIX.member("TOF", "jam", "Q") == "jam.DN"
+    assert LOGIX.member("CTU", "c", "Q") == "c.DN"
+    assert LOGIX.member("CTU", "c", "CV") == "c.ACC"
+    assert LOGIX.member("R_TRIG", "e", "Q") == "e.OutputBit"
+    assert LOGIX.member("F_TRIG", "e", "Q") == "e.OutputBit"
 
 
 def test_the_dialect_names_a_tag_exactly_as_the_target_does() -> None:

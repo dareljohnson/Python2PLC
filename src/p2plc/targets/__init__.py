@@ -17,6 +17,7 @@ from __future__ import annotations
 from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok, error
 from .base import Capabilities, ControllerFacts, IoModel, Target
 from .l5x import L5X
+from .micrologix import ML1100, ML1400
 
 TARGETS: dict[str, Target] = {}
 
@@ -53,6 +54,8 @@ def target_for(name: str) -> CompileResult[Target]:
 
 __all__ = [
     "L5X",
+    "ML1100",
+    "ML1400",
     "TARGETS",
     "Capabilities",
     "ControllerFacts",
@@ -67,3 +70,5 @@ __all__ = [
 # `register` exists, keeps the dependency one-way: a pack imports `base`, and
 # only the package imports the pack.
 register(L5X)
+register(ML1100)
+register(ML1400)

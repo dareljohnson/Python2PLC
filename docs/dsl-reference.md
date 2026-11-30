@@ -82,6 +82,14 @@ wider signed type, an unsigned into a wider unsigned type, and either into a
 real from 16 bits up. There is no `ARRAY` annotation in this dialect: a tag is
 a scalar or a function-block instance.
 
+An integer literal is typed by its value: `1` is an `INT`, `40000` is a `DINT`
+and `2147483648` is a `LINT`. A literal that does not fit the tag it is assigned
+to is a type error, and one past 64 bits is not an IEC integer at all.
+`initial=` is checked the same way, so `BOOL(initial=3)`, `INT(initial='x')` and
+`TIME(initial=250.5)` are diagnosed rather than emitted. For a `TIME`,
+`initial=` is a whole number of nanoseconds; the ST generator writes it as a
+`T#` duration literal.
+
 ## Blocks
 
 A function-block instance is a tag declared with a block type and constructed

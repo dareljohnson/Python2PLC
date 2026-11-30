@@ -1,0 +1,176 @@
+"""What the editor does, with no widget in sight.
+
+The window's job is to show the result; the translation itself is the same
+composition the command line runs. Keeping it here means a GUI test does not
+have to launch a window, and the two entry points cannot drift into two
+different compilers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..build import build_target
+from ..cli.main import write_artifact
+from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok
+from ..frontend.compiler import compile_source
+from ..generators import Artifact, emit_project
+from ..ir.program import Language
+from ..targets.base import ControllerFacts
+
+TARGET_IEC = "iec"
+TARGET_L5X = "l5x"
+TARGET_ML1100 = "ml1100"
+TARGET_ML1400 = "ml1400"
+
+# A complete program rather than a fragment: it is the README's quick start, and
+# every construct in it is one the L5X target now maps (R_TRIG -> OSRI, CTU ->
+# CTUD), so the first press of Translate produces a document in either mode.
+SAMPLE_PROGRAM = '''"""Start a motor, seal the start button in, and count the parts."""
+
+from p2plc import (
+    BOOL, INT, CTU, R_TRIG, COUNTER, INSTANCE,
+    INPUT, OUTPUT, INTERNAL, plc_program, routine, ST,
+)
+
+
+@plc_program(name="Conveyor", doc="Start, seal, count")
+class Conveyor:
+    start_btn: BOOL = INPUT(di=0, doc="Start pushbutton")
+    stop_btn: BOOL = INPUT(di=1, doc="Stop pushbutton, wired normally closed")
+    run_motor: BOOL = OUTPUT(do=0, doc="Motor contactor")
+    sealed: BOOL = INTERNAL(initial=False)
+    part_count: INT = INTERNAL(initial=0, doc="Parts seen")
+
+    edge: R_TRIG = INSTANCE()
+    parts: CTU = COUNTER(preset=5)
+
+    @routine(language=ST, doc="Seal the start button in, and count while running")
+    def latch(self):
+        self.edge(CLK=self.start_btn)
+        self.sealed = (self.edge.Q | self.sealed) & self.stop_btn
+        self.run_motor = self.sealed
+        self.parts(CU=self.sealed)
+        self.part_count = self.parts.CV
+'''
+
+
+@dataclass(frozen=True, slots=True)
+class Translation:
+    """The files a translation produced, and everything worth telling the user."""
+
+    artifacts: tuple[Artifact, ...]
+    diagnostics: DiagnosticSet
+
+    @property
+    def preview(self) -> str:
+        """The artifacts as one text, with a heading only when there are several.
+
+        A single file is shown exactly as it would be written, so it can be copied
+        out of the window; several files need their names or the boundary between
+        two POUs is invisible.
+        """
+        if len(self.artifacts) == 1:
+            return self.artifacts[0].text
+        return "\n\n".join(
+            f"===== {artifact.name} =====\n{artifact.text}" for artifact in self.artifacts
+        )
+
+
+def translate(
+    source: str,
+    *,
+    target: str = TARGET_IEC,
+    project_name: str = "Program",
+    processor: str | None = None,
+    io_aliases: Mapping[str, str] | None = None,
+) -> CompileResult[Translation]:
+    """Compile ``source`` and produce the artifact(s) for ``target``.
+
+    ``target`` is one of the window's two choices. An IEC build runs the same
+    generator the command line runs; an L5X build goes through `build_target`, so
+    capability negotiation decides — and can refuse — before any text exists.
+    ``io_aliases`` is the window's chassis map, the same fact `--io-map` carries on
+    the command line.
+    """
+    compiled = compile_source(source, path="editor.py", project_name=project_name)
+    if isinstance(compiled, Err):
+        return compiled
+
+    if target in (TARGET_L5X, TARGET_ML1100, TARGET_ML1400):
+        built = build_target(
+            compiled.value,
+            target,
+            facts=ControllerFacts(
+                processor=processor or None,
+                io_aliases=io_aliases or None,
+            ),
+        )
+        if isinstance(built, Err):
+            return built
+        return Ok(
+            Translation(
+                artifacts=(built.value.artifact,),
+                diagnostics=built.value.diagnostics,
+            )
+        )
+
+    if target != TARGET_IEC:
+        raise ValueError(f"unknown target {target!r}")
+
+    emitted = emit_project(compiled.value.project, Language.ST)
+    if isinstance(emitted, Err):
+        return emitted
+    return Ok(Translation(artifacts=emitted.value, diagnostics=compiled.value.diagnostics))
+
+
+def save(directory: Path, translation: Translation) -> CompileResult[tuple[Path, ...]]:
+    """Write every artifact into ``directory``, atomically, and return the paths.
+
+    The window writes through the same `write_artifact` the command line uses, so
+    a file saved from the GUI is byte-identical to the one `p2plc build` writes —
+    including the LF line endings and the temp-file-then-rename step.
+    """
+    written: list[Path] = []
+    for artifact in translation.artifacts:
+        result = write_artifact(directory / artifact.name, artifact)
+        if isinstance(result, Err):
+            return result
+        written.append(result.value)
+    return Ok(tuple(written))
+
+
+def diagnostics_text(translation: Translation) -> str:
+    """A one-line summary for the window's status bar."""
+    errors = len(translation.diagnostics.errors)
+    warnings = len(translation.diagnostics.warnings)
+    files = len(translation.artifacts)
+    parts = [f"{files} file{'s' if files != 1 else ''}"]
+    if errors:
+        parts.append(f"{errors} error{'s' if errors != 1 else ''}")
+    if warnings:
+        parts.append(f"{warnings} warning{'s' if warnings != 1 else ''}")
+    return ", ".join(parts)
+
+
+def first_error_message(diagnostics: DiagnosticSet) -> str:
+    """The first error's message, or a generic line when a set is somehow empty."""
+    if not diagnostics.errors:
+        return "translation failed"
+    return diagnostics.errors[0].message
+
+
+__all__: Sequence[str] = (
+    "SAMPLE_PROGRAM",
+    "TARGET_IEC",
+    "TARGET_L5X",
+    "TARGET_ML1100",
+    "TARGET_ML1400",
+    "Translation",
+    "diagnostics_text",
+    "first_error_message",
+    "save",
+    "translate",
+)

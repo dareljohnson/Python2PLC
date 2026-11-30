@@ -38,7 +38,6 @@ from ..ir.nodes import (
 from ..ir.program import Tag
 from ..ir.types import (
     IEC_BOOL,
-    IEC_INT,
     IEC_LREAL,
     IEC_REAL,
     IEC_STRING,
@@ -49,7 +48,7 @@ from ..ir.types import (
     StringType,
     common_type,
 )
-from .literal import parse_time_literal
+from .literal import integer_fits, integer_type, parse_time_literal
 from .loader import SpanFactory
 from .symbols import SymbolTable
 from .validator import decorator_name
@@ -106,8 +105,43 @@ _ARITH = frozenset({BinaryOp.ADD, BinaryOp.SUB, BinaryOp.MUL, BinaryOp.DIV, Bina
 
 
 def assignment_ok(value: Expr, target_type: IecType) -> bool:
-    """True when ``value`` may be assigned to a tag of ``target_type``."""
+    """True when ``value`` may be assigned to a tag of ``target_type``.
+
+    An integer literal is checked by its *value* rather than by the type the
+    expression path gave it, and that is the one place this differs from
+    ``common_type``. A literal is not a stored value with a width: ``1`` fits a
+    `SINT` as readily as an `INT`, and ``40000`` does not fit an `INT` at all, so
+    answering with `INT`'s widening rules would either refuse the first or accept
+    the second. Every other expression keeps the no-implicit-narrowing rule.
+    """
+    literal = _integer_literal(value)
+    if literal is not None and isinstance(target_type, NumType) and target_type.is_integer:
+        return integer_fits(literal, target_type)
     return common_type(value.type, target_type) == target_type
+
+
+def _integer_literal(value: Expr) -> int | None:
+    """The value of an integer-literal expression, or None for anything else.
+
+    The negation case is kept even though the elaborator folds a negated literal
+    today, because `assignment_ok` is a public rule and a hand-built IR is not
+    required to have gone through that fold.
+    """
+    if (
+        isinstance(value, Lit)
+        and isinstance(value.value, int)
+        and not isinstance(value.value, bool)
+    ):
+        return value.value
+    if (
+        isinstance(value, Unary)
+        and value.op is UnaryOp.NEG
+        and isinstance(value.operand, Lit)
+        and isinstance(value.operand.value, int)
+        and not isinstance(value.operand.value, bool)
+    ):
+        return -value.operand.value
+    return None
 
 
 def _dotted(node: ast.expr) -> str:
@@ -167,7 +201,16 @@ class Elaborator:
             case bool() as flag:
                 return Lit(flag, IEC_BOOL, span)
             case int() as number:
-                return Lit(number, IEC_INT, span)
+                iec_type = integer_type(number)
+                if iec_type is None:
+                    self._fail(
+                        "E-TYP-050",
+                        f"{number} is too large for any IEC integer type",
+                        node,
+                        "a controller integer holds at most 64 bits",
+                    )
+                    return None
+                return Lit(number, iec_type, span)
             case float() as number:
                 return Lit(number, IEC_REAL, span)
             case str() as text:
@@ -435,6 +478,27 @@ class Elaborator:
             )
             return None
         if isinstance(node.op, ast.USub):
+            if (
+                isinstance(operand, Lit)
+                and isinstance(operand.value, int)
+                and not isinstance(operand.value, bool)
+            ):
+                # A negated literal is still a literal, and folding it here is
+                # what gives `-32768` the type that holds it: the magnitude 32768
+                # is a DINT, while the value -32768 is an INT. Leaving it as a
+                # `Unary` would keep the magnitude's type and make the one valid
+                # INT literal on the boundary unusable.
+                value = -operand.value
+                iec_type = integer_type(value)
+                if iec_type is None:
+                    self._fail(
+                        "E-TYP-050",
+                        f"{value} is too large for any IEC integer type",
+                        node,
+                        "a controller integer holds at most 64 bits",
+                    )
+                    return None
+                return Lit(value, iec_type, span)
             if isinstance(operand.type, NumType):
                 return Unary(UnaryOp.NEG, operand, operand.type, span)
             self._fail(

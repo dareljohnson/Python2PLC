@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from ..diagnostics import DiagnosticSet
 from ..generators.base import Artifact
 from ..generators.dialect import Dialect
 from ..ir.needs import LiteralKind
@@ -80,12 +81,19 @@ def quantize(ns: int, base_ns: int) -> int:
 class ControllerFacts:
     """What only the user knows about the controller the file is for.
 
-    Deliberately one optional field rather than an options bag: a target that
-    needs nothing ignores it, and it exists because `ProcessorType` is a fact the
-    IR cannot derive and this project must not invent (§6).
+    Two facts, both of which the IR cannot derive and this project must not
+    invent: the processor type (§6) and the chassis address each logical I/O
+    channel lives at (§9). A target that needs neither ignores both.
+
+    ``io_aliases`` is keyed by the DSL's logical channel — ``"DI0"``, ``"DO0"``,
+    ``"AI0"``, ``"AO0"`` — and valued with the target's own address, for Logix a
+    module tag such as ``"Local:1:I.Data.0"``. When a channel is present the writer
+    emits an alias and the negotiation's ``W-CAP-013`` does not fire; when it is
+    absent the tag is a plain base tag and the warning says so.
     """
 
     processor: str | None = None
+    io_aliases: Mapping[str, str] | None = None
 
 
 class Target(Protocol):
@@ -106,6 +114,17 @@ class Target(Protocol):
         raised by `negotiate` (Task 7), which reads `requirement.names` and calls
         this — spec §10 says one pure function produces every target diagnostic,
         and a second producer is a second thing a caller can forget to run.
+        """
+        ...
+
+    def validate(self, project: Project) -> DiagnosticSet:
+        """Target-specific checks a capability table cannot express.
+
+        A capability table can say "no TON"; it cannot say "this routine's body
+        is a `for` loop, and ladder has no rung for it". A target that emits a
+        language with a different control-flow model uses this hook to refuse the
+        construct *before* `write`, keeping `write` total. Most targets return an
+        empty set.
         """
         ...
 

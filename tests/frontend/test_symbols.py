@@ -80,6 +80,62 @@ def test_class_tags_are_program_scoped() -> None:
     assert by_name["part_count"].initial == 0
 
 
+def test_an_initial_value_must_fit_the_declared_type() -> None:
+    """A literal that the type cannot hold is a type error, not a document.
+
+    Each of these used to compile `Ok` and reach a generator as text no
+    controller can accept: a BOOL declared `3`, an INT declared `'x'`, a TIME
+    declared `250.5`, and an INT declared `40000`. `E-TYP-041` is the
+    initial-value diagnostic; the value check lives beside the literal rule so
+    the same representability test serves an assignment.
+    """
+    for declaration in (
+        "a: INT = INTERNAL(initial='x')",
+        "a: BOOL = INTERNAL(initial=3)",
+        "a: TIME = INTERNAL(initial=250.5)",
+        "a: INT = INTERNAL(initial=40000)",
+        "a: UINT = INTERNAL(initial=-1)",
+    ):
+        assert failures(
+            '@plc_program(name="P")\n'
+            "class P:\n"
+            "    keep: BOOL = INTERNAL(initial=False)\n"
+            f"    {declaration}\n"
+            "\n"
+            "    @routine(language=ST)\n"
+            "    def run(self):\n"
+            "        self.keep = True\n"
+        ) == ["E-TYP-041"], declaration
+
+
+def test_an_initial_value_the_declared_type_can_hold_is_kept() -> None:
+    decls = collect(
+        """
+        @plc_program(name="P")
+        class P:
+            signed_value: INT = INTERNAL(initial=-32768)
+            big_value: DINT = INTERNAL(initial=40000)
+            tiny_value: SINT = INTERNAL(initial=-128)
+            positive_value: UINT = INTERNAL(initial=65535)
+            real_value: REAL = INTERNAL(initial=2)
+            text_value: STRING = INTERNAL(initial="hello")
+            delay_value: TIME = INTERNAL(initial=-1_000_000)
+
+            @routine(language=ST)
+            def run(self):
+                self.signed_value = 0
+        """
+    )
+    by_name = {tag.name: tag for tag in decls.pous[0].tags}
+    assert by_name["signed_value"].initial == -32768
+    assert by_name["big_value"].initial == 40000
+    assert by_name["tiny_value"].initial == -128
+    assert by_name["positive_value"].initial == 65535
+    assert by_name["real_value"].initial == 2
+    assert by_name["text_value"].initial == "hello"
+    assert by_name["delay_value"].initial == -1_000_000
+
+
 def test_timer_instance_records_its_preset_in_nanoseconds() -> None:
     (pou,) = collect().pous
     jam = next(t for t in pou.tags if t.name == "jam")

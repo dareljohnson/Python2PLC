@@ -90,18 +90,24 @@ def build_target(
             return chosen
         selected = chosen.value
 
-    problems = negotiate(requirement_of(compiled.project), selected)
-    if problems.has_errors():
-        return Err(compiled.diagnostics + problems)
+    selected_facts = facts if facts is not None else ControllerFacts()
+    aliased = frozenset(selected_facts.io_aliases or {})
+    # The target's own check first: a capability table can say "no TON", but only
+    # the target can say "this body is a loop and ladder has no rung for it".
+    checks = selected.validate(compiled.project)
+    problems = negotiate(requirement_of(compiled.project), selected, aliased=aliased)
+    diagnostics = checks + problems
+    if diagnostics.has_errors():
+        return Err(compiled.diagnostics + diagnostics)
 
     artifact = selected.write(
         compiled.project,
         routine_texts(compiled.project, selected),
-        facts if facts is not None else ControllerFacts(),
+        selected_facts,
     )
     return Ok(
         BuildResult(
             artifact=artifact,
-            diagnostics=compiled.diagnostics + problems,
+            diagnostics=compiled.diagnostics + diagnostics,
         )
     )

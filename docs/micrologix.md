@@ -1,0 +1,190 @@
+# MicroLogix 1100/1400 target
+
+The target is **MicroLogix 1100 and 1400**, programmed through RSLogix Micro. The
+two processors do not have the same tooling:
+
+- **MicroLogix 1100** is covered by the free **RSLogix Micro Starter Lite**
+  (MicroLogix 1000/1100, up to 40 I/O points; no activation required). Starter Lite
+  is a separate install from the paid full RSLogix Micro, and the copy-protection
+  error belongs to the full product when it is unlicensed, not to Starter Lite.
+- **MicroLogix 1400** is **not** supported by Starter Lite. It needs the paid
+  RSLogix Micro (FactoryTalk activation) or a licensed machine elsewhere.
+
+This note records the constraint that shapes the work, the routes to a controller
+file for each edition, and the order the pieces have to be built in.
+
+## The constraint: MicroLogix is ladder-only
+
+The IR and the existing generators emit Structured Text. The MicroLogix 1100/1400
+do not accept ST: the installed RSLogix Micro help has no Structured Text page,
+and the design spec's target table says `LD: yes, ST: no`. So a MicroLogix target
+cannot be a file writer over the existing ST text. It needs an **LD/net-view
+generator**: linearise the IR's expressions into rungs, allocate data-table
+addresses, and emit the controller's ladder.
+
+That generator is the roadmap's sub-project 3 (`ir/net.py` plus an LD generator).
+The MicroLogix target is sub-project 5 and depends on it. This is the honest
+sequence; skipping it would only rename the problem.
+
+## Two routes to a controller project
+
+### Starter Lite route (MicroLogix 1100)
+
+Starter Lite is free and is the only route available for the 1100 on this machine.
+It has no supported external automation interface in the free edition, so the
+target produces **text a person imports/pastes**:
+
+- a rung-ASCII listing, one rung per line, in the form the ASCII editor accepts
+  (`SOR … EOR`; the exact timer/counter forms are taken from Starter Lite's own
+  ASCII editor or the installed sample, not guessed);
+- an address/symbol CSV for the documentation database (address, symbol, description);
+- a short import/paste procedure for a new ML1100 project.
+
+That is a real translation, but it is deliberately not a one-click `.RSS`.
+
+### Full RSLogix Micro route (MicroLogix 1100 and 1400)
+
+The paid full edition exposes RSLogix Micro's COM automation interface; the
+*RSLogix Automation Interface Reference Manual* (LOGIX-RM001B-EN-P) documents the
+methods. Writing `.RSS` bytes directly is reverse engineering, which the EULA
+prohibits and this project does not do; the COM API is the supported route.
+
+```vbscript
+Set app = CreateObject("RSLogix500.Application")
+Set project = app.FileNew(processorType, True, False)
+Set ladder = project.ProgramFiles.Item(1)
+ladder.InsertRungAsAscii 1, "SOR XIC B3/0 OTE B3/1 EOR"
+project.SaveAs True, True, 0, "C:\path\Program.RSS"
+app.Quit
+```
+
+- `Application.FileNew(ProcessorType, IgnorePrompts, SaveChanges)`
+- `Application.GetProcessorTypes(TypesArray, DescArray)` — the installed version's
+  enum, which is newer than the 2002 manual's.
+- `LadderFile.InsertRungAsAscii(RungNumber, RungString)` — one or more rungs, each
+  wrapped in `SOR` … `EOR`.
+- `LogixProject.SaveAs(IgnorePrompts, AcceptDefaultActions, DBAction, PathName)`.
+
+The automation server launches from an elevated process; it does not make an
+unlicensed product usable. On this machine the installed **full RSLogix Micro
+English 8.30** has no activation (`ProVersion=False`, "copy protection cannot be
+found"), so every operation — including `GetProcessorTypes` and `FileOpen` of its
+own sample — is refused. That is a licensing fact about the full product, not
+about Starter Lite and not about elevation. A licensed full install, or a
+licensed machine elsewhere, is required for the `.RSS` route.
+
+### Evidence still needed
+
+- **Starter Lite (1100)**: the ASCII editor's exact timer/counter/branch forms.
+  These come from Starter Lite itself: open a new ML1100 project, enter a TON and
+  a CTU rung, select the rung, press `Ctrl-A` (or Edit → ASCII Edit Mode), and
+  copy the text. That is the syntax the generator must emit; it is not in the
+  free help.
+
+  **Captured and verified, 2026-11-29.** Starter Lite's empty-instruction palette
+  gave the operand orders
+
+  ```
+  TON ? 1.0 0 0        ' timer, time base, preset, accumulated
+  CTU ? 0 0            ' counter, preset, accumulated
+  ```
+
+  where `?` is the unresolved address. The generated timers listing was then
+  pasted into ASCII Edit Mode and **accepted with no rejections**:
+
+  ```
+  XIC I:0.0/0 TON T4:0 0.01 3 0
+  XIC I:0.0/0 TOF T4:1 0.01 2 0
+  XIC T4:0/DN OTE B3:0/0
+  XIC T4:1/DN OTE B3:0/1
+  ```
+
+  So the manual paste form has no `SOR`/`EOR` wrapper (those belong to the
+  automation API), the timer/counter done bit is `/DN`, and the 1100 accepts the
+  embedded `I:0.0/n` / `O:0.0/n` addresses. The conveyor's seven rungs were also
+  pasted into a new ML1100 project, including `ONS`, `CTU` and
+  `MOV C5:0.ACC N7:0`, and Starter Lite's **project verification reports no
+  errors**. That is syntax and project acceptance; runtime behaviour still needs
+  an Emulate run. The address/symbol CSV's import layout remains untested.
+
+- **Full product (1100/1400)**: a licensed install for the COM probe
+  (`tools/probe_rslogix_micro.cmd`) and for RSLogix Emulate 500.
+
+## Implemented so far
+
+`--target ml1100` and `--target ml1400` exist and write
+`<project>.LAD.txt`: a paste-ready rung section (no `SOR`/`EOR`), the same rungs
+wrapped for the automation API, and an `Address,Symbol,Description` section. The
+first slice covers
+
+- straight-line routines,
+- BOOL assignments with `&`, `|`, `~` and comparisons,
+- `TON`, `TOF`, `CTU` and `R_TRIG` calls,
+- `Q`, `CV` member reads (`T4:0/DN`, `C5:0/DN`, `C5:0.ACC`),
+- `I:0.0/n`, `O:0.0/n`, `B3`, `N7`, `T4`, `C5` address allocation.
+
+It refuses `If`, `For`, `Return`, arithmetic, `CTD`, `CTUD`, `F_TRIG`, `SR`,
+`RS` and all standard functions, by name. The corpus cases `timers` and
+`conveyor` produce listings; `counters`, `edges`, `control_flow`,
+`fault_divide` and `functions` refuse.
+
+**Acceptance so far:** both listings were pasted into Starter Lite's ASCII Edit
+Mode and the ML1100 project verified with no errors (2026-11-29). That covers the
+syntax, the addresses and the project structure, not runtime behaviour.
+
+The artifact is text for Starter Lite: the rungs are pasted through ASCII Edit
+Mode and the CSV rows go into the address/symbol database. It is not a `.RSS`
+yet; that needs the full edition's COM helper and a license.
+
+## Address and data-table plan
+
+| IR | MicroLogix |
+|---|---|
+| `INPUT(di=n)` | `I:0.0/n` |
+| `OUTPUT(do=n)` | `O:0.0/n` |
+| `INPUT(ai=n)` / `OUTPUT(ao=n)` | analog input/output word, model-dependent |
+| `BOOL` tag | `B3:<word>/<bit>` |
+| `INT` tag | `N7:<word>` |
+| `DINT` tag | `L9:<word>` where the processor has L files |
+| `REAL` tag | `F8:<word>` where the processor has F files |
+| `TIME` tag | `N7:<word>` in the target's time base, with `W-CAP-012` |
+| `TON`/`TOF` | `T4:<n>` |
+| `CTU`/`CTD`/`CTUD` | `C5:<n>` |
+| `STRING` tag | `ST` data file, if the target supports it |
+
+Timer presets are a 16-bit count at a per-timer base of 1.0 s or 0.01 s. The pack
+must choose a base, quantize the preset, warn on precision (`W-CAP-011`), and
+refuse a preset past the 16-bit limit (327.67 s at 0.01 s, 32767 s at 1.0 s).
+MicroLogix data tables are retentive by default; a non-retained tag needs a
+non-retentive data file or a first-scan clear, which is a target decision, not an
+IR one.
+
+## Milestones
+
+1. **Evidence**: Starter Lite's ASCII rung syntax for TON/TOF/CTU/CTD and branches
+   (from its ASCII editor); optionally the processor enum from a licensed full
+   product. The 1100 path does not require the full product.
+2. **Net view**: `ir/net.py` for the ladder-friendly subset — BOOL expressions and
+   assignments, FB calls, comparisons/arithmetic; `IF`/`ELSE` to branches; `FOR`
+   only when statically unrollable; everything else refused with a diagnostic.
+3. **LD generator**: SLC/MicroLogix rung ASCII, data-table allocation, symbol/CSV
+   export, I/O addressing. Acceptance: the corpus's straight-line cases
+   (`conveyor`, `timers`, `counters`, `edges`) produce rung listings; the
+   `If`/`For`/arithmetic-heavy cases either map or refuse by name.
+4. **MicroLogix 1100 target**: capability table (`LD` only, types, 1 s/0.01 s timer
+   bases, 16-bit preset limits, `DATA_TABLE` I/O), negotiation, and a `write` that
+   produces the rung listing and the symbol CSV for Starter Lite. This is the
+   first end-to-end deliverable and needs no paid license.
+5. **MicroLogix 1400 target**: the same generated rungs plus the COM helper that
+   creates the `.RSS`; requires a licensed full RSLogix Micro or a licensed
+   machine elsewhere.
+6. **Oracle**: open the generated `.RSS` in RSLogix Emulate 500, run scans, and
+   compare the tag values/traces with the soft-PLC simulator. Until that passes,
+   the target is unproven in the same way the L5X target is unproven without
+   Studio 5000.
+
+## What is not being done
+
+- No `.RSS` byte writer: undocumented, prohibited reverse engineering.
+- No CCW/Micro800 work here; that is a different target and a different format.
+- No claim that a generated `.RSS` is accepted until the Emulate check runs.

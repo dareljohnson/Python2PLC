@@ -69,6 +69,25 @@ each superseding one sentence of this document:
    the difference goes — the corpus holds no interior blank line, so nothing in the goldens exercises
    the empty-element half.
 
+8. **§4's opening sentence "Neither imports the other here" is false of the landed tree, and is
+   contradicted by its own next sentence.** `targets/base.py` and `targets/l5x/__init__.py` import
+   `generators/base.py` and `generators/dialect.py` — the two protocol modules §4 then names as the
+   one shared abstraction — so the packages do have a directed edge. The operative rule is §4's
+   second sentence ("`targets/` imports `generators/base.py` and `generators/dialect.py` only —
+   protocols, never `generators/st.py`"), and `tests/test_boundaries.py` asserts exactly that edge
+   set. §4 is left as written, per this section's practice of recording superseded sentences here
+   rather than rewriting the section under review.
+
+9. **The enable row is settled, not open, once 1756-RM003K is in hand.** The July 2008 *General
+   Instructions* manual (supplied 2026-11-29) prints the structured-text form of each instruction:
+   the enable is a member assignment before an unconditional call (`TONR_01.TimerEnable := …;
+   TONR(TONR_01);`, p.119; the counter and one-shot forms on pp.139 and 98). The pack therefore maps
+   `TON`→`TONR`, `TOF`→`TOFR`, `CTU`→`CTUD`, `R_TRIG`→`OSRI` and `F_TRIG`→`OSFI`, and the corpus's
+   `conveyor` and `timers` cases now produce documents. §8's "open" outcome was the correct one
+   without that manual; it is superseded here, and the refusals that remain (`ET`, `CTD`, `CTUD`,
+   `SR`, `RS`, the conversions and `MIN`/`MAX`/`LIMIT`/`SEL`) are listed in `docs/l5x-format-notes.md`
+   with the evidence that keeps them refused.
+
 ## 3. Acceptance: how we will know it is right
 
 The decision, taken deliberately and recorded here: **the manual, structural tests and the

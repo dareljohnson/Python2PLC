@@ -23,6 +23,7 @@ END_VAR
 edge(CLK := start_btn);
 sealed := (((edge.Q OR sealed) AND stop_btn) AND E_Stop_Healthy);
 run_motor := sealed;
+parts.PV := 2;
 parts(CU := sealed);
 part_count := parts.CV;
 

@@ -155,6 +155,22 @@ def test_e_cap_003_for_a_block_the_pack_refuses_without_a_reason() -> None:
     assert diagnostics.errors[0].help is not None
 
 
+def test_e_cap_003_for_a_member_the_pack_refuses() -> None:
+    """The block is expressible; one member of it is not.
+
+    `NEED` reads `jam.Q`, so refusing `TON.Q` in the pack's own table has to
+    become a diagnostic before the dialect is reached — otherwise `member` raises
+    on a program `negotiate` had already approved, and `build_target` hands the
+    caller a traceback rather than an `Err`.
+    """
+    target = a_target(refusals={"TON.Q": "no done bit with this spelling"})
+    diagnostics = negotiate(NEED, target)
+    assert [d.code for d in diagnostics.errors] == ["E-CAP-003"]
+    assert "TON.Q" in diagnostics.errors[0].message
+    assert diagnostics.errors[0].help == "no done bit with this spelling"
+    assert diagnostics.errors[0].span is not None
+
+
 def test_e_cap_003_for_a_type_with_no_counterpart() -> None:
     """One type removed from a target that covers every other one, so the row is
     the only thing that can fire — `NEED.types` holds three entries, and the two
@@ -427,6 +443,22 @@ def test_w_cap_013_for_every_io_bound_tag() -> None:
     assert [d.code for d in diagnostics.warnings] == ["W-CAP-013"] * len(NEED.io_tags)
     assert diagnostics.warnings[0].span is not None
     assert len(NEED.io_tags) > 0
+
+
+def test_w_cap_013_is_silent_for_a_mapped_channel() -> None:
+    """A channel the user has given a chassis address is not emitted unbound.
+
+    The map is keyed the way the DSL names the channel (`DI0`, `DO0`); only the
+    mapped one loses its warning, so this cannot pass by silencing the whole row.
+    """
+    channels = [
+        f"{tag.io.kind.value}{tag.io.channel}"
+        for tag in NEED.io_tags
+        if tag.io is not None
+    ]
+    assert len(channels) >= 2
+    diagnostics = negotiate(NEED, a_tag_based_target(), aliased=frozenset({channels[0]}))
+    assert [d.code for d in diagnostics.warnings] == ["W-CAP-013"] * (len(channels) - 1)
 
 
 def test_w_cap_014_when_a_name_was_sanitized() -> None:

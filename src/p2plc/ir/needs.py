@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .nodes import Call, FbInvoke, Lit, Ref, SourceSpan, Stmt, TimeLit, walk
+from .nodes import Call, FbInvoke, Lit, Member, Ref, SourceSpan, Stmt, TimeLit, walk
 from .program import (
     CounterPreset,
     InitialValue,
@@ -49,6 +49,23 @@ class LiteralKind(StrEnum):
     REAL = "REAL"
     STRING = "STRING"
     TIME = "TIME"
+
+
+@dataclass(frozen=True, slots=True)
+class MemberUse:
+    """One read of a block's member, e.g. ``jam.Q`` or ``c.CV``.
+
+    A block can be expressible while one of its members is not: Logix has a
+    done bit where IEC has ``Q``, but no member for a timer's elapsed time in the
+    unit our IR carries. Recording the use lets `negotiate` refuse that member by
+    name instead of letting the dialect raise on a program the pack promised to
+    build.
+    """
+
+    block: str
+    member: str
+    where: str
+    span: SourceSpan | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +118,7 @@ class Requirement:
     types: frozenset[IecType]
     blocks: frozenset[str]
     functions: frozenset[str]
+    members: tuple[MemberUse, ...]
     time_uses: tuple[TimeUse, ...]
     literals: tuple[LiteralUse, ...]
     io_tags: tuple[Tag, ...]
@@ -138,6 +156,7 @@ def requirement_of(project: Project) -> Requirement:
     types: set[IecType] = set()
     blocks: set[str] = set()
     functions: set[str] = set()
+    members: list[MemberUse] = []
     time_uses: list[TimeUse] = []
     literals: list[LiteralUse] = []
     io_tags: list[Tag] = []
@@ -168,7 +187,7 @@ def requirement_of(project: Project) -> Requirement:
                 texts.append(Text(routine.doc, f"{pou.name}.{routine.name}", routine.span))
             _take_body(
                 routine.body, f"{pou.name}.{routine.name}", types, blocks, functions,
-                time_uses, literals,
+                members, time_uses, literals,
             )
 
     # A declared FB instance is a block the program needs even before it is called:
@@ -182,6 +201,7 @@ def requirement_of(project: Project) -> Requirement:
         types=frozenset(types),
         blocks=frozenset(blocks),
         functions=frozenset(functions),
+        members=tuple(members),
         time_uses=tuple(time_uses),
         literals=tuple(literals),
         io_tags=tuple(io_tags),
@@ -198,6 +218,7 @@ def _take_body(
     types: set[IecType],
     blocks: set[str],
     functions: set[str],
+    members: list[MemberUse],
     time_uses: list[TimeUse],
     literals: list[LiteralUse],
 ) -> None:
@@ -208,6 +229,8 @@ def _take_body(
                 blocks.add(fb_name)
             case Call(func=func):
                 functions.add(func)
+            case Member(base=Ref(type=FbInstanceType(fb_name=fb_name)), name=name, span=span):
+                members.append(MemberUse(fb_name, name, where, span))
             case TimeLit(ns=ns, span=span):
                 time_uses.append(TimeUse(ns, TimeUseKind.LITERAL, where, span))
                 literals.append(LiteralUse(LiteralKind.TIME, where, span))

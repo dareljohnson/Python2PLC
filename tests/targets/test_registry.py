@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 
-from p2plc.diagnostics import Err, Ok
+from p2plc.diagnostics import DiagnosticSet, Err, Ok
 from p2plc.generators.base import Artifact
 from p2plc.generators.dialect import IEC, Dialect
 from p2plc.ir.program import Language, Project
@@ -38,6 +38,9 @@ class Stub:
 
     def identifier(self, raw: str) -> str:
         return raw
+
+    def validate(self, project: Project) -> DiagnosticSet:
+        return DiagnosticSet()
 
     def write(
         self,

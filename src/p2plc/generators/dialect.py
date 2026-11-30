@@ -18,6 +18,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
+from ..ir.program import CounterPreset, InitialValue, TimerPreset
+
 # Time units, largest first, so an IEC TIME literal decomposes by division.
 UNITS: tuple[tuple[str, int], ...] = (
     ("d", 86_400_000_000_000),
@@ -121,6 +123,20 @@ class Dialect(Protocol):
         """A call of one FB instance: each argument's name, and its rendered value."""
         ...
 
+    def prologue(
+        self, fb_name: str, instance: str, initial: InitialValue | None
+    ) -> str | None:
+        """A statement to emit before a call, or ``None`` when the target needs none.
+
+        A declaration's preset is not always a call operand. IEC carries it in
+        the instance's declaration; Logix's function-block instructions take the
+        preset as a *member* assigned before the instruction runs. This is the
+        one place the traversal asks a target where the declaration's value goes,
+        so neither the declaration renderer nor the call renderer has to know a
+        target's shape.
+        """
+        ...
+
     def member(self, fb_name: str, instance: str, member: str) -> str:
         """A read of one member of an FB instance."""
         ...
@@ -158,6 +174,25 @@ class IecDialect:
     def invoke(self, fb_name: str, instance: str, args: Sequence[tuple[str, str]]) -> str:
         passed = ", ".join(f"{name} := {value}" for name, value in args)
         return f"{instance}({passed})"
+
+    def prologue(
+        self, fb_name: str, instance: str, initial: InitialValue | None
+    ) -> str | None:
+        """The declaration's preset, assigned before the call that uses it.
+
+        IEC keeps an FB instance's inputs between scans, but a preset declared on
+        the tag is not a declaration initialiser: `PT` and `PV` have to be set
+        somewhere or the instance runs on zero. The declaration's comment records
+        the value for a reader; this assignment is what makes the emitted program
+        do what the Python program does.
+        """
+        match initial:
+            case TimerPreset(ns=ns) if fb_name in ("TON", "TOF", "TP"):
+                return f"{instance}.PT := {format_time(ns)}"
+            case CounterPreset(value=value) if fb_name in ("CTU", "CTD", "CTUD"):
+                return f"{instance}.PV := {value}"
+            case _:
+                return None
 
     def member(self, fb_name: str, instance: str, member: str) -> str:
         return f"{instance}.{member}"

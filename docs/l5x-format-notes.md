@@ -139,10 +139,10 @@ used; here they do not differ.
 | Divergence | IEC 61131-3 | Logix | Source | State |
 |---|---|---|---|---|
 | FB invocation | `jam(IN:=x, PT:=t)` | positional: `instruction();`, `instruction(operand);`, `instruction(operand1, operand2, operand3);`. There is no `name := value` argument form for a built-in instruction, and `TON(timer,preset,accum);` is the timer's operand list | PM007 p.9 (the "Instruction" row of the components table, and the three statement forms), p.10; RM014D p.221 | **settled** |
-| FB enable | the `IN` operand | **not established.** PM007 p.19 says *that* an ST instruction runs every scan "as if EnableIn is always set" and p.20 shows *how* to condition one; no source in hand says what a timer's enable is, or that a skipped `TON` resets a timer the way IEC's `IN := FALSE` does | PM007 pp.19–20 for the mechanism only; the deciding manual is 1756-RM003, not held here | **open** |
-| FB member assigned | `jam.IN := x` | `instance.Member := x`, the member named by the instruction's own operand names — not IEC's `IN`/`Q` | PM007 p.20 (`osri_1.InputBit := tag_xic;` then `OSRI(osri_1);` then `IF(osri_1.OutputBit)THEN`); member names per RM014D p.253 (`VisiblePins:="InputBit,OutputBit"`) | **settled** |
-| Timer members | `jam.Q`, `jam.ET` | the documented `TIMER` members are `PRE`, `ACC`, `EN`, `TT`, `DN` — there is no `Q` and no `ET`. No sentence anywhere says `DN` is what IEC's `Q` means, and none says what unit `ACC` counts in (it is a `DINT`) | RM014D pp.44–46 | **open** |
-| Counter members | `c.Q`, `c.CV` | not documented at all — `COUNTER` is named only as an example of a "non-bit member" datatype, and no member list, decorated example or L5K form for it appears in the manual | RM014D p.73 (the only substantive mention) | **open** |
+| FB enable | the `IN` operand | **settled for the mapped blocks.** The structured-text instruction takes the structure tag alone; the enable is a *member assigned before the call*: `TONR_01.TimerEnable := limit_switch1; TONR(TONR_01);` (p.119), `CTUD_01.CUEnable := limit_switch1; CTUD(CTUD_01);` (p.139), `OSRI_01.InputBit := limit_switch1; OSRI(OSRI_01);` (p.98). A cleared `TimerEnable`/`InputBit` is the not-enabled state; the TONR description calls it a non-retentive timer that "accumulates time when TimerEnable is set" (p.116) | **1756-RM003K**, pp.96–139; supersedes the earlier open verdict, which was taken without RM003 in hand | **settled** for TON→TONR, TOF→TOFR, CTU→CTUD, R_TRIG→OSRI, F_TRIG→OSFI |
+| FB member assigned | `jam.IN := x` | `instance.Member := x`, the member named by the instruction's own operand names — not IEC's `IN`/`Q` | PM007 p.20 (`osri_1.InputBit := tag_xic;` then `OSRI(osri_1);` then `IF(osri_1.OutputBit)THEN`); RM003K p.119 and p.139 for the timer and counter form | **settled** |
+| Timer members | `jam.Q`, `jam.ET` | the `FBD_TIMER` members are `EnableIn`, `TimerEnable`, `PRE`, `Reset` (inputs) and `EnableOut`, `ACC`, `EN`, `TT`, `DN` (outputs). `DN` is the done bit "set when .ACC ≥ .PRE" (p.104), which is what `Q` means; `ACC` is a `DINT` in milliseconds, not the IEC `TIME` our `ET` carries (p.104) | RM003K p.104, pp.116–117, pp.42–46 of RM014D for the decorated `TIMER` | **settled for `Q`→`DN` and `PRE`; `ET` remains open** |
+| Counter members | `c.Q`, `c.CV` | the `FBD_COUNTER` members are `EnableIn`, `CUEnable`, `CDEnable`, `PRE`, `Reset` (inputs) and `EnableOut`, `ACC`, `CU`, `CD`, `DN`, `OV`, `UN` (outputs). `ACC` is the accumulated count and `DN` is set when it reaches `PRE`, so `CV`→`ACC` and `Q`→`DN`. `QU`/`QD` are comparisons in IEC but `CU`/`CD` are "count enabled" pins here, so they do not map | RM003K pp.136–137 | **settled for `CV`→`ACC` and `Q`→`DN`; `QU`/`QD` remain open** |
 | TIME literal | `T#5s` | no TIME literal is documented. The literal sections cover character strings and integer suffixes only; the manual's own word for a timer's preset value is "a structured text expression … in milliseconds", and that sentence is about SFC step and action timers, not the `TIMER` structure | PM007 pp.12–14 (literal sections); RM014D pp.262–263 (the step's `Preset`/`LimitHigh`/`LimitLow` rows and the `PresetUsesExpression` attribute), 264–265 (the same clause restated on the `Preset`, `LimitHigh` and `LimitLow` component pages), 267 (the action's `PresetUsesExpression`, "a structured text expression" without the unit) | **open** |
 | BOOL literal | `TRUE` / `FALSE` | `1` / `0` | PM007 p.14 ("an expression that produces the BOOL value of 1 (true) or 0 (false)"), p.16 ("True → 1", "False → 0"); RM014D p.298 ST table (`data_bit:=1;`, `data_bit:=0;`) | **settled** |
 | Conversion function | `TO_INT(x)` | **no conversion function is documented.** PM007's function table is arithmetic only | PM007 p.15 (ABS, ACOS, ASIN, ATAN, COS, DEG, LN, LOG, RAD, SIN, SQRT, TAN, TRUNC); `TO_INT`, `INT(` and `REAL(` are 0 despaced occurrences and the word "convert" does not occur in PM007 at all | **open** |
@@ -182,7 +182,13 @@ used; here they do not differ.
   the string "timer" in it are "the watchdog timer for the task" (pp.26, 28, 31). **PM007 cannot answer
   the instruction-level questions at all**; that is a measurement, not an assumption.
 
-### The enable question: open, and why it is not "expressible with a condition"
+### The enable question before RM003K: why the verdict was open
+
+**This subsection records the reasoning that stood before 1756-RM003K was in
+hand; the next subsection supersedes it.** It is kept because the distinction it
+draws — a conditioned statement is not the instruction's own enable — is still
+true and is why the pack assigns a member rather than wrapping the call in an
+`IF`.
 
 The plan asks for one of three verdicts on `jam(IN=x, PT=t)` against `TON(timer,preset,accum)`. The
 verdict is **open**, and the reason is worth recording precisely, because the near-miss argument is
@@ -222,30 +228,111 @@ answers, and RM014D's operands (`timer`, `preset`, `accum`) contain no enable to
 Per the ruling for this cycle, an open verdict is a correct outcome and is not to be papered over: a
 document whose XML is right and whose routine silently mis-times is worse than a refusal that says so.
 
+### The enable question: settled by 1756-RM003K
+
+The manual that answers it is **1756-RM003K-EN-P, July 2008**, *Logix5000
+Controllers General Instructions* (the copy supplied 2026-11-29). It is older than
+RM014D (September 2025) and must not be treated as the current edition; the
+instruction forms below are what it prints, and a newer edition could differ.
+Its Chapter 3 is the timer and counter chapter, and each instruction's
+"Operands" block gives a concrete structured-text line:
+
+- **TONR** (the ST form of TON; p.104 names TON's ST form as TONR, p.116 is TONR):
+
+  ```
+  TONR_01.Preset := 500;
+  TONR_01.Reset := reset;
+  TONR_O1.TimerEnable := limit_switch1;
+  TONR(TONR_01);
+  timer_state := TONR_01.DN;
+  ```
+
+  (p.119; the extract's `TONR_O1` is a digit/letter confusion in the text layer,
+  not a second name.) The inputs are `EnableIn`, `TimerEnable`, `PRE`, `Reset`;
+  the outputs are `EnableOut`, `ACC`, `EN`, `TT`, `DN` (pp.116–117).
+
+- **TOFR** (the ST form of TOF; p.108 → p.120): the same shape, with
+  `TOFR_01.TimerEnable := limit_switch1; TOFR(TOFR_01);` and `DN` read afterwards
+  (p.123).
+
+- **CTUD** (the ST form of CTU; p.128 → p.136):
+
+  ```
+  CTUD_01.Preset := 500;
+  CTUD_01.Reset := Restart;
+  CTUD_O1.CUEnable := limit_switch1;
+  CTUD(CTUD_01);
+  counter_state := CTUD_01.DN;
+  ```
+
+  (p.139). The inputs are `EnableIn`, `CUEnable`, `CDEnable`, `PRE`, `Reset`; the
+  outputs are `EnableOut`, `ACC`, `CU`, `CD`, `DN`, `OV`, `UN` (pp.136–137).
+
+- **OSRI** (the ST form of OSR; p.91 → p.96) and **OSFI** (p.94 → p.99):
+
+  ```
+  OSRI_01.InputBit := limit_switch1;
+  OSRI(OSRI_01);
+  State := OSRI_01.OutputBit;
+  ```
+
+  (p.98; OSFI is the same with `OSFI`/`OSFI_01`, p.101). The inputs are
+  `EnableIn` and `InputBit`; the outputs are `EnableOut` and `OutputBit`
+  (pp.96–97).
+
+**What this settles, and what it does not.** The enable is a member assignment
+and the instruction is called unconditionally with the structure tag; a cleared
+`TimerEnable`/`InputBit` is the disabled state. That is the mapping the pack uses
+for `TON`→`TONR`, `TOF`→`TOFR`, `CTU`→`CTUD`, `R_TRIG`→`OSRI` and `F_TRIG`→`OSFI`.
+It does **not** settle:
+
+- **`ET`.** The timer's `ACC` is a `DINT` in milliseconds; our `ET` is an IEC
+  `TIME`. The pack maps `Q` (`DN`) and leaves `ET` refused.
+- **`CTD` and `CTUD`.** The only ST form is `CTUD`, which has no `LD` load and
+  whose outputs are `CU`/`CD` (count enabled), not IEC's `QU`/`QD` (comparisons).
+  Both are refused, and so are `QU`/`QD` and `CV` on a CTUD.
+- **The preset's member spelling.** The input-parameter table calls it `PRE`
+  (p.116, p.136), while the examples write `.Preset` (p.119, p.139). The pack
+  follows the table and records the conflict here: if a controller rejects
+  `.PRE`, this is the one row to change. The same value is written in the tag's
+  `<Data>` as `PRE`, so the two cannot state different numbers.
+- **The L5X data form of an `FBD_TIMER`/`FBD_COUNTER`/`FBD_ONESHOT` tag.** The
+  manuals in hand document the `<Data>` structure form for a `TIMER` (RM014D
+  pp.42–46), not for an FBD instruction's `FBD_*` structure. The pack writes the
+  same generic `<Structure DataType="FBD_TIMER">` with a single `PRE` member; this
+  is the cycle's largest unverified assumption and is recorded in "What is still
+  open".
+- **SR and RS.** Neither manual has either bistable, so both stay refused.
+- **The conversion and standard-function spellings.** RM003K documents
+  instructions, not `TO_INT`-style conversion functions, and its `LIM`/`SEL` rows
+  are ladder/FBD instructions rather than ST expressions. They stay refused.
+
 ### What the open rows force the pack to refuse (Task 8)
 
 By name, in the pack's `refusals` table:
 
-- **Instructions:** `TON`, `TOF`, `TONR`, `CTU`, `CTD`, `CTUD`. Our IR's instances are `TON`, `TOF`,
-  `TP`, `CTU`, `CTD`, `CTUD` (`src/p2plc/dsl/stdlib.py`, `FB_PARAMS`), so two notes: `TONR` is not an
-  instance our IR can build, but RM014D p.299 documents `TONR(TONR_tag)` and its enable is equally
-  unsettled, so it is named as the ruling requires; and **`TP` is in our IR and is affected by exactly
-  the same question**, and has no Logix instruction at all (`TP(` has no real occurrence in RM014D — the
-  three despaced hits are inside `MCTP(` and `SRTP(`). `TP` is not in the ruling's named list and is
-  flagged here so the controller can add it.
-- **Members:** `jam.Q` and `jam.ET` (timer), `c.Q` and `c.CV` (counter), `ctud.QU`, `ctud.QD` and
-  `ctud.CV`. Note especially that `.ACC` is a `DINT` whose unit no source states while our `ET` is an
-  IEC `TIME`: mapping them without a documented unit would change a value's unit silently.
-- **Literals and values:** `T#…` TIME literals (`T#5s`, `T#1s500ms`).
+- **Instructions:** `TP`, `CTD`, `CTUD`, `SR`, `RS`. Our IR's instances are
+  `TON`, `TOF`, `TP`, `CTU`, `CTD`, `CTUD` (`src/p2plc/dsl/stdlib.py`,
+  `FB_PARAMS`); RM003K maps TON, TOF and CTU to TONR, TOFR and CTUD, and the pack's
+  `INVOCATIONS` does the same. **`TP` has no Logix instruction at all** (`TP(` has
+  no real occurrence in RM014D — the three despaced hits are inside `MCTP(` and
+  `SRTP(` — and RM003K's timer chapter has TON, TOF, RTO, TONR, TOFR and RTOR but
+  no TP). **CTD and CTUD** are refused because the only ST form is CTUD, whose
+  missing `LD` and `CU`/`CD` outputs are not IEC's `LD`/`QU`/`QD`. `R_TRIG` and
+  `F_TRIG` are no longer refused: RM003K pp.96–101 map them to OSRI/OSFI.
+- **Members:** `ET` on both timer blocks, `Q`/`CV` on CTD, and `ctud.QU`,
+  `ctud.QD` and `ctud.CV`. `Q` and `CV` on the mapped blocks are spelled `DN` and
+  `ACC`; `ET` remains refused because `.ACC` is a `DINT` in milliseconds while our
+  `ET` is an IEC `TIME`, and `QU`/`QD` are comparisons where the FBD_COUNTER's
+  `CU`/`CD` are "count enabled" pins.
+- **Literals and values:** `T#…` TIME literals (`T#5s`, `T#1s500ms`). A timer
+  *preset* is not this: it is a `DINT` count, written as `PRE` before the call.
 - **Conversions:** `TO_INT`, `TO_DINT`, `TO_LINT`, `TO_SINT`, `TO_REAL`, `TO_LREAL`. PM007 documents
   arithmetic functions only; a conversion is not among them, and IEC's `TO_*` names do not occur.
-- **Not forced by these rows but measured as absent:** our `R_TRIG`, `F_TRIG`, `SR` and `RS` instances
-  have no Logix spelling in either source. Logix's edge detection is an instruction that takes the bit
-  to watch as an operand — `ONS(storage_bit);`, `OSR(storage_bit,output_bit);`,
-  `OSF(storage_bit,output_bit);` (RM014D p.219, ladder table) and `OSRI(OSRI_tag);` (RM014D p.297, ST
-  table, with `VisiblePins:="InputBit,OutputBit"` on p.253) — not a block with a `CLK` input and a `Q`
-  member. `SR` and `RS` appear in neither manual's tables. This is outside the ruling's named list;
-  reported rather than silently folded in.
+- **The two bistables:** `SR` and `RS` appear in neither manual's tables. RM003K's
+  edge instructions are the one-shots (`OSRI`/`OSFI`, mapped) and the latch
+  instructions (`OTL`/`OTU`), which are a different shape from a bistable block
+  with `S1`/`R`/`Q1` or `S`/`R1`/`Q1` members.
 - **Also measured as absent from ST, and used by the corpus:** the standard functions `MIN`, `MAX`,
   `LIMIT` and `SEL` (`src/p2plc/dsl/stdlib.py`, `STD_FUNCTIONS`; `tests/golden/functions/program.py`
   calls all four). `MIN(`, `MAX(` and `LIMIT(` are **0 occurrences raw and despaced in both manuals**,
@@ -336,6 +423,13 @@ The attributes and their documented values (RM014D pp.128–129): `TagType` is `
 or `Consumed` (p.127); `ExternalAccess` is `Read/Write`, `ReadOnly` or `None`; `Constant` is `true` or
 `false` in L5X and `yes`/`no` in L5K; `Dimensions` is "the number of elements within the array
 dimension. For example `[5,10,2]`"; `AliasFor` is "name of the base tag that the alias tag references".
+
+**How the pack uses them.** A tag bound to a logical I/O channel (`INPUT(di=0)`) is emitted as
+`TagType="Base"` with `W-CAP-013`, because the module and slot cannot be derived from `di=0`. If the
+user supplies the chassis address — `--io-map DI0=Local:1:I.Data.0` on the command line, or the I/O
+alias field in the GUI — the tag is emitted as `TagType="Alias" AliasFor="Local:1:I.Data.0"`, with no
+`<Data>` of its own, and `W-CAP-013` is not raised for that channel. The address is a fact only the
+user knows; the pack never invents one.
 
 **One literal the two evidence classes disagree on, and it is the same shape as the task type in
 "Additions read from the real file (E2)" below:** the attribute table (p.127) lists the `TagType`
@@ -538,21 +632,33 @@ program and task elements named. Not previously recorded here because nothing ha
    examples show both `Number="0"` and a `Number="number"` placeholder.
 4. Everything about how the real product reads what we write, which needs the install decision recorded
    at the end of `docs/rockwell-tooling-survey.md`.
+5. **The L5X data form of an `FBD_TIMER`/`FBD_COUNTER`/`FBD_ONESHOT` tag.** RM014D documents the decorated
+   `<Structure>` form for a `TIMER` (pp.42–46), not for an FBD instruction's structure. The pack writes a
+   single `PRE` member in the same generic shape, and no source in hand confirms that a Logix import
+   reads it. The preset is also assigned in the routine, so the routine text alone is complete; if the
+   tag data is wrong, deleting the `<Data>` element is the first thing to try.
+6. **The timer/counter preset member's spelling.** The RM003K parameter table says `PRE` (pp.116, 136);
+   its examples write `.Preset` (pp.119, 139). The pack follows the table. If a controller rejects
+   `.PRE`, this one row changes.
 
 ## References
 
 - 1756-RM014D-EN-P, September 2025 — `literature.rockwellautomation.com` (the manual; primary source)
+- 1756-RM003K-EN-P, July 2008 — *Logix5000 Controllers General Instructions* (the copy supplied
+  2026-11-29). Its Chapter 3 gives the structured-text forms for TONR/TOFR/CTUD and its Chapter 2 for
+  OSRI/OSFI, which is what the enable, member and edge rows above now cite. **It is older than RM014D
+  and is not the current edition**; a later edition may have changed a member name or an instruction,
+  and the pack's tables are written from this copy.
+- 1756-PM004K-EN-P, November 2022 — *Logix 5000 Controllers I/O and Tag Data* (also supplied
+  2026-11-29). Read for the tag-data and I/O chapters; it does not settle an FBD instruction's L5X
+  structure, which is open item 5.
 - 1756-PM007L-EN-P, September 2024 — *Logix 5000 Controllers Structured Text Programming Manual*
   (the ST language surface: literals, comments, operators, conversion functions). **The cycle-2
   design spec's §8 and §15 item 1 cite "1756-PM003", which is wrong**; this is the publication, and
   its own cover says so. It settles the ST language surface only — it contains no `TON(`, `CTU(`,
   counter, preset or `.ACC`/`.DN` content, so the instruction-level evidence comes from 1756-RM014D
-  and, where needed, 1756-RM003. Its own 37 pages carry the printed page number in the footer, so its
+  and 1756-RM003K. Its own 37 pages carry the printed page number in the footer, so its
   printed and PDF page numbers coincide.
-- 1756-RM003 — *Logix 5000 Controllers General Instructions Reference Manual*, cited by name only. It is
-  the manual with a per-instruction "Structured Text" section and is what would settle a timer's enable;
-  it is over 10 MB, so `WebFetch` refuses it ("maxContentLength size of 10485760 exceeded"). Not held on
-  this machine, which is why the enable row above is open rather than settled.
 - 1756-PM019L-EN-P, September 2025 — *Logix 5000 Controller Import/Export Project Components*
 - `github.com/stellentus/l5x` — the example file used for E2, read only, not vendored
 - `github.com/tnunnink/L5Sharp` — a .NET object model of the format, cited as a cross-check only

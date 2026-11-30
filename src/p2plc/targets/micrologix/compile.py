@@ -1,0 +1,393 @@
+"""Compile the IR's straight-line subset into MicroLogix ladder rungs.
+
+The controller is ladder-only, so a program written in Structured Text cannot be
+handed to it as text. This module is the bridge: it allocates data-table
+addresses, turns BOOL assignments and the timer/counter/one-shot calls into rungs,
+and refuses everything ladder cannot express *as a diagnostic* before `write`.
+
+The first slice deliberately supports the straight-line corpus cases
+(`conveyor`, `timers`) and refuses `If`, `For`, `Return`, arithmetic, functions and
+the blocks the pack does not claim. Refusing by name is the same discipline the
+L5X target follows; a guessed rung is a program that runs and is wrong.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import assert_never
+
+from ...diagnostics import Diagnostic, DiagnosticSet, error
+from ...ir.nodes import (
+    Assign,
+    Binary,
+    BinaryOp,
+    Call,
+    Expr,
+    FbInvoke,
+    For,
+    If,
+    Lit,
+    Member,
+    Ref,
+    Return,
+    SourceSpan,
+    TimeLit,
+    Unary,
+    UnaryOp,
+)
+from ...ir.program import CounterPreset, IoKind, Project, Tag, TimerPreset
+from ...ir.types import BoolType, FbInstanceType, NumType
+from ..base import quantize
+from .ladder import (
+    AddressBook,
+    ctu,
+    io_address,
+    mov,
+    ons,
+    ote,
+    res,
+    rung,
+    tof,
+    ton,
+    xic,
+    xio,
+)
+
+TIME_BASE_NS = 10_000_000  # 0.01 s, the MicroLogix 1100/1400's finer base
+TIME_BASE_TEXT = "0.01"
+SUPPORTED_BLOCKS = frozenset({"TON", "TOF", "CTU", "R_TRIG"})
+COMPARE = {
+    BinaryOp.EQ: "EQU",
+    BinaryOp.NE: "NEQ",
+    BinaryOp.LT: "LES",
+    BinaryOp.LE: "LEQ",
+    BinaryOp.GT: "GRT",
+    BinaryOp.GE: "GEQ",
+}
+NEGATED_COMPARE = {
+    BinaryOp.EQ: BinaryOp.NE,
+    BinaryOp.NE: BinaryOp.EQ,
+    BinaryOp.LT: BinaryOp.GE,
+    BinaryOp.LE: BinaryOp.GT,
+    BinaryOp.GT: BinaryOp.LE,
+    BinaryOp.GE: BinaryOp.LT,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Symbol:
+    """One address/symbol database row."""
+
+    address: str
+    name: str
+    doc: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Ladder:
+    """A compiled program: the rungs, and the symbols they use."""
+
+    rungs: tuple[str, ...]
+    symbols: tuple[Symbol, ...]
+
+    def text(self, project_name: str, target: str = "MicroLogix 1100") -> str:
+        """The artifact text: paste-ready rungs, COM rungs, and the symbol CSV."""
+        header = (
+            f"{target} ladder for {project_name}\n"
+            "ASCII Edit Mode takes the text between SOR and EOR, one line per rung.\n"
+            "The automation helper takes the whole SOR ... EOR line.\n"
+            "The CSV section is the address/symbol database.\n"
+        )
+        manual = "\n".join(rung[4:-4] for rung in self.rungs)
+        wrapped = "\n".join(self.rungs)
+        rows = ["Address,Symbol,Description"]
+        for symbol in self.symbols:
+            doc = symbol.doc or ""
+            rows.append(f"{symbol.address},{symbol.name},{doc}")
+        return (
+            f"{header}\n"
+            f"ASCII Edit Mode (paste one line per rung):\n{manual}\n\n"
+            f"Automation helper, InsertRungAsAscii (keep SOR/EOR):\n{wrapped}\n\n"
+            f"{chr(10).join(rows)}\n"
+        )
+
+
+def _unsupported(
+    node: object, what: str, span: SourceSpan, help_text: str | None = None
+) -> Diagnostic:
+    return error(
+        "E-CAP-003",
+        f"target 'ml1100' cannot express {what}",
+        span,
+        help_text,
+    )
+
+
+def validate_project(project: Project) -> DiagnosticSet:
+    """Every construct this first ladder slice cannot express, by name."""
+    problems: list[Diagnostic] = []
+    for pou in project.pous:
+        for routine in pou.routines:
+            for statement in routine.body:
+                problems.extend(_validate_statement(statement))
+    return DiagnosticSet(tuple(problems))
+
+
+def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> list[Diagnostic]:
+    match statement:
+        case Assign(value=value):
+            return _validate_expression(value)
+        case FbInvoke(fb_name=name, args=args, span=span):
+            # An unsupported block is `negotiate`'s error, with the pack's own
+            # reason; validating it here would report the same fact twice.
+            if name not in SUPPORTED_BLOCKS:
+                return []
+            problems: list[Diagnostic] = []
+            passed = {arg: value for arg, value in args}
+            if name in ("TON", "TOF") and "IN" not in passed:
+                problems.append(_unsupported(statement, f"a {name} with no IN", span, "pass IN="))
+            if name == "CTU" and "CU" not in passed:
+                problems.append(_unsupported(statement, "a CTU with no CU", span, "pass CU="))
+            if name == "R_TRIG" and "CLK" not in passed:
+                problems.append(_unsupported(statement, "an R_TRIG with no CLK", span, "pass CLK="))
+            for parameter, value in args:
+                if isinstance(value, TimeLit):
+                    if name in ("TON", "TOF") and parameter == "PT":
+                        continue
+                    problems.append(_unsupported(value, "a TIME literal here", span))
+                else:
+                    problems.extend(_validate_expression(value))
+            return problems
+        case If(span=span):
+            return [
+                _unsupported(
+                    statement, "an if/elif", span, "ladder branches are not emitted yet"
+                )
+            ]
+        case For(span=span):
+            return [_unsupported(statement, "a for loop", span, "ladder has no counted loop")]
+        case Return(span=span):
+            return [_unsupported(statement, "a return", span, "ladder has no RETURN")]
+        case _:
+            assert_never(statement)
+
+
+def _validate_expression(expression: Expr) -> list[Diagnostic]:
+    """Only the expression *shapes* ladder cannot take.
+
+    Literals, members and functions are capability facts `negotiate` already
+    reports; this checks what a capability table cannot see — an operator or a
+    statement form with no rung.
+    """
+    match expression:
+        case Ref(type=FbInstanceType()):
+            return [_unsupported(expression, "a block instance as a value", expression.span)]
+        case Ref() | Lit() | TimeLit() | Member() | Call():
+            return []
+        case Unary(op=UnaryOp.NOT, operand=operand):
+            return _validate_expression(operand)
+        case Unary(op=UnaryOp.NEG, span=span):
+            return [_unsupported(expression, "negation", span)]
+        case Unary():
+            return []
+        case Binary(op=op, left=left, right=right, span=span):
+            if op in (BinaryOp.AND, BinaryOp.OR):
+                return [*_validate_expression(left), *_validate_expression(right)]
+            if op in COMPARE:
+                return [*_validate_expression(left), *_validate_expression(right)]
+            return [_unsupported(expression, f"operator {op.value}", span)]
+        case _:
+            assert_never(expression)
+
+
+class _Compiler:
+    def __init__(self, project: Project) -> None:
+        self.project = project
+        self.book = AddressBook()
+        self.addresses: dict[str, str] = {}
+        self.triggers: dict[str, tuple[str, str]] = {}
+        self.symbols: list[Symbol] = []
+        self.rungs: list[str] = []
+        self._temps = 0
+        self._never: str | None = None
+        self._prepare()
+
+    @property
+    def never(self) -> str:
+        """A bit nothing writes, used to make an always-false condition."""
+        if self._never is None:
+            self._never = self.book.bit("__never")
+        return self._never
+
+    def _prepare(self) -> None:
+        for tag in self.project.tags:
+            self._take(tag, tag.name)
+        for pou in self.project.pous:
+            for tag in pou.tags:
+                self._take(tag, f"{pou.name}.{tag.name}")
+
+    def _take(self, tag: Tag, path: str) -> None:
+        if tag.io is not None:
+            if tag.io.kind not in (IoKind.DI, IoKind.DO):
+                return
+            address = io_address(tag.io.kind, tag.io.channel)
+            self.addresses[path] = address
+            self.symbols.append(Symbol(address, tag.name, tag.doc))
+            return
+        if isinstance(tag.type, FbInstanceType):
+            if tag.type.fb_name in ("TON", "TOF"):
+                address = self.book.timer(path)
+            elif tag.type.fb_name == "CTU":
+                address = self.book.counter(path)
+            elif tag.type.fb_name == "R_TRIG":
+                storage = self.book.bit(f"{path}.__storage")
+                output = self.book.bit(f"{path}.Q")
+                self.triggers[path] = (storage, output)
+                return
+            else:
+                return
+            self.addresses[path] = address
+            self.symbols.append(Symbol(address, tag.name, tag.doc))
+            return
+        if isinstance(tag.type, BoolType):
+            address = self.book.bit(path)
+        elif isinstance(tag.type, NumType) and not tag.type.is_real:
+            address = self.book.integer(path)
+        else:
+            return
+        self.addresses[path] = address
+        self.symbols.append(Symbol(address, tag.name, tag.doc))
+
+    def temp(self, label: str) -> str:
+        self._temps += 1
+        return self.book.bit(f"__{label}_{self._temps}")
+
+    def address(self, expression: Expr) -> str:
+        match expression:
+            case Ref(path=path):
+                return self.addresses[path]
+            case Lit(value=value):
+                return str(value)
+            case Member(base=Ref(path=path), name="CV"):
+                return f"{self.addresses[path]}.ACC"
+            case Member(base=Ref(path=path), name="Q"):
+                if path in self.triggers:
+                    return self.triggers[path][1]
+                return f"{self.addresses[path]}/DN"
+            case _:
+                raise AssertionError(f"no address for {expression!r}")
+
+    def condition(self, expression: Expr) -> list[str]:
+        match expression:
+            case Ref():
+                return [xic(self.address(expression))]
+            case Member():
+                return [xic(self.address(expression))]
+            case Lit(value=True):
+                return []
+            case Lit(value=False):
+                return [xic(self.never)]
+            case Unary(op=UnaryOp.NOT, operand=operand):
+                return self.condition_not(operand)
+            case Binary(op=BinaryOp.AND, left=left, right=right):
+                return self.condition(left) + self.condition(right)
+            case Binary(op=BinaryOp.OR, left=left, right=right):
+                temp = self.temp("or")
+                self.rungs.append(rung(*self.condition(left), ote(temp)))
+                self.rungs.append(rung(*self.condition(right), ote(temp)))
+                return [xic(temp)]
+            case Binary(op=op, left=left, right=right):
+                return [f"{COMPARE[op]} {self.address(left)} {self.address(right)}"]
+            case _:
+                raise AssertionError(f"no condition for {expression!r}")
+
+    def condition_not(self, expression: Expr) -> list[str]:
+        match expression:
+            case Ref():
+                return [xio(self.address(expression))]
+            case Member():
+                return [xio(self.address(expression))]
+            case Lit(value=True):
+                return [xic(self.never)]
+            case Lit(value=False):
+                return []
+            case Unary(op=UnaryOp.NOT, operand=operand):
+                return self.condition(operand)
+            case Binary(op=BinaryOp.AND, left=left, right=right):
+                temp = self.temp("not_and")
+                self.rungs.append(rung(*self.condition_not(left), ote(temp)))
+                self.rungs.append(rung(*self.condition_not(right), ote(temp)))
+                return [xic(temp)]
+            case Binary(op=BinaryOp.OR, left=left, right=right):
+                return self.condition_not(left) + self.condition_not(right)
+            case Binary(op=op, left=left, right=right):
+                mnemonic = COMPARE[NEGATED_COMPARE[op]]
+                return [f"{mnemonic} {self.address(left)} {self.address(right)}"]
+            case _:
+                raise AssertionError(f"no negated condition for {expression!r}")
+
+    def statement(self, statement: Assign | FbInvoke) -> None:
+        match statement:
+            case Assign(target=target, value=value):
+                destination = self.addresses[target.path]
+                if isinstance(target.type, BoolType):
+                    self.rungs.append(rung(*self.condition(value), ote(destination)))
+                else:
+                    self.rungs.append(rung(mov(self.address(value), destination)))
+            case FbInvoke(fb_name="TON", instance=instance, args=args):
+                address = self.addresses[instance.path]
+                base, preset = self.preset(instance.path)
+                passed = dict(args)
+                self.rungs.append(rung(*self.condition(passed["IN"]), ton(address, base, preset)))
+            case FbInvoke(fb_name="TOF", instance=instance, args=args):
+                address = self.addresses[instance.path]
+                base, preset = self.preset(instance.path)
+                passed = dict(args)
+                self.rungs.append(rung(*self.condition(passed["IN"]), tof(address, base, preset)))
+            case FbInvoke(fb_name="CTU", instance=instance, args=args):
+                address = self.addresses[instance.path]
+                preset = self._counter_preset(instance.path)
+                passed = dict(args)
+                self.rungs.append(rung(*self.condition(passed["CU"]), ctu(address, preset)))
+                if "R" in passed:
+                    self.rungs.append(rung(*self.condition(passed["R"]), res(address)))
+            case FbInvoke(fb_name="R_TRIG", instance=instance, args=args):
+                storage, output = self.triggers[instance.path]
+                passed = dict(args)
+                self.rungs.append(
+                    rung(*self.condition(passed["CLK"]), ons(storage), ote(output))
+                )
+            case _:
+                raise AssertionError(f"validated but uncompiled: {statement!r}")
+
+    def preset(self, path: str) -> tuple[str, int]:
+        tag = self.project.tag_index()[path]
+        match tag.initial:
+            case TimerPreset(ns=ns):
+                return TIME_BASE_TEXT, quantize(ns, TIME_BASE_NS)
+            case _:
+                raise AssertionError(f"{path} has no timer preset")
+
+    def _counter_preset(self, path: str) -> int:
+        tag = self.project.tag_index()[path]
+        match tag.initial:
+            case CounterPreset(value=value):
+                return value
+            case _:
+                raise AssertionError(f"{path} has no counter preset")
+
+    def compile(self) -> Ladder:
+        for pou in self.project.pous:
+            for routine in pou.routines:
+                for statement in routine.body:
+                    if not isinstance(statement, (Assign, FbInvoke)):
+                        raise AssertionError(
+                            f"validated but uncompiled statement: {statement!r}"
+                        )
+                    self.statement(statement)
+        return Ladder(tuple(self.rungs), tuple(self.symbols))
+
+
+def compile_project(project: Project) -> Ladder:
+    """Compile a project that `validate_project` accepted."""
+    return _Compiler(project).compile()

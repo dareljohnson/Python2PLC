@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from p2plc.build import BuildResult, build_target, routine_texts
-from p2plc.diagnostics import Err, Ok
+from p2plc.diagnostics import DiagnosticSet, Err, Ok, warning
 from p2plc.frontend.compiler import Compiled, compile_source
 from p2plc.generators.base import Artifact
 from p2plc.ir.needs import requirement_of
@@ -57,24 +57,24 @@ def test_the_frontends_warnings_are_carried_through() -> None:
     """Spec §11: a build's diagnostics are the frontend's *and* the target's. A
     warning that stops at the frontend's edge is a warning nobody sees.
 
-    Asserted as the merge itself, in the order `build_target` performs it: the
-    frontend's items first, then the target's. What the equality actually pins is
-    that order and the target's half — this program's two bound tags make
-    `negotiate` contribute two `W-CAP-013`, which the test below asserts — so a
-    build that dropped `problems` fails here.
-
-    The left half is empty by construction and carries no weight of its own: the
-    frontend emits no warnings at all in this cycle, so `Compiled.diagnostics` is
-    `()`. A `build_target` that dropped `compiled.diagnostics` entirely would
-    still pass this test — the merge's left arm is asserted for completeness, not
-    because this program can populate it.
+    The frontend emits no warning for this program — it emits none for any
+    program in this cycle — so the left arm is populated here by hand. Without
+    that, a `build_target` that dropped `compiled.diagnostics` entirely would
+    pass this test, which made the merge's left half an assertion about an empty
+    tuple rather than about the code. The right arm is still the two `W-CAP-013`
+    warnings this program's two bound tags produce, so a build that dropped the
+    target's half fails too.
     """
     program = compiled()
-    problems = negotiate(requirement_of(program.project), L5X)
-    result = build_target(program, "l5x")
+    injected = replace(
+        program,
+        diagnostics=DiagnosticSet((warning("W-SYN-001", "a frontend warning"),)),
+    )
+    problems = negotiate(requirement_of(injected.project), L5X)
+    result = build_target(injected, "l5x")
     assert isinstance(result, Ok)
     assert list(result.value.diagnostics.items) == [
-        *program.diagnostics.items,
+        *injected.diagnostics.items,
         *problems.items,
     ]
 
@@ -86,6 +86,18 @@ def test_the_targets_warnings_are_carried_too() -> None:
     assert isinstance(result, Ok)
     assert [d.code for d in result.value.diagnostics.warnings] == ["W-CAP-013", "W-CAP-013"]
     assert not result.value.diagnostics.has_errors()
+
+
+def test_a_chassis_map_turns_an_io_tag_into_an_alias() -> None:
+    """One mapped channel is bound; the other still warns and stays a base tag."""
+    result = build_target(
+        compiled(),
+        "l5x",
+        facts=ControllerFacts(io_aliases={"DI0": "Local:1:I.Data.0"}),
+    )
+    assert isinstance(result, Ok), result.diagnostics.items
+    assert 'TagType="Alias" AliasFor="Local:1:I.Data.0"' in result.value.artifact.text
+    assert [d.code for d in result.value.diagnostics.warnings] == ["W-CAP-013"]
 
 
 def test_an_unknown_target_is_e_cap_004_and_nothing_is_written() -> None:

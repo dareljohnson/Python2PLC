@@ -48,70 +48,78 @@ SOFTWARE_REVISION = "30.00"
 
 # ── The structures a block instance becomes ──────────────────────────────────
 #
-# §7: a TON is the predefined TIMER structure and a CTU is COUNTER — not an AOI,
-# which would need an <AddOnInstructionDefinitions> section this cycle does not
-# emit.
+# The structured-text instructions RM003K documents take a function-block
+# instance, and the manual names its type in the operand table: a TONR is an
+# `FBD_TIMER` (p.116), a CTUD an `FBD_COUNTER` (p.136), an OSRI an `FBD_ONESHOT`
+# (p.96). Those are the tag's `DataType` here. They are not AOIs, so no
+# `<AddOnInstructionDefinitions>` section is needed.
 #
-# `STRUCT_MEMBERS` is keyed by a structure's member names **as the manual writes
-# them** — RM014D pp.42-46, the worked examples the manual gives for a `TIMER` —
-# and each key maps to that member's Logix data type. Our IR's member names do not
-# appear in it, and cannot: Logix does not document them, and the pack refuses
-# them by name instead (`dsl/stdlib.py`'s timer members are `Q` and `ET`, and
-# `REFUSALS` carries `TON.Q`, `TON.ET`, `CTU.CV` and their neighbours). What this
-# table describes is the controller's own predefined structure, so its members are
-# the manual's and there is nowhere here for ours to go.
+# `STRUCT_MEMBERS` is a structure's member set as the manual's own parameter
+# table gives it (RM003K pp.116-117, 136-137, 96-97, 99-100), with each member's
+# declared type. The dialect's `MEMBERS` maps the few members our IR reads onto
+# these names (`Q` -> `DN`, `CV` -> `ACC`, an edge's `Q` -> `OutputBit`); the
+# members it cannot map (`ET`, `QU`, `QD`) are refused by name in the pack's
+# table instead.
 #
-# **Only `PRE` is written.** `_timer_structure` and `_counter_structure` each emit
-# one `DataValueMember`, because an initial value carries a preset and nothing
-# else: `EN`, `TT` and `DN` are status bits the controller computes, and `ACC` is
-# an accumulator that starts clear. The manual's other members are recorded here
-# because the manual documents them, and its own example prints them all — but
-# that example is a structure read back from a *running* controller (`ACC="5"`),
-# not what a download writes. Two consequences a reader should not have to work
-# out. No member *order* reaches the document today, because one member is
-# written; and **this dict's order is this project's, not the manual's** — the
-# manual's example orders them `PRE`, `ACC`, `EN`, `TT`, `DN`
-# (`docs/l5x-format-notes.md`) while this table lists `EN`, `TT`, `DN`, `PRE`,
-# `ACC`. A future task that writes more than `PRE` takes its order from the
-# manual, not from this dict.
+# **Only `PRE` is written as an initial value.** `_timer_structure` and
+# `_counter_structure` each emit one `DataValueMember`, because an initial value
+# carries a preset and nothing else: `EN`, `TT`, `DN`, `ACC` and the counters'
+# status bits are values the instruction computes. The preset is also assigned in
+# the routine by the dialect's `prologue`; the two are the same count from
+# `duration_ticks`, so they cannot disagree.
 #
-# The `TIMER` half is cited. **The `COUNTER` half is not.** `COUNTER` occurs twice
-# in RM014D's 385 pages and neither place gives a member list, a decorated example
-# or an L5K form — the notes record that row as open — so its seven members and
-# their types are this project's inference rather than the manual's, which is why
-# `REFUSALS` refuses those very members by name. It is unreachable today: no block
-# is in `CAPABILITIES.blocks`, so `negotiate` refuses every counter before a
-# `CounterPreset` exists. It is kept because the brief mandates it, and it is
-# recorded for the final review as an unevidenced guess rather than presented as
-# the manual's.
+# The member *order* here is the manual's input-parameter order, not the order of
+# its decorated example. Only one member is written, so no order reaches the
+# document today; a future task that writes more takes the order from the table,
+# not from this dict.
 
 STRUCT_TYPES: Mapping[str, str] = {
-    "TON": "TIMER",
-    "TOF": "TIMER",
-    "TP": "TIMER",
-    "CTU": "COUNTER",
-    "CTD": "COUNTER",
-    "CTUD": "COUNTER",
+    "TON": "FBD_TIMER",
+    "TOF": "FBD_TIMER",
+    "TP": "FBD_TIMER",
+    "CTU": "FBD_COUNTER",
+    "CTD": "FBD_COUNTER",
+    "CTUD": "FBD_COUNTER",
+    "R_TRIG": "FBD_ONESHOT",
+    "F_TRIG": "FBD_ONESHOT",
 }
 
 STRUCT_MEMBERS: Mapping[str, Mapping[str, str]] = {
-    # member name -> the Logix data type it holds; the block comment above gives
-    # each half's provenance
-    "TIMER": {
+    # member name -> the Logix data type it holds. The FBD_TIMER and FBD_COUNTER
+    # rows are RM003K's parameter tables (pp.116-117 and 136-137), the same tables
+    # the dialect's `INVOCATIONS` settings and `MEMBERS` read. FBD_ONESHOT is
+    # pp.96-97 and 99-100. Only `PRE` is written as an initial value; the rest
+    # are status the instruction computes or defaults the controller supplies.
+    "FBD_TIMER": {
+        "EnableIn": "BOOL",
+        "TimerEnable": "BOOL",
+        "PRE": "DINT",
+        "Reset": "BOOL",
+        "EnableOut": "BOOL",
+        "ACC": "DINT",
         "EN": "BOOL",
         "TT": "BOOL",
         "DN": "BOOL",
-        "PRE": "DINT",
-        "ACC": "DINT",
     },
-    "COUNTER": {
+    "FBD_COUNTER": {
+        "EnableIn": "BOOL",
+        "CUEnable": "BOOL",
+        "CDEnable": "BOOL",
+        "PRE": "DINT",
+        "Reset": "BOOL",
+        "EnableOut": "BOOL",
+        "ACC": "DINT",
         "CU": "BOOL",
         "CD": "BOOL",
         "DN": "BOOL",
         "OV": "BOOL",
         "UN": "BOOL",
-        "PRE": "DINT",
-        "ACC": "DINT",
+    },
+    "FBD_ONESHOT": {
+        "EnableIn": "BOOL",
+        "InputBit": "BOOL",
+        "EnableOut": "BOOL",
+        "OutputBit": "BOOL",
     },
 }
 
@@ -229,29 +237,14 @@ def _value_text(iec: IecType, value: object) -> str:
     The narrowing is deliberate, and it is the whole of what this function
     decides: a TIME whose value **is** an integer of nanoseconds is converted, and
     nothing else is. It is not a guard on the shape of a value, and it cannot be,
-    because nothing upstream checks an initial against the type it is an initial
-    *for*: `_initial_value` (`frontend/symbols.py:371-378`) accepts any `bool`,
-    `int`, `float` or `str` for any declared type and never compares the value
-    against the `iec_type` it is handed. Measured on the landed tree: `x: DINT =
-    INTERNAL(initial="x")` compiles `Ok`, and `250.5`, `"x"` and `True` all reach
-    here on a `DINT`, an `INT` or a `TIME` tag alike, writing `Value="250.5"`,
-    `Value="x"` and `Value="true"` beside a `DataType` that says otherwise. A
-    `TIME` tag holding a bare `250` is converted as 250 *nanoseconds* — 0 whole
-    milliseconds — and `W-CAP-011` is what reports that, not this function:
-    `ir/needs.py` files a `TIME` tag under a `TimeUse` carrying the tag's own
-    initial, so an integer initial a whole-millisecond base cannot hold is
-    announced *before* any output exists, and the conversion here is unchanged.
-
-    So a document can still be emitted that is **not valid for that tag** — `TIME
-    = INTERNAL(initial="two seconds")` writes `Value="two seconds"` beside
-    `DataType="DINT"` — and it is rendered exactly as it stands rather than rounded
-    into something plausible or raised over, which is this function's one design
-    rule: a raise here would be this project's bug escaping `build_target`, and the
-    writer must not do that. That remaining case is a *frontend* defect and is
-    recorded as one rather than papered over here: nothing compares an initial
-    against the type it is an initial *for*, so it is `_initial_value`'s to fix and
-    not this function's. The IR half of the pair this paragraph used to disclose is
-    fixed; this half is not, and `E-TYP-041`'s set is frozen for this cycle.
+    because this function is also reachable from a hand-built `Project` that no
+    frontend checked. Through the compiler, the wrong shapes no longer arrive:
+    `frontend/symbols.py` compares an initial literal against the declared type
+    and refuses one that cannot be an initial for it (`E-TYP-041`), so a TIME tag
+    carrying a string or a float is a diagnostic rather than a document. The
+    writer still renders whatever it is handed rather than raising, because
+    `write` is total by contract and a raise here would be this project's bug
+    escaping `build_target`.
     """
     if isinstance(iec, TimeType) and isinstance(value, int) and not isinstance(value, bool):
         return _escape(_render(duration_ticks(value)))
@@ -281,9 +274,9 @@ def _timer_structure(preset: TimerPreset) -> str:
     what fails if this ever becomes a second decision.
     """
     member = "PRE"
-    pre_type = STRUCT_MEMBERS["TIMER"][member]
+    pre_type = STRUCT_MEMBERS["FBD_TIMER"][member]
     return (
-        '<Structure DataType="TIMER">'
+        '<Structure DataType="FBD_TIMER">'
         f'<DataValueMember Name="{member}" DataType="{pre_type}" '
         f'Value="{duration_ticks(preset.ns)}"/>'
         "</Structure>"
@@ -303,28 +296,38 @@ def _counter_structure(preset: CounterPreset) -> str:
     timer take their preset member from one table.
     """
     member = "PRE"
-    pre_type = STRUCT_MEMBERS["COUNTER"][member]
+    pre_type = STRUCT_MEMBERS["FBD_COUNTER"][member]
     return (
-        '<Structure DataType="COUNTER">'
+        '<Structure DataType="FBD_COUNTER">'
         f'<DataValueMember Name="{member}" DataType="{pre_type}" '
         f'Value="{preset.value}"/>'
         "</Structure>"
     )
 
 
-def _tag(tag: Tag) -> str:
-    """One `<Tag>` with its `<Description>` and its `<Data>`."""
+def _tag(tag: Tag, facts: ControllerFacts | None = None) -> str:
+    """One `<Tag>` with its `<Description>` and its `<Data>`.
+
+    A tag whose logical channel the user mapped to a chassis address is an
+    **alias**: `TagType="Alias"` and `AliasFor="Local:1:I.Data.0"`. It has no
+    `<Data>` of its own, because its value is the target tag's, and its
+    description is just the author's doc rather than the unbound-tag note.
+    """
     data_type, dimensions = _data_type(tag.type)
+    alias = _alias_for(tag, facts)
     attributes = (
         _attribute("Name", identifier(tag.name))
-        + _attribute("TagType", "Base")
+        + _attribute("TagType", "Alias" if alias is not None else "Base")
+        + _attribute("AliasFor", alias)
         + _attribute("DataType", data_type)
         + _attribute("Dimensions", dimensions)
         + _attribute("Radix", None)  # §7: a display preference, omitted
         + _attribute("Constant", "true" if tag.kind is TagKind.CONST else "false")
         + _attribute("ExternalAccess", "Read/Write")
     )
-    body = _description(_described(tag))
+    body = _description(_described(tag, alias is not None))
+    if alias is not None:
+        return f"<Tag{attributes}>{body}</Tag>"
     if tag.initial is not None:
         body += f'<Data Format="Decorated">{_value_element(tag.type, tag.initial, tag.name)}</Data>'
     else:
@@ -332,14 +335,22 @@ def _tag(tag: Tag) -> str:
     return f"<Tag{attributes}>{body}</Tag>"
 
 
-def _described(tag: Tag) -> str | None:
+def _alias_for(tag: Tag, facts: ControllerFacts | None) -> str | None:
+    """The chassis address the user supplied for this tag's logical channel."""
+    if facts is None or facts.io_aliases is None or tag.io is None:
+        return None
+    return facts.io_aliases.get(f"{tag.io.kind.value}{tag.io.channel}")
+
+
+def _described(tag: Tag, aliased: bool = False) -> str | None:
     """A tag's description: its own doc, and the I/O note when it has one.
 
     Two sentences, the doc first: a maintenance engineer reads the description to
     learn what the tag is *for*, so the note about where it should have been bound
-    belongs after that and not before it.
+    belongs after that and not before it. An aliased tag needs no such note — the
+    binding is in its `AliasFor` attribute.
     """
-    note = _io_note(tag)
+    note = None if aliased else _io_note(tag)
     if note is None:
         return tag.doc
     return f"{tag.doc}\n{note}" if tag.doc else note
@@ -386,16 +397,27 @@ def _line(number: int, text: str) -> str:
 def _routine(routine: Routine, text: str) -> str:
     """One `<Routine Type="ST">`, its description, and its lines.
 
-    The split is `splitlines` and not `split("\\n")`, and that is the whole of what
-    this function decides about the count: `split("\\n")` manufactures an element
-    for the empty string *after* a text's terminating newline, which is not a line
-    the routine has — every routine `generators/st.py` emits ends in one, so every
-    routine carried a phantom last `<Line>` numbered past its own text. A blank
-    line *inside* the text is still an empty `<Line>` rather than a skipped one:
-    dropping it would renumber every line after it, and the numbers are the file's
-    record of which line is which.
+    The split is on the one separator `generators/st.py` actually emits. The
+    terminating newline comes off first, because it separates the last line from
+    nothing rather than starting a new line, so `split("\\n")` would manufacture an
+    element for the empty string after it — every routine carried a phantom last
+    `<Line>` numbered past its own text. A blank line *inside* the text is still an
+    empty `<Line>` rather than a skipped one: dropping it would renumber every line
+    after it, and the numbers are the file's record of which line is which.
+
+    `str.splitlines()` is deliberately not used: it also splits on `U+0085`,
+    `U+2028` and `U+2029`, which are ordinary characters in a string literal no
+    rule in this project refuses. A user whose literal held one would get the
+    character deleted from the document, with no diagnostic — a silent
+    modification of their program. Splitting on `"\\n"` preserves it. An empty
+    text has no lines at all, which the guard states rather than leaving to be
+    discovered from `"".split("\\n")`'s one empty element.
     """
-    lines = "".join(_line(number, line) for number, line in enumerate(text.splitlines()))
+    body = text.removesuffix("\n")
+    elements = (
+        [] if not body else [_line(number, line) for number, line in enumerate(body.split("\n"))]
+    )
+    lines = "".join(elements)
     return (
         f'<Routine Name="{_escape(identifier(routine.name))}" Type="{routine.language.value}">'
         f"{_description(routine.doc)}"
@@ -404,7 +426,11 @@ def _routine(routine: Routine, text: str) -> str:
     )
 
 
-def _program(pou: Pou, texts: Mapping[tuple[str, str], str]) -> str:
+def _program(
+    pou: Pou,
+    texts: Mapping[tuple[str, str], str],
+    facts: ControllerFacts | None = None,
+) -> str:
     """One `<Program>`, its tags, its routines, and its main routine.
 
     `MainRoutineName` is the *first* routine in declaration order (§6): a
@@ -416,7 +442,7 @@ def _program(pou: Pou, texts: Mapping[tuple[str, str], str]) -> str:
         _attribute("Name", identifier(pou.name))
         + _attribute("MainRoutineName", identifier(pou.routines[0].name) if pou.routines else None)
     )
-    tags = "".join(_tag(tag) for tag in pou.tags)
+    tags = "".join(_tag(tag, facts) for tag in pou.tags)
     routines = "".join(
         _routine(routine, texts.get((pou.name, routine.name), "")) for routine in pou.routines
     )
@@ -481,8 +507,8 @@ def document(
         + _attribute("Name", identifier(project.name))
         + _attribute("ProcessorType", facts.processor or None)
     )
-    tags = "".join(_tag(tag) for tag in project.tags)
-    programs = "".join(_program(pou, texts) for pou in project.pous)
+    tags = "".join(_tag(tag, facts) for tag in project.tags)
+    programs = "".join(_program(pou, texts, facts) for pou in project.pous)
     text = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f"<RSLogix5000Content"

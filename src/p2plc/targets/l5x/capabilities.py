@@ -129,79 +129,100 @@ def identifier(raw: str) -> str:
 REFUSALS: Mapping[str, str] = {
     # ── Blocks ──
     #
-    # The whole of `FB_PARAMS`, refused. The enable-bearing blocks go on the open
-    # FB-enable row; `TP` goes on that row *and* has no Logix instruction at all;
-    # the four edge and latch blocks are measured absent from both manuals.
-    # `blocks` is therefore empty, and that is the procedure's answer rather than
-    # an omission: the plan's `PINNED` table (Task 15) already pins `timers`,
-    # `counters` and `edges` to `E-CAP-003` for exactly this reason.
-    "TON": (
-        "The notes' FB-enable row is open: no source in hand says what a Logix "
-        "timer's enable is, or that a skipped TON resets a timer the way IEC's "
-        "`IN := FALSE` does. RM014D's operand list (`TON(timer,preset,accum);`, "
-        "p.221) carries no enable to inspect, and PM007 pp.19-20 give the "
-        "mechanism for conditioning a statement, not an instruction's own "
-        "EnableIn. Nothing is guessed at here."
-    ),
-    "TOF": (
-        "The notes' FB-enable row is open: no source in hand says what a Logix "
-        "timer's enable is, or that a skipped TOF holds or clears its state the "
-        "way IEC's `IN := FALSE` does. Its operands are a timer, a preset and an "
-        "accumulator (`TON(timer,preset,accum);`, RM014D p.221) — there is no "
-        "enable among them to inspect."
-    ),
+    # The blocks the pack cannot spell. `TP` has no Logix instruction at all;
+    # `CTD` and `CTUD` are available in ST only as the `CTUD` function block,
+    # whose `LD`-load and `QU`/`QD` semantics do not match IEC's; and the two
+    # bistables have no block in either manual. `TON`, `TOF`, `CTU`, `R_TRIG` and
+    # `F_TRIG` are *not* here: RM003K gives each an ST form (`TONR`, `TOFR`,
+    # `CTUD`, `OSRI`, `OSFI`), and the dialect's `INVOCATIONS` table spells them.
     "TP": (
         "§10 refuses TP by name: what a pulse timer does depends on the scan its "
         "call lands in, and the IR does not record that. The notes refuse it a "
         "second time, and more strongly: `TP(` has no real occurrence in RM014D "
-        "— the three despaced hits are inside `MCTP(` and `SRTP(` — so no manual "
-        "in hand gives a form this project could emit."
-    ),
-    "CTU": (
-        "The notes' FB-enable row is open: no source in hand says what a Logix "
-        "counter's enable is, or what a skipped CTU does to its accumulator. "
-        "RM014D p.213's ladder row gives only an operand list "
-        "(`CTU(counter,preset,accum);`), and the ST table (pp.291-300) has no "
-        "CTU row at all."
+        "— the three despaced hits are inside `MCTP(` and `SRTP(` — and RM003K's "
+        "timer chapter has TON, TOF, RTO, TONR, TOFR and RTOR but no TP, so no "
+        "manual in hand gives a form this project could emit."
     ),
     "CTD": (
-        "The notes' FB-enable row is open: no source in hand says what a Logix "
-        "counter's enable is, or what a skipped CTD does to its accumulator. "
-        "RM014D p.213's ladder row gives only an operand list "
-        "(`CTD(counter,preset,accum);`), and the ST table (pp.291-300) has no "
-        "CTD row at all."
+        "RM003K p.132 says the ladder CTD is available in structured text as "
+        "CTUD (p.136), whose inputs are `CUEnable`, `CDEnable`, `PRE` and `Reset`. "
+        "IEC's CTD has a `LD` input that loads the preset into the accumulator, "
+        "and the FBD_COUNTER has no equivalent, so mapping the two would silently "
+        "drop the load. The IR cannot express that difference and the pack refuses "
+        "rather than guess."
     ),
     "CTUD": (
-        "The notes' FB-enable row is open: no source in hand says what a Logix "
-        "counter's enable is, so a skipped CTUD's effect on its accumulator is "
-        "unknown. RM014D p.293 spells it `CTUD(CTUD_tag);` on the ST table, which "
-        "carries no member names and no enable."
-    ),
-    "R_TRIG": (
-        "The notes measured R_TRIG as absent from both manuals: Logix's edge "
-        "detection is an instruction that takes the bit to watch as an operand "
-        "— `ONS(storage_bit);`, `OSR(storage_bit,output_bit);` and "
-        "`OSF(storage_bit,output_bit);` (RM014D p.219), `OSRI(OSRI_tag);` "
-        "(p.297) — not a block with a `CLK` input and a `Q` member."
-    ),
-    "F_TRIG": (
-        "The notes measured F_TRIG as absent from both manuals: Logix's edge "
-        "detection is an instruction that takes the bit to watch as an operand "
-        "— `ONS(storage_bit);`, `OSR(storage_bit,output_bit);` and "
-        "`OSF(storage_bit,output_bit);` (RM014D p.219) — not a block with a "
-        "`CLK` input and a `Q` member, and no falling-edge equivalent is named."
+        "RM003K pp.136-137 document the CTUD function block, but its outputs are "
+        "`CU` and `CD` (counting enabled) where IEC's are `QU` and `QD` "
+        "(comparisons against the preset and zero), and its inputs have no `LD`. "
+        "A CTUD call that uses any of those would change meaning; the pack refuses "
+        "the whole block rather than emit a routine that counts differently."
     ),
     "SR": (
-        "The notes measured SR as absent from both manuals: it appears in neither "
-        "PM007's nor RM014D's tables, so no page gives a Logix spelling for a "
-        "set-dominant latch with an `S1` input, an `R` input and a `Q1` member, "
-        "and nothing may be inferred in its place."
+        "The notes measured SR as absent from both RM014D and RM003K: it appears "
+        "in neither manual's instruction tables, so no page gives a Logix spelling "
+        "for a set-dominant latch with an `S1` input, an `R` input and a `Q1` "
+        "member, and nothing may be inferred in its place."
     ),
     "RS": (
-        "The notes measured RS as absent from both manuals: it appears in neither "
-        "PM007's nor RM014D's tables, so no page gives a Logix spelling for a "
-        "reset-dominant latch with an `S` input, an `R1` input and a `Q1` member, "
-        "and nothing may be inferred in its place."
+        "The notes measured RS as absent from both RM014D and RM003K: it appears "
+        "in neither manual's instruction tables, so no page gives a Logix spelling "
+        "for a reset-dominant latch with an `S` input, an `R1` input and a `Q1` "
+        "member, and nothing may be inferred in its place."
+    ),
+    # ── Members ──
+    #
+    # A block can be expressible while one of its members is not. `ET` is the
+    # timer's elapsed time as an IEC TIME; Logix's `ACC` is a DINT count of
+    # milliseconds (RM003K p.104), and mapping the two would change the value's
+    # unit and type. `QU`/`QD` are the CTUD comparisons, not the FBD_COUNTER's
+    # `CU`/`CD` output-pin names (pp.136-137). `TP`'s members are refused with the
+    # block. The blocks that *are* mapped have their `Q`, `CV` and edge output
+    # rows in `targets/l5x/dialect.py`'s `MEMBERS`.
+    "TON.ET": (
+        "RM003K p.104 documents `.ACC` as a DINT in milliseconds; our `ET` is an "
+        "IEC TIME in nanoseconds, so mapping the two would change both the unit "
+        "and the type. The notes' timer-members row is settled for `PRE`, `ACC`, "
+        "`EN`, `TT` and `DN`; `ET` is the one member this pack cannot spell."
+    ),
+    "TOF.ET": (
+        "RM003K p.108 documents `.ACC` as a DINT in milliseconds; our `ET` is an "
+        "IEC TIME in nanoseconds, so mapping the two would change both the unit "
+        "and the type."
+    ),
+    "TP.ET": (
+        "TP is refused as a block, so its members are refused with it. The "
+        "documented TIMER members (`PRE`, `ACC`, `EN`, `TT`, `DN`) carry no `ET` "
+        "of our kind in any case."
+    ),
+    "TP.Q": (
+        "TP is refused as a block, so its members are refused with it. The "
+        "documented TIMER members carry no `Q`."
+    ),
+    "CTD.Q": (
+        "CTD is refused as a block: RM003K pp.132-134 documents it as a ladder "
+        "instruction whose ST form is CTUD, and the CTUD output named `DN` is not "
+        "IEC's `Q` on a down counter."
+    ),
+    "CTD.CV": (
+        "CTD is refused as a block: its ST form is CTUD, and the FBD_COUNTER "
+        "accumulator `ACC` is not the same as IEC's `CV` in the presence of the "
+        "missing `LD` load."
+    ),
+    "CTUD.QU": (
+        "RM003K p.137 documents the FBD_COUNTER outputs as `CU` and `CD`, which "
+        "say the count input is enabled; IEC's `QU` is a comparison against the "
+        "preset. The two are not one value, so `QU` is refused by name."
+    ),
+    "CTUD.QD": (
+        "RM003K p.137 documents the FBD_COUNTER outputs as `CU` and `CD`, which "
+        "say the count input is enabled; IEC's `QD` is a comparison against zero. "
+        "The two are not one value, so `QD` is refused by name."
+    ),
+    "CTUD.CV": (
+        "CTUD is refused as a block: its `LD` load and `QU`/`QD` outputs have no "
+        "FBD_COUNTER equivalent, so the accumulator is not the IEC `CV` this "
+        "program reads."
     ),
     # ── Functions ──
     #
@@ -272,94 +293,8 @@ REFUSALS: Mapping[str, str] = {
     ),
     # ── Names the notes name beyond the two vocabularies ──
     #
-    # `TONR` is not an instance our IR can build, but the notes name it as a
-    # refusal the ruling requires, and the members below are the ones the notes
-    # list under "Members". `negotiate` reaches the block and function names
-    # above; these are the pack's record of what it cannot spell, which is the
-    # same fact written where a reader looks for it.
-    "TONR": (
-        "Not an instance our IR can build, but RM014D p.299 documents "
-        "`TONR(TONR_tag);` and a retentive timer's enable is as unsettled as a "
-        "TON's — the notes name it on the open FB-enable row, so it is refused "
-        "with the same reasoning rather than left out for being unreachable."
-    ),
-    "TON.Q": (
-        "The notes' timer-members row is open: the documented `TIMER` members are "
-        "`PRE`, `ACC`, `EN`, `TT` and `DN` (RM014D pp.44-46) — there is no `Q`, "
-        "and no sentence anywhere says `DN` is what IEC's `Q` means, so the pack "
-        "cannot read `TON.Q` without inventing the mapping."
-    ),
-    "TON.ET": (
-        "The notes' timer-members row is open: there is no `ET` member. `.ACC` is "
-        "a `DINT` whose unit no source states while our `ET` is an IEC `TIME` "
-        "(RM014D pp.44-46), so mapping the two would change a value's unit "
-        "silently."
-    ),
-    "TOF.Q": (
-        "The notes' timer-members row is open: the documented `TIMER` members are "
-        "`PRE`, `ACC`, `EN`, `TT` and `DN` (RM014D pp.44-46) — there is no `Q`, "
-        "and no sentence anywhere says `DN` is what IEC's `Q` means."
-    ),
-    "TOF.ET": (
-        "The notes' timer-members row is open: there is no `ET` member. `.ACC` is "
-        "a `DINT` whose unit no source states while our `ET` is an IEC `TIME` "
-        "(RM014D pp.44-46), so mapping the two would change a value's unit "
-        "silently."
-    ),
-    "TP.Q": (
-        "The notes' timer-members row is open, and TP has no Logix instruction to "
-        "take a member from at all: `TP(` has no real occurrence in RM014D, and "
-        "the documented `TIMER` members are `PRE`, `ACC`, `EN`, `TT` and `DN`, "
-        "with no `Q` among them (pp.44-46)."
-    ),
-    "TP.ET": (
-        "The notes' timer-members row is open, and TP has no Logix instruction to "
-        "take a member from at all: `TP(` has no real occurrence in RM014D, and "
-        "there is no `ET` member — `.ACC` is a `DINT` whose unit no source states "
-        "while our `ET` is an IEC `TIME` (pp.44-46)."
-    ),
-    "CTU.Q": (
-        "The notes' counter-members row is open: `COUNTER` occurs twice in the "
-        "whole manual and neither is a member list — p.73 names it only as an "
-        "example of a 'non-bit member' datatype — so there is no member list, "
-        "decorated example or L5K form to read `CTU.Q` from."
-    ),
-    "CTU.CV": (
-        "The notes' counter-members row is open: `COUNTER` occurs twice in the "
-        "whole manual and neither is a member list — p.73 names it only as an "
-        "example of a 'non-bit member' datatype — so there is no member list, "
-        "decorated example or L5K form to read `CTU.CV` from."
-    ),
-    "CTD.Q": (
-        "The notes' counter-members row is open: `COUNTER` occurs twice in the "
-        "whole manual and neither is a member list — p.73 names it only as an "
-        "example of a 'non-bit member' datatype — so there is no member list, "
-        "decorated example or L5K form to read `CTD.Q` from."
-    ),
-    "CTD.CV": (
-        "The notes' counter-members row is open: `COUNTER` occurs twice in the "
-        "whole manual and neither is a member list — p.73 names it only as an "
-        "example of a 'non-bit member' datatype — so there is no member list, "
-        "decorated example or L5K form to read `CTD.CV` from."
-    ),
-    "CTUD.QU": (
-        "The notes' counter-members row is open, and it names this member itself: "
-        "`ctud.QU` is refused because the `COUNTER` structure has no documented "
-        "member list — p.73 names it only as an example of a 'non-bit member' "
-        "datatype, and p.250's `VisiblePins` are pins, not members."
-    ),
-    "CTUD.QD": (
-        "The notes' counter-members row is open, and it names this member itself: "
-        "`ctud.QD` is refused because the `COUNTER` structure has no documented "
-        "member list — p.73 names it only as an example of a 'non-bit member' "
-        "datatype, and p.250's `VisiblePins` are pins, not members."
-    ),
-    "CTUD.CV": (
-        "The notes' counter-members row is open, and it names this member itself: "
-        "`ctud.CV` is refused because the `COUNTER` structure has no documented "
-        "member list — p.73 names it only as an example of a 'non-bit member' "
-        "datatype, and p.250's `VisiblePins` are pins, not members."
-    ),
+    # None today: every name the pack cannot spell is a key above, and the
+    # instruction our TON maps to (TONR) is a spelling, not a refusal.
 }
 
 CAPABILITIES = Capabilities(
@@ -369,26 +304,26 @@ CAPABILITIES = Capabilities(
     io_model=IoModel.TAG_BASED,
     supports_retain=True,
     vendor_packs=frozenset(),
-    # Empty, and correctly so: every name in `FB_PARAMS` is refused above, because
-    # every one of them either takes an enable whose meaning no source in hand
-    # settles or is missing from both manuals outright. The plan's `PINNED` table
-    # (Task 15) pins `timers`, `counters` and `edges` to `E-CAP-003` for exactly
-    # this reason, so an empty `blocks` is the procedure's answer rather than a
-    # gap in it.
-    blocks=frozenset(),
+    # The five blocks RM003K gives a structured-text form. TON, TOF and CTU are
+    # mapped to TONR, TOFR and CTUD (its own instruction names); R_TRIG and
+    # F_TRIG to OSRI and OSFI. TP, CTD, CTUD, SR and RS are refused above: each
+    # has either no ST instruction or inputs/outputs whose semantics differ from
+    # the IEC block. `INVOCATIONS` in the dialect is the other half of this table,
+    # and the two are compared by name in `tests/targets/l5x`.
+    blocks=frozenset({"TON", "TOF", "CTU", "R_TRIG", "F_TRIG"}),
     # `ABS` and `SQRT` are rows of PM007 p.15's arithmetic function table, the
     # manual's only function table; the other ten names are refused above.
     functions=frozenset({"ABS", "SQRT"}),
     refusals=REFUSALS,
-    # A TIME *value* has no spelling in this world: the notes' duration row is
-    # open, so Task 9's `DURATION` is `None` and its `LITERALS` has no `TIME` row,
-    # and `test_a_duration_and_a_preset_stand_or_fall_together` holds the two
-    # together as an iff. A TIME *tag* is not what this entry refuses: §7 retypes
-    # it to `DINT` milliseconds and `W-CAP-012` is that record, and the tag's
-    # declared value is retyped with it. What this entry refuses is the literal
-    # *family* — Task 9's `LITERALS` has no row for it — which is why `negotiate`
-    # reads it for a routine's duration literal and why `LiteralKind` grows the
-    # member rather than the field growing a second shape.
+    # A TIME *value* has no spelling in this world: no page evidences a `T#…`
+    # literal, so `DURATION` is `None` and `LITERALS` has no `TIME` row. A TIME
+    # *tag* is not what this entry refuses: §7 retypes it to `DINT` milliseconds
+    # and `W-CAP-012` is that record. A timer *preset* is not this either: it is a
+    # `DINT` count (`PRE`, RM003K p.116) and the dialect's `prologue` writes it.
+    # What this entry refuses is the literal family — a TIME written in a routine
+    # body — which is why `negotiate` reads it for a routine's duration literal
+    # and why `LiteralKind` grows the member rather than the field growing a
+    # second shape.
     unspellable_literals=frozenset({LiteralKind.TIME}),
     time_limit_ns=2_147_483_647 * 1_000_000,
 )

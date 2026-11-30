@@ -184,6 +184,22 @@ def test_a_scalar_initial_value_becomes_a_declaration_initialiser() -> None:
     assert "    sealed : BOOL := FALSE;\n" in text
 
 
+def test_a_time_initial_value_is_a_time_literal() -> None:
+    """The IR holds nanoseconds; a bare integer is not a TIME literal.
+
+    `t : TIME := 250000000;` is a declaration no IEC parser reads as 250 ms. An
+    initialised TIME goes through the same spelling a body literal does, sign
+    included.
+    """
+    tags = DEFAULTS + (
+        "    delay: TIME = INTERNAL(initial=250_000_000)\n"
+        "    signed: TIME = INTERNAL(initial=-5_000_000_000)\n"
+    )
+    text = emitted("self.running = self.ready", tags=tags)
+    assert "    delay : TIME := T#250ms;\n" in text
+    assert "    signed : TIME := -T#5s;\n" in text
+
+
 def test_an_io_binding_is_recorded_as_a_comment() -> None:
     """IEC cannot express a terminal number, so it is documented, not declared."""
     assert "    ready : BOOL; (* DI channel 0 *)\n" in emitted("self.running = self.ready")
@@ -406,6 +422,25 @@ def test_an_fb_invocation_lists_only_the_parameters_passed() -> None:
     tags = DEFAULTS + "    jam: TON = TIMER(preset=TIME(s=5))\n"
     text = emitted("self.jam(IN=self.running, PT=TIME(s=2))", tags=tags)
     assert text.endswith(BODY + "jam(IN := running, PT := T#2s);\n" + TAIL)
+
+
+def test_a_timer_preset_is_assigned_before_the_call() -> None:
+    """The declaration's preset has to reach the instance on the controller.
+
+    IEC keeps an instance's inputs between scans, but an input nobody assigns is
+    zero; the declaration's comment is documentation, not an assignment. The
+    statement below is what makes the emitted program use the five seconds the
+    Python program declares.
+    """
+    tags = DEFAULTS + "    jam: TON = TIMER(preset=TIME(s=5))\n"
+    text = emitted("self.jam(IN=self.running)", tags=tags)
+    assert "jam.PT := T#5s;\njam(IN := running);\n" in text
+
+
+def test_a_counter_preset_is_assigned_before_the_call() -> None:
+    tags = DEFAULTS + "    parts: CTU = COUNTER(preset=100)\n"
+    text = emitted("self.parts(CU=self.running)", tags=tags)
+    assert "parts.PV := 100;\nparts(CU := running);\n" in text
 
 
 # ── Comments ──

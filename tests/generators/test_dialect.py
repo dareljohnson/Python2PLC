@@ -6,6 +6,25 @@ with a name instead of a diff.
 """
 
 from p2plc.generators.dialect import IEC
+from p2plc.ir.program import CounterPreset, TimerPreset
+
+
+def test_iec_prologue_sets_a_timer_preset() -> None:
+    """A declared preset is an assignment before the call, not a comment.
+
+    IEC keeps an instance's inputs between scans, but an input nobody assigns is
+    zero. The declaration's comment records the number; this is the statement
+    that makes the emitted program run on it.
+    """
+    assert IEC.prologue("TON", "jam", TimerPreset(ns=5_000_000_000)) == "jam.PT := T#5s"
+
+
+def test_iec_prologue_sets_a_counter_preset() -> None:
+    assert IEC.prologue("CTU", "parts", CounterPreset(value=5)) == "parts.PV := 5"
+
+
+def test_iec_prologue_is_none_when_there_is_no_preset() -> None:
+    assert IEC.prologue("R_TRIG", "edge", None) is None
 
 
 def test_iec_name_is_the_name() -> None:

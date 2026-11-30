@@ -33,7 +33,7 @@ def case(request: pytest.FixtureRequest) -> Case:
 def document_or_skip(case: Case) -> str:
     """A case's controller document as text, or a skip if the pack refuses it.
 
-    Two thirds of this file is structural claims about a document, and five of
+    Two thirds of this file is structural claims about a document, and three of
     the seven cases have no document at all — the count `PINNED` pins below, one
     row per case. Skipping is the honest answer rather than an empty pass: the
     refusal is `PINNED`'s subject, and a claim about a document that does not
@@ -80,31 +80,29 @@ def document(case: Case) -> ET.Element:
 # code with no entry behind it is the pack being unable to do something it claims
 # it can, and that is a bug to fix rather than a baseline to approve.
 #
-# That sentence used to say "which the second test below checks", and the second
-# test below is `test_every_case_refuses_exactly_what_it_is_pinned_to`: it compares
-# the codes against this table and never asks what they name, so the pointer named
-# the wrong test. The count is gone; the test is named instead.
+# That sentence used to say "which the second test below checks". The test that
+# actually checks it is `test_every_refused_construct_is_backed_by_the_pack_own_
+# tables`; `test_every_case_refuses_exactly_what_it_is_pinned_to` compares the
+# codes against this table and never asks what they name, so the pointer named the
+# wrong test. The count is gone; the test is named instead.
 PINNED: Mapping[str, frozenset[str]] = {
-    # `conveyor` carries a counter and an edge block of its own — `part_count :=
-    # parts.CV;` and `sealed := (((edge.Q OR sealed) AND stop_btn) …` — so the
-    # pack refuses `CTU` and `R_TRIG` on it. Measured, not reasoned from the
-    # table: the two constructs the build prints are exactly those.
-    "conveyor": frozenset({"E-CAP-003"}),
+    # `conveyor` carries a counter and a rising-edge block — `part_count :=
+    # parts.CV;` and `sealed := (((edge.Q OR sealed) AND stop_btn) …`. RM003K
+    # gives CTU the ST form CTUD (p.136) and R_TRIG the one-shot OSRI (p.96), and
+    # the pack maps both, so the document exists.
+    "conveyor": frozenset(),
     # BOOL logic, arithmetic and control flow: the dialect spells all of it
     # directly, so a refusal here is a regression.
     "control_flow": frozenset(),
     "fault_divide": frozenset(),
-    # R_TRIG and F_TRIG are refused by name in §10's table unconditionally: our
-    # IR invokes them with a `CLK` operand and the manuals do not settle what
-    # neutral text an edge block has. Derived from the spec, not measured.
+    # R_TRIG and F_TRIG are mapped to OSRI/OSFI, but the two bistables are not:
+    # neither manual has an SR or RS instruction, so the case still refuses.
     "edges": frozenset({"E-CAP-003"}),
-    # Task 1's measurement. `timers` needs TON, `counters` needs CTU/CTD, and
-    # `functions` needs the conversion functions — so each of these three is
-    # exactly the enable question (Task 1 Step 3c) and the conversion-name row
-    # (Step 3d). If both came back settled, all three are `frozenset()`; if the
-    # enable question came back open, all three are `frozenset({"E-CAP-003"})`
-    # and `CAPABILITIES.blocks` holds no timer at all.
-    "timers": frozenset({"E-CAP-003"}),
+    # `timers` is TON and TOF, both mapped to TONR/TOFR. `counters` still needs
+    # CTD and CTUD, whose LD load and QU/QD outputs have no FBD_COUNTER
+    # equivalent, and `functions` still needs the conversion and MIN/MAX/LIMIT/SEL
+    # spellings no page evidences.
+    "timers": frozenset(),
     "counters": frozenset({"E-CAP-003"}),
     "functions": frozenset({"E-CAP-003"}),
 }
@@ -115,7 +113,7 @@ PINNED: Mapping[str, frozenset[str]] = {
 # `E-CAP-001` is not `negotiate`'s — cycle 1 raises it when there is no generator
 # for a language — but it is a real code that predates this cycle, and membership
 # is all this checks; `build_target` cannot reach it. A warning is not in this set
-# and must not be: both building cases produce `W-CAP-013` legitimately, and a
+# and must not be: the four building cases produce `W-CAP-013` legitimately, and a
 # corpus case is free to warn.
 DEFINED_CODES = frozenset({"E-CAP-001", "E-CAP-002", "E-CAP-003", "E-CAP-004"})
 

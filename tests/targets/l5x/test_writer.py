@@ -165,6 +165,33 @@ def test_an_io_tag_records_its_channel_in_its_description() -> None:
     assert "DO 0" in (tag.findtext("./Description") or "")
 
 
+def test_a_mapped_channel_is_an_alias_without_the_unbound_note() -> None:
+    """The user-supplied chassis address replaces the warning, not just the text.
+
+    `run_motor` is DO 0 and `E_Stop_Healthy` is controller DI 0. Mapping only the
+    output makes that tag an alias pointing at the address, with no `<Data>` of its
+    own and no unbound note; the unmapped input keeps the base form and its note,
+    so one map does not silence the other channel.
+    """
+    text = document(
+        PROJECT,
+        TEXTS,
+        ControllerFacts(io_aliases={"DO0": "Local:1:O.Data.0"}),
+    )
+    root = ET.fromstring(text)
+    alias = root.find("./Controller/Programs/Program/Tags/Tag[@Name='run_motor']")
+    assert alias is not None
+    assert alias.get("TagType") == "Alias"
+    assert alias.get("AliasFor") == "Local:1:O.Data.0"
+    assert alias.find("./Data") is None
+    assert "emitted unbound" not in (alias.findtext("./Description") or "")
+
+    unmapped = root.find("./Controller/Tags/Tag[@Name='E_Stop_Healthy']")
+    assert unmapped is not None
+    assert unmapped.get("TagType") == "Base"
+    assert "emitted unbound" in (unmapped.findtext("./Description") or "")
+
+
 def test_the_doc_comes_before_the_io_note() -> None:
     """Both sentences, the doc first: the description says what a tag
     is *for*, and the note about where it should have been bound comes after."""
@@ -329,8 +356,7 @@ MULTI_LINE = "\n".join(MULTI_LINE_LINES)
 
 
 def test_a_multi_line_routine_keeps_every_line_and_its_number() -> None:
-    """The brief's hostile-text test feeds a *single* line, so `enumerate(
-    text.split("\\n"))` is never exercised with more than one and a writer that
+    """The brief's hostile-text test feeds a *single* line, so a writer that
     dropped, merged, trimmed or renumbered lines would pass every other test in
     this file. Four things are pinned, each a way that writer could be wrong:
 
@@ -364,10 +390,10 @@ def test_a_multi_line_routine_keeps_every_line_and_its_number() -> None:
 
 # A routine text that ends in a newline, which is what every routine this project
 # generates is: `StGenerator.emit_routine` returns `"\n".join(statements) + "\n"`,
-# so the trailing newline is a *separator* and not a line. That is exactly what the
-# corpus documents carried as a phantom `<Line>` — a `<Line Number="N">` holding
-# nothing, numbered past the last line the routine has — because `split("\n")`
-# answers with one more element than the text has lines.
+# so the trailing newline is a *separator* and not a line. Splitting on it without
+# removing it first answers with one more element than the text has lines — the
+# phantom `<Line Number="N">` holding nothing that the corpus documents used to
+# carry, numbered past the last line the routine has.
 #
 # The blank line is second and not last, which is the half of the rule that is not
 # about the trailing newline: it must survive as an empty `<Line>` in the middle,
@@ -419,6 +445,31 @@ def test_a_trailing_newline_does_not_become_a_line() -> None:
     assert (lines[-1].text or "") == TRAILING_NEWLINE_LINES[-1]
 
 
+def test_a_line_separator_inside_a_literal_is_not_a_line_break() -> None:
+    """`str.splitlines()` is wider than the separator the generator emits.
+
+    It also splits on `U+0085`, `U+2028` and `U+2029`. Each is an ordinary
+    character in a string literal — no rule here refuses it, and the L5X escaping
+    passes it through — so a writer that split on it would *delete* the character
+    from the user's program while emitting a well-formed document. The three are
+    pinned together because they are the whole reachable set: everything below
+    `U+0020` is escaped by the dialect before the writer sees it.
+    """
+    next_line = chr(0x0085)
+    line_separator = chr(0x2028)
+    paragraph_separator = chr(0x2029)
+    text = f"a{next_line}b{line_separator}c{paragraph_separator}d\nsecond line\n"
+    root = ET.fromstring(document(PROJECT, {("Conveyor", "latch"): text}, ControllerFacts()))
+    routine = root.find("./Controller/Programs/Program/Routines/Routine")
+    assert routine is not None
+    lines = routine.findall("./STContent/Line")
+    assert [line.get("Number") for line in lines] == ["0", "1"]
+    assert [line.text for line in lines] == [
+        f"a{next_line}b{line_separator}c{paragraph_separator}d",
+        "second line",
+    ]
+
+
 def test_a_routine_with_no_text_still_gets_a_routine_element() -> None:
     """`texts` is keyed by `(program, routine)` and a caller that omits a key is
     a caller bug, not a user's — but the document must still be well-formed and
@@ -427,6 +478,9 @@ def test_a_routine_with_no_text_still_gets_a_routine_element() -> None:
     routine = root.find("./Controller/Programs/Program/Routines/Routine")
     assert routine is not None
     assert routine.get("Name") == "latch"
+    # No text is no line, not one empty line: `"".split("\n")` would answer with
+    # one element, and an empty `<Line>` would be a line the routine does not have.
+    assert routine.findall("./STContent/Line") == []
 
 
 def test_every_emitted_name_is_a_legal_identifier() -> None:
@@ -441,17 +495,20 @@ def test_every_emitted_name_is_a_legal_identifier() -> None:
 
 
 def test_a_timer_tag_is_a_timer_structure() -> None:
-    """§7: `FbInstanceType("TON")` is the predefined `TIMER` structure, not an
-    AOI — so its members are the manual's, not ours."""
+    """RM003K p.116: a TONR is an `FBD_TIMER` structure, not an AOI or a ladder TIMER.
+
+    The structured-text instruction takes that structure as its only operand, so
+    the tag's `DataType` is the manual's type name.
+    """
     tag = parsed().find("./Controller/Programs/Program/Tags/Tag[@Name='jam']")
     assert tag is not None
-    assert tag.get("DataType") == "TIMER"
+    assert tag.get("DataType") == "FBD_TIMER"
 
 
 def test_the_preset_is_written_where_the_warning_rounds() -> None:
     """The preset path holds the same number `W-CAP-011` announces.
 
-    `_timer_structure` is the only writer of a `TIMER`'s `PRE`, and `PRE` is a
+    `_timer_structure` is the only writer of an `FBD_TIMER`'s `PRE`, and `PRE` is a
     count in the pack's base — so it counts with `duration_ticks`, the same call
     `negotiate` rounds with. A floor of this function's own would put `2` in the
     file for a 2_500_000 ns preset whose warning named 3 ms, and the fixture
@@ -462,23 +519,19 @@ def test_the_preset_is_written_where_the_warning_rounds() -> None:
 
 
 def test_a_counter_structure_writes_its_preset_unrounded() -> None:
-    """`_counter_structure` is brief-mandated and no test reached it — and no DSL
-    source can: `CAPABILITIES.blocks` is `frozenset()`, so `negotiate` refuses
-    every preset block before a `CounterPreset` exists, and this function is
-    reachable only by hand. The same coverage gap as the multi-line routine, and
-    the same reason the timer test above builds its own `TimerPreset`.
+    """`_counter_structure` writes the `FBD_COUNTER` shape and its raw preset.
 
-    Three things are pinned: the `COUNTER` shape, the member's name (the table's
-    key, read from the table), and the preset going in **raw** — the whole
-    difference between the two structures, because a counter's `PRE` is a count
-    and not a duration, so `duration_ticks` must not touch it. The fixture is
-    chosen so the two answers differ, or a rounding writer would pass this test as
-    well.
+    Three things are pinned: the structure's name (RM003K p.136 calls a CTUD's
+    operand an `FBD_COUNTER`), the member's name (the table's key, read from the
+    table), and the preset going in **raw** — the whole difference between the
+    timer and counter structures, because a counter's `PRE` is a count and not a
+    duration, so `duration_ticks` must not touch it. The fixture is chosen so the
+    two answers differ, or a rounding writer would pass this test as well.
     """
     preset = CounterPreset(value=2_500_000)
     assert duration_ticks(preset.value) != preset.value, "this fixture cannot tell the two apart"
     assert _counter_structure(preset) == (
-        '<Structure DataType="COUNTER">'
+        '<Structure DataType="FBD_COUNTER">'
         '<DataValueMember Name="PRE" DataType="DINT" Value="2500000"/>'
         "</Structure>"
     )

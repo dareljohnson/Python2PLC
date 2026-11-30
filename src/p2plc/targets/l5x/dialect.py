@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from ...ir.needs import LiteralKind
+from ...ir.program import CounterPreset, InitialValue, TimerPreset
 from ..base import quantize
 from .capabilities import CAPABILITIES, identifier
 
@@ -44,16 +45,18 @@ class Spelling:
 
 @dataclass(frozen=True, slots=True)
 class Invocation:
-    """How one block is called, and which of our parameters feed which operand.
+    """How one block is called, and which of our parameters set which member.
 
-    ``operands`` is the manual's operand list in the manual's order — the one
-    authority on the call's shape. ``feeds`` maps our parameter name to the
-    operand it supplies: that is where the two vocabularies are joined, and where
-    the enable question is either answered or refused.
+    RM003K's structured-text instructions take the structure tag and nothing
+    else: ``TONR(timer);`` after ``timer.TimerEnable := …;`` (p.119). ``call_name``
+    is that instruction's name, which is not always ours — ``TON`` is ``TONR``,
+    ``CTU`` is ``CTUD``, ``R_TRIG`` is ``OSRI``. ``settings`` joins the two
+    vocabularies: our parameter name on the left, the target member assigned
+    before the call on the right.
     """
 
-    operands: tuple[str, ...]
-    feeds: Mapping[str, str]
+    call_name: str
+    settings: Mapping[str, str]
     source: str
 
 
@@ -71,13 +74,13 @@ class Duration:
     base, and a target where it were not would fail that test loudly rather than
     write two numbers silently.
 
-    `DURATION` being ``None`` means the target has no *spelling* for a duration —
-    every block that takes a preset is refused in that world, and
-    `test_a_duration_and_a_preset_stand_or_fall_together` holds the two together.
-    It does not mean a count cannot be computed: `PRE` is a count in the time base,
-    which is a known fact about the controller, so `duration_ticks` answers in
-    every world. What that state cannot produce is the text, which is where
-    `time_literal` raises.
+    `DURATION` being ``None`` means the target has no spelling for a TIME
+    *literal in an expression*. It does not mean a preset cannot be written:
+    RM003K's preset is a DINT count in milliseconds (p.116), which
+    `duration_ticks` computes and `prologue` assigns as ``PRE`` before the call.
+    A TIME value written in a routine body is still refused, by
+    `Capabilities.unspellable_literals`, because no page evidences a ``T#…``
+    literal for this target.
     """
 
     unit_ns: int
@@ -153,42 +156,77 @@ def _escape(text: str) -> str:
 # `INVOCATIONS` and `MEMBERS` are keyed by our block name — the name in
 # `dsl/stdlib.py`'s `FB_PARAMS` — and their texts are the manual's.
 #
-# The shape, worked for the one row the notes already carry, so nothing is left
-# to invention:
+# 1756-RM003K (July 2008) is the manual that settles the instruction shape.
+# Each of our blocks is mapped to the structured-text instruction the manual
+# gives, which is not always the block's own name:
 #
-#   INVOCATIONS = {
-#       "TON": Invocation(
-#           operands=("preset", "accum"),   # RM014D p.221, minus `timer`
-#           feeds={"PT": "preset", "ACC": "accum"},  # ← the enable question:
-#           source="RM014D p.221",                   #   where does `IN` go?
-#       ),
-#   }
+#   our block   the manual's ST instruction   where
+#   TON         TONR                          p.116 (TON's ST form, p.104)
+#   TOF         TOFR                          p.120 (TOF's ST form, p.108)
+#   CTU         CTUD                          p.136 (CTU's ST form, p.128)
+#   R_TRIG      OSRI                          p.96
+#   F_TRIG      OSFI                          p.99
 #
-# `operands` lists what the *call* supplies, not the manual's listing entire: the
-# listing puts the timer structure first, and `invoke` writes that itself (it
-# builds `operands = [instance]` before it demands a feeder for each entry here),
-# so a `"timer"` entry would be an operand no parameter can feed — exactly what
-# `test_every_operand_is_fed_by_exactly_one_parameter` fails on, with
-# `operand 'timer' is fed by []`.
+# The ST instruction takes the structure tag and nothing else. The enable and
+# the other inputs are members assigned before the call — the manual's own
+# examples are ``TONR_01.TimerEnable := limit_switch1; TONR(TONR_01);`` (p.119),
+# ``CTUD_01.CUEnable := limit_switch1; CTUD(CTUD_01);`` (p.139) and
+# ``OSRI_01.InputBit := limit_switch1; OSRI(OSRI_01);`` (p.98). That is what
+# ``settings`` records, and it is the answer to the enable question: the enable
+# is a member, and the instruction is not conditioned.
 #
-# That commented `feeds` is the whole decision Task 1 Step 3c exists to make. The
-# notes do not settle it — the FB-enable row is open, and no source in hand says
-# that a skipped `TON` resets a timer the way IEC's `IN := FALSE` does — so `TON`
-# is in `REFUSALS` and this table has no `TON` row at all. `test_every_claimed_
-# block_is_spelled` and `test_every_block_the_dialect_spells_is_claimed` fail in
-# opposite directions until the two files agree, and they agree today by both
-# being empty: `CAPABILITIES.blocks` is empty because every name in `FB_PARAMS`
-# carries that same open row or is absent from both manuals outright.
-#
-# The same emptiness is why `MEMBERS` is empty: a member is only spellable in the
-# context of the block that owns it, and `REFUSALS` carries `TON.Q`, `TON.ET`,
-# `CTU.CV` and their neighbours instead. This table does not duplicate those
-# refusals — it holds nothing, and `member` raises for every block until the
-# notes settle one.
+# The preset is not in `settings` because it is not a call argument in the IR: it
+# lives on the declaration, and `prologue` writes it as ``instance.PRE`` (the
+# parameter table's spelling, pp.116 and 136; the examples write ``.Preset`` and
+# the notes record that conflict). The timer and counter members our IR reads are
+# mapped below; the ones it cannot spell (`ET`, `QU`, `QD`) stay in `REFUSALS`.
 
-INVOCATIONS: Mapping[str, Invocation] = {}
+INVOCATIONS: Mapping[str, Invocation] = {
+    "TON": Invocation(
+        call_name="TONR",
+        settings={"IN": "TimerEnable", "PT": "PRE"},
+        source="RM003K p.116; p.119",
+    ),
+    "TOF": Invocation(
+        call_name="TOFR",
+        settings={"IN": "TimerEnable", "PT": "PRE"},
+        source="RM003K p.120; p.123",
+    ),
+    "CTU": Invocation(
+        call_name="CTUD",
+        settings={"CU": "CUEnable", "R": "Reset", "PV": "PRE"},
+        source="RM003K p.136; p.139",
+    ),
+    "R_TRIG": Invocation(
+        call_name="OSRI",
+        settings={"CLK": "InputBit"},
+        source="RM003K p.96; p.98",
+    ),
+    "F_TRIG": Invocation(
+        call_name="OSFI",
+        settings={"CLK": "InputBit"},
+        source="RM003K p.99; p.101",
+    ),
+}
 
-MEMBERS: Mapping[str, Mapping[str, Spelling]] = {}
+MEMBERS: Mapping[str, Mapping[str, Spelling]] = {
+    # RM003K p.104/p.116-117: the TIMER/FBD_TIMER done bit is set when
+    # `.ACC >= .PRE`, which is what IEC's `Q` means. `.ACC` itself is a DINT in
+    # milliseconds, not the IEC `TIME` our `ET` carries, so `ET` stays refused.
+    "TON": {"Q": Spelling("DN", "RM003K p.104; p.116")},
+    "TOF": {"Q": Spelling("DN", "RM003K p.108; p.120")},
+    # p.136-137: the FBD_COUNTER's `ACC` is the accumulated count and `DN` is
+    # set when it is greater than or equal to `PRE`; those are IEC `CV` and `Q`.
+    # `QU`/`QD` are comparisons, not the FBD `CU`/`CD` pins, and stay refused.
+    "CTU": {
+        "Q": Spelling("DN", "RM003K p.136"),
+        "CV": Spelling("ACC", "RM003K p.136"),
+    },
+    # p.96/p.98 and p.99/p.101: the one-shot's output bit is true for one scan on
+    # the watched edge, which is what `Q` means on either trigger.
+    "R_TRIG": {"Q": Spelling("OutputBit", "RM003K p.96")},
+    "F_TRIG": {"Q": Spelling("OutputBit", "RM003K p.99")},
+}
 
 # `CONVERSIONS` is keyed by the name the IR carries — the DSL name, the one
 # `ir/needs.py` adds to a `Requirement`'s `functions` and the traversal hands to
@@ -316,15 +354,12 @@ COMMENT_BLOCK = Spelling("(* {text} *)", "PM007 p.10, p.33")
 # together is what would catch it being wrong.
 PRESET_BLOCKS = frozenset({"TON", "TOF", "TP"})
 
-# `None` is a designed state rather than an owed row. The pack refuses every block
-# that takes a preset until the notes settle the FB-enable row, and a target that
-# refuses every preset needs no duration *text* — which is exactly what `None`
-# records, and why `time_literal` raises rather than guessing. Nothing here is
-# waiting for an implementer to fill in: the only thing that clears it is the
-# notes settling `IN`, and Task 1 owns that. A *count* is a different matter and
-# is not owed: `PRE` is a count in the target's own time base (§7, and the notes'
-# preset row — milliseconds, DINT), which is known, so `duration_ticks` answers
-# in every world, spelling or no spelling.
+# `None` is a designed state: no page evidences a TIME *literal* for this target,
+# so a TIME value in an expression is refused by `unspellable_literals`. A preset
+# is a different thing and is not blocked by this: it is a DINT count in the
+# target's own time base (`PRE`, RM003K p.116), which `duration_ticks` computes
+# and `prologue` writes before the call. `time_literal` is the literal half and
+# raises rather than guessing.
 DURATION: Duration | None = None
 
 
@@ -341,21 +376,21 @@ def duration_ticks(ns: int) -> int:
     user-facing product of this cycle.
 
     Nothing here consults `DURATION`. `PRE` is a count in the target's time base
-    (§7, and the notes' preset row: milliseconds, DINT) — a known fact about the
-    controller rather than an owed measurement — so the count is available in
-    every world, including the one where `DURATION` is ``None`` because every
-    preset block is refused. What that state cannot produce is the *text*:
-    `time_literal` raises, and the negotiation is what makes that safe.
+    (§7, and RM003K p.116: milliseconds, DINT) — a known fact about the controller
+    rather than an owed measurement — so the count is available even though a TIME
+    literal is not. What the pack cannot produce is a ``T#…`` *literal*:
+    `time_literal` raises, and `unspellable_literals` is what keeps it from being
+    reached.
 
-    `writer._timer_structure` calls this rather than dividing by a millisecond of
-    its own, because the preset, the body literal and the tag's own value must be
-    one value.
+    `writer._timer_structure` and `prologue` both call this rather than dividing by
+    a millisecond of their own, because the preset, the body literal and the tag's
+    own value must be one value.
     """
     return quantize(ns, CAPABILITIES.time_base_ns)
 
 
 class LogixDialect:
-    """`Dialect` for Logix 5000, read from 1756-RM014D and 1756-PM007 (E1)."""
+    """`Dialect` for Logix 5000, read from 1756-RM014D, 1756-PM007 and 1756-RM003K (E1)."""
 
     def name(self, raw: str) -> str:
         """A declared name, spelled per the pack's identifier rule.
@@ -383,15 +418,17 @@ class LogixDialect:
         raise AssertionError(f"unhandled literal {value!r}")
 
     def time_literal(self, ns: int) -> str:
-        """A duration, as the target writes one.
+        """A TIME literal, as the target writes one.
 
-        `duration_ticks` decides the count and this spells it, so the value here
-        is the value `W-CAP-011` announced. Nothing in this method rounds.
+        This target has none: RM003K writes timer presets as DINT counts, not as
+        ``T#…`` literals, and `unspellable_literals` refuses a TIME value written
+        in a routine before the dialect is reached. If this raises, that refusal
+        is the piece that failed, not the manual.
         """
         if DURATION is None:
             raise AssertionError(
-                "a duration reached the dialect with no spelling; the negotiation "
-                "should have refused every block that takes a preset"
+                "a TIME literal reached the dialect with no spelling; the "
+                "negotiation should have refused it via unspellable_literals"
             )
         return DURATION.template.format(ticks=duration_ticks(ns))
 
@@ -405,23 +442,49 @@ class LogixDialect:
         return f"{self._spell(CONVERSIONS, iec_name)}({', '.join(args)})"
 
     def invoke(self, fb_name: str, instance: str, args: Sequence[tuple[str, str]]) -> str:
-        """A call of one FB instance, in the manual's operand order.
+        """A call of one FB instance: its settings, then the instruction.
 
-        The semicolon is not written here: the traversal adds it once, for every
-        statement, so a call and an assignment end their lines in one place.
+        RM003K's ST instructions take the structure tag alone. Each IR argument
+        becomes a member assignment before the call, so ``jam(IN=x)`` becomes
+        ``jam.TimerEnable := x; TONR(jam)`` — one line of ST, which the traversal
+        terminates with its own semicolon. The semicolon between the two is
+        written here because they are two statements on one source line.
         """
         rule = self._lookup(INVOCATIONS, fb_name)
-        passed = dict(args)
-        operands = [instance]
-        for operand in rule.operands:
-            name = self._feeder(rule, operand)
-            if name not in passed:
+        parts: list[str] = []
+        for name, value in args:
+            member = rule.settings.get(name)
+            if member is None:
                 raise AssertionError(
-                    f"{fb_name} needs {name!r} for its {operand!r} operand and the "
-                    f"call did not pass it"
+                    f"{fb_name} has no setting for {name!r}; the negotiation "
+                    f"should have refused it, or the table needs a row"
                 )
-            operands.append(passed[name])
-        return f"{fb_name}({', '.join(operands)})"
+            parts.append(f"{instance}.{member} := {value}")
+        parts.append(f"{rule.call_name}({instance})")
+        return "; ".join(parts)
+
+    def prologue(
+        self, fb_name: str, instance: str, initial: InitialValue | None
+    ) -> str | None:
+        """The preset, as the member assignment these instructions read before they run.
+
+        RM003K's function-block instructions take the preset from the instance's
+        own structure, not from the call: its TONR example writes
+        ``TONR_01.Preset := 500;`` before ``TONR(TONR_01);`` (p.119), and its
+        CTUD example does the same (p.139). The parameter table calls that member
+        ``PRE`` (pp.116, 136), and the *table* is what this pack follows — see
+        the note in `docs/l5x-format-notes.md` for why the example's spelling is
+        recorded but not copied. The value is the same count `duration_ticks`
+        computes, so a preset's text and the `PRE` in the tag data cannot state
+        two different numbers.
+        """
+        match initial:
+            case TimerPreset(ns=ns) if fb_name in ("TON", "TOF"):
+                return f"{instance}.PRE := {duration_ticks(ns)}"
+            case CounterPreset(value=value) if fb_name == "CTU":
+                return f"{instance}.PRE := {value}"
+            case _:
+                return None
 
     def member(self, fb_name: str, instance: str, member: str) -> str:
         """A member read.
@@ -465,16 +528,6 @@ class LogixDialect:
     @staticmethod
     def _literal(kind: LiteralKind, rendered: str) -> str:
         return LogixDialect._spell(LITERALS, kind).format(value=rendered)
-
-    @staticmethod
-    def _feeder(rule: Invocation, operand: str) -> str:
-        feeders = [name for name, feed in rule.feeds.items() if feed == operand]
-        if len(feeders) != 1:
-            raise AssertionError(
-                f"operand {operand!r} is fed by {feeders}; each operand is fed by "
-                f"exactly one parameter, or the block belongs in REFUSALS"
-            )
-        return feeders[0]
 
     @staticmethod
     def _spell(table: Mapping[Any, Spelling], key: object) -> str:

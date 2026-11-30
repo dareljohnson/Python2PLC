@@ -11,7 +11,9 @@ END_VAR
 
 (* timers [ST] *)
 (* Both timers, from one input *)
+on_delay.PT := T#30ms;
 on_delay(IN := start);
+off_delay.PT := T#20ms;
 off_delay(IN := start);
 delayed := on_delay.Q;
 held := off_delay.Q;

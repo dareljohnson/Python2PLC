@@ -6,12 +6,14 @@ from p2plc.frontend.builder import build_routine_body
 from p2plc.frontend.loader import SpanFactory
 from p2plc.frontend.symbols import SymbolTable, collect_declarations
 from p2plc.ir.nodes import Assign, Binary, BinaryOp, FbInvoke, For, If, Lit, Member, Ref, Stmt
+from p2plc.ir.types import IEC_DINT
 
 SPANS = SpanFactory("ex.py")
 
 PROGRAM = """
 from p2plc import (
-    BOOL, INT, DINT, TIME, TON, R_TRIG, TIMER, INPUT, OUTPUT, INTERNAL, plc_program, routine, ST
+    BOOL, INT, DINT, SINT, UINT, TIME, TON, R_TRIG, TIMER,
+    INPUT, OUTPUT, INTERNAL, plc_program, routine, ST
 )
 
 E_Stop: BOOL = INPUT(di=0)
@@ -22,6 +24,8 @@ class P:
     run: BOOL = OUTPUT(do=0)
     tally: INT = INTERNAL(initial=0)
     index: INT = INTERNAL(initial=0)
+    narrow: SINT = INTERNAL(initial=0)
+    unsigned: UINT = INTERNAL(initial=0)
     sealed: BOOL = INTERNAL(initial=False)
     wide: DINT = INTERNAL(initial=0)
     edge: R_TRIG = INSTANCE()
@@ -112,6 +116,42 @@ def test_assigning_an_incompatible_type_is_rejected() -> None:
 def test_assigning_a_narrower_type_is_rejected() -> None:
     """DINT -> INT is a loss of range, so it needs an explicit conversion."""
     assert failure("run", "self.tally = self.wide") == "E-TYP-085"
+
+
+def test_a_literal_is_checked_by_its_value_not_by_its_width() -> None:
+    """A literal has no stored width, so the question is whether its value fits.
+
+    `40000` fits a DINT and not an INT; `1` fits a SINT even though the expression
+    path types a small integer as `INT`; `-1` does not fit a UINT. Before this
+    rule, the first was accepted (emitting an INT literal the controller cannot
+    hold) and the other two were refused (asking for a conversion function that
+    is not needed).
+    """
+    assert failure("run", "self.tally = 40000") == "E-TYP-085"
+    (stmt,) = built("run", "self.wide = 40000")
+    assert isinstance(stmt, Assign)
+    assert isinstance(stmt.value, Lit)
+    assert stmt.value.type is IEC_DINT
+    assert built("run", "self.narrow = 1")
+    assert failure("run", "self.narrow = 128") == "E-TYP-085"
+    assert built("run", "self.unsigned = 1")
+    assert failure("run", "self.unsigned = -1") == "E-TYP-085"
+
+
+def test_a_for_loop_bound_must_fit_its_int_counter() -> None:
+    """The counter is an INT, so a bound the counter cannot hold is not a loop a
+    controller can run: `range(0, 40000)` would emit `FOR i := 0 TO 39999` with an
+    INT `i`."""
+    assert (
+        failure(
+            "run",
+            """
+            for self.index in range(0, 40000):
+                self.tally = self.index
+            """,
+        )
+        == "E-TYP-082"
+    )
 
 
 def test_a_function_block_invocation_records_named_arguments() -> None:

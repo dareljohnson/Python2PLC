@@ -19,8 +19,11 @@ END_VAR
 
 (* count [ST] *)
 (* Every counter, and every output they publish *)
+up.PV := 2;
 up(CU := pulse, R := clear);
+down.PV := 2;
 down(CD := pulse, LD := load);
+both.PV := 2;
 both(CU := pulse, CD := down_pulse, R := clear, LD := load);
 up_count := up.CV;
 down_count := down.CV;

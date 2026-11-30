@@ -51,8 +51,20 @@ def _illegal_characters(value: str) -> list[str]:
     )
 
 
-def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
-    """What this target cannot express about this program. Pure."""
+def negotiate(
+    requirement: Requirement,
+    target: Target,
+    *,
+    aliased: frozenset[str] = frozenset(),
+) -> DiagnosticSet:
+    """What this target cannot express about this program. Pure.
+
+    ``aliased`` is the set of logical channels the user has supplied a chassis
+    address for (``"DI0"``, ``"DO0"``, …). Those tags are bound by the writer, so
+    ``W-CAP-013`` — "emitted as an unbound tag" — would be false about them.
+    Everything else about the function remains a comparison of the requirement
+    with the target's capabilities.
+    """
     capabilities = target.capabilities
     problems: list[Diagnostic] = []
 
@@ -113,6 +125,29 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
                 capabilities.refusals.get(name, "this target has no such instruction"),
             )
         )
+
+    # A block can be expressible while one of its members is not. That refusal is
+    # per construct, keyed ``<block>.<member>`` exactly as the pack's table spells
+    # it, and only for a block the table already claims: a refused block's
+    # members are not a second finding, they are the same one.
+    seen_members: set[str] = set()
+    for member_use in requirement.members:
+        if member_use.block not in capabilities.blocks:
+            continue
+        key = f"{member_use.block}.{member_use.member}"
+        if key in seen_members:
+            continue
+        seen_members.add(key)
+        reason = capabilities.refusals.get(key)
+        if reason is not None:
+            problems.append(
+                error(
+                    "E-CAP-003",
+                    f"target {target.name!r} cannot express {key}",
+                    member_use.span,
+                    reason,
+                )
+            )
 
     for pou in requirement.headless_pous:
         problems.append(
@@ -225,6 +260,10 @@ def negotiate(requirement: Requirement, target: Target) -> DiagnosticSet:
                 # Not an I/O-bound tag. The writer's `_io_note` reads the same
                 # fact behind the same guard; a warning here would name a channel
                 # that does not exist.
+                continue
+            if f"{tag.io.kind.value}{tag.io.channel}" in aliased:
+                # The user supplied the chassis address; the writer emits an alias
+                # and this warning would be false.
                 continue
             problems.append(
                 warning(

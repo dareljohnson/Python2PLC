@@ -1,8 +1,8 @@
 """The corpus: seven programs, and what the whole pipeline does with them.
 
-Two of the seven — `control_flow` and `fault_divide` — produce a `.L5X`; the
-other five are refused by the pack, by name, and that refusal is pinned per case
-in `test_structure.py` rather than asserted here.
+Four of the seven — `control_flow`, `fault_divide`, `conveyor` and `timers` —
+produce a `.L5X`; the other three are refused by the pack, by name, and that
+refusal is pinned per case in `test_structure.py` rather than asserted here.
 """
 
 from __future__ import annotations

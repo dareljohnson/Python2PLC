@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ...diagnostics import DiagnosticSet
 from ...generators.base import Artifact
 from ...generators.dialect import Dialect
 from ...ir.program import Language, Project
@@ -43,6 +44,10 @@ class L5xTarget:
     def identifier(self, raw: str) -> str:
         """The pack's identifier rule. The same function `LOGIX.name` is."""
         return identifier(raw)
+
+    def validate(self, project: Project) -> DiagnosticSet:
+        """Nothing beyond the capability table: the L5X pack spells every statement."""
+        return DiagnosticSet()
 
     def write(
         self,

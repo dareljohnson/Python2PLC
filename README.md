@@ -64,16 +64,18 @@ the output to the tags you care about.
 
 | Command | What it does |
 |---|---|
-| `uv run p2plc build SOURCE [-l LANGUAGE] [--target TARGET] [--processor TYPE] [-o DIR] [--force]` | Translate and write one file per program organisation unit, or a controller project for `--target` |
+| `uv run p2plc build SOURCE [-l LANGUAGE] [--target TARGET] [--processor TYPE] [--io-map CHANNEL=ADDRESS] [-o DIR] [--force]` | Translate and write one file per program organisation unit, or a controller project for `--target` |
 | `uv run p2plc inspect SOURCE` | Print what the compiler understood — tags, routines, types, memory |
 | `uv run p2plc targets` | List the controller targets this build can write, and what each refuses |
+| `uv run p2plc gui` | Open the editor window (requires the `gui` extra) |
 | `uv run p2plc sim SOURCE [-n SCANS] [--scan-ms MS] [--set NAME=VALUE] [--watch TAG] [--trace]` | Run the program in the soft PLC |
 
 ```bash
 # Write a Rockwell Studio 5000 project instead of an IEC file.
-# The quick start's program uses R_TRIG and CTU, which this target refuses for
-# now — run `p2plc targets` to see the constructs it can spell. The line below
-# is the command's shape; on a program it accepts it writes the project.
+# The quick start's R_TRIG and CTU are mapped to the Logix OSRI and CTUD
+# instructions, so this writes a controller project. Run `p2plc targets` for the
+# constructs the pack still refuses (CTD, CTUD, SR, RS, TP, conversions and
+# MIN/MAX/LIMIT/SEL).
 uv run p2plc build conveyor.py --target l5x --processor 1769-L33ER
 
 # See which controller targets this build can write, and what they refuse
@@ -87,6 +89,53 @@ stop you, not be silently replaced.
 `--processor` is optional, and leaving it out is the right answer when you do not
 know it: the project then records no processor type, because a guessed one would
 name hardware you may not own.
+
+`--io-map` is how a wired tag becomes a real controller alias. The DSL names a
+logical channel (`di=0`); the chassis address is a fact only you know:
+
+```console
+uv run p2plc build conveyor.py --target l5x \
+  --io-map DI0=Local:1:I.Data.0 \
+  --io-map DO0=Local:1:O.Data.0
+```
+
+Mapped channels become `TagType="Alias" AliasFor="…"`; an unmapped one stays a
+base tag and keeps the `W-CAP-013` warning that tells you to alias it in Logix
+Designer. The same field is in the GUI.
+
+For a MicroLogix 1100/1400, the target writes the rung listing and symbol table
+that RSLogix Micro's ASCII editor and database import take:
+
+```console
+uv run p2plc build conveyor.py --target ml1100 -o out/
+```
+
+`out/<project>.LAD.txt` contains the `SOR … EOR` rungs and the
+`Address,Symbol,Description` rows. Paste the rungs into ASCII Edit Mode and save
+the CSV rows into the address/symbol database. The 1100 can use free Starter
+Lite; the 1400 needs the paid full edition.
+
+## The editor
+
+```console
+uv sync --extra gui
+uv run p2plc gui
+```
+
+The window is a thin layer over the same compiler and targets the command line
+uses:
+
+- write or paste a program in the left pane;
+- choose **IEC 61131-3 (Structured Text)** or **Studio 5000 (.L5X)**;
+- press **Translate** to see the emitted file and every diagnostic the frontend
+  and the target produced;
+- press **Save** to write the artifact atomically into the directory in the
+  window.
+
+It opens with the quick-start conveyor program, whose `R_TRIG` and `CTU` the L5X
+target now maps, so both targets produce output on the first press. Programs using
+a construct the target refuses show the refusal and its reason instead of a
+document, exactly as `p2plc build` does.
 
 ## The five rules that surprise Python programmers
 
@@ -109,15 +158,24 @@ The build is deliberately narrow, and this list is what it does not do:
   other four languages, but Ladder Diagram, Function Block Diagram, Sequential
   Function Chart and Instruction List are cycle 3.
 - **`.L5X` for Studio 5000 only, and only for what that target can spell.**
-  `build --target l5x` writes a Rockwell Studio 5000 project, and `p2plc targets`
-  lists the constructs that target cannot spell: one the pack cannot express
-  (most timers, counters, edge blocks and conversion functions, for now) is
-  refused with a reason rather than guessed at. The CCW/Micro800 and MicroLogix
-  targets are not here yet, and the format study says which language/target
-  combinations are honest and which are not. Note that Instruction List has no
-  `.L5X` representation at all, and that SFC needs the paid Logix 5000 target.
-- **No GUI.** The Flet editor is not wired to the compiler yet; the spikes in
-  `docs/spikes/` say what packaging and the code editor cost.
+  `build --target l5x` writes a Rockwell Studio 5000 project. Timers, counters
+  and edge triggers are mapped to the Logix instructions their manuals document
+  (`TONR`, `TOFR`, `CTUD`, `OSRI`, `OSFI`); the pack still refuses `TP`, `CTD`,
+  `CTUD`, `SR`, `RS`, the conversion functions and `MIN`/`MAX`/`LIMIT`/`SEL`,
+  because no page in the manuals in hand settles them. `p2plc targets` lists the
+  current set. The CCW/Micro800 target is not here yet.
+- **MicroLogix 1100/1400: first ladder slice.** `build --target ml1100` or
+  `--target ml1400` writes a rung listing (`SOR … EOR`) and an address/symbol CSV
+  for RSLogix Micro's ASCII editor. It covers straight-line routines, BOOL
+  logic, `TON`/`TOF`, `CTU` and `R_TRIG`; `if`/`for`/`return`, arithmetic,
+  `CTD`/`CTUD`, `F_TRIG`, `SR`/`RS` and functions are refused by name. The 1100
+  can use the free Starter Lite edition; the 1400 needs the paid full edition.
+  The `.RSS` automation helper needs a licensed full product, so the listing is
+  currently pasted into Starter Lite rather than written as a project file.
+- **The GUI is an editor, not yet a simulator.** `p2plc gui` compiles and shows
+  the artifact with its diagnostics, but it does not open or save `.py` files, jump
+  to a diagnostic's line, or run the program. `docs/gui.md` lists the next slices,
+  including the `flet-code-editor` upgrade and the simulator panel.
 
 ## Where to look next
 

@@ -40,7 +40,7 @@ from ..ir.types import (
     NumType,
     can_widen,
 )
-from .literal import int_constant, keyword_map
+from .literal import int_constant, integer_type, keyword_map
 from .loader import SpanFactory
 from .symbols import SymbolTable
 from .typecheck import Elaborator, assignment_ok
@@ -172,7 +172,7 @@ class BodyBuilder:
         if not assignment_ok(value, target.type):
             self._fail(
                 "E-TYP-085",
-                f"cannot assign {value.type.name} to a {target.type.name} tag",
+                f"cannot assign {value.type.name} to a tag of type {target.type.name}",
                 node,
                 "widen the value, or convert it explicitly",
             )
@@ -344,7 +344,16 @@ class BodyBuilder:
                     "translated faithfully",
                 )
                 return None
-            step = Lit(step_value, IEC_INT, span)
+            step_iec = integer_type(step_value)
+            if step_iec is None:
+                self._fail(
+                    "E-TYP-094",
+                    f"a for-loop step of {step_value} is too large for any IEC integer",
+                    step_node,
+                    "a controller integer holds at most 64 bits",
+                )
+                return None
+            step = Lit(step_value, step_iec, span)
         else:
             step = Lit(1, IEC_INT, span)
         for label, bound in (("start", start), ("stop", stop)):
@@ -354,6 +363,17 @@ class BodyBuilder:
                     f"a range {label} must be a literal or a declared integer tag",
                     node.iter,
                     "this is what makes the loop's worst-case run time provable",
+                )
+                return None
+            if not assignment_ok(bound, IEC_INT):
+                # The counter is an INT (checked above), so a bound the counter
+                # cannot hold would emit a loop the controller cannot run: a
+                # `40000` stop emits `FOR i := 0 TO 39999` with an INT `i`.
+                self._fail(
+                    "E-TYP-082",
+                    f"the range {label} does not fit the INT loop counter",
+                    node.iter,
+                    "use a bound an INT can hold, or count with a DINT tag another way",
                 )
                 return None
         body = self.body(node.body)
