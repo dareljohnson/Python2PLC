@@ -104,11 +104,56 @@ licensed machine elsewhere, is required for the `.RSS` route.
   embedded `I:0.0/n` / `O:0.0/n` addresses. The conveyor's seven rungs were also
   pasted into a new ML1100 project, including `ONS`, `CTU` and
   `MOV C5:0.ACC N7:0`, and Starter Lite's **project verification reports no
-  errors**. That is syntax and project acceptance; runtime behaviour still needs
-  an Emulate run. The address/symbol CSV's import layout remains untested.
+  errors**. That is syntax and project acceptance; the Emulate run is recorded
+  below. The address/symbol CSV's import layout remains untested.
 
 - **Full product (1100/1400)**: a licensed install for the COM probe
-  (`tools/probe_rslogix_micro.cmd`) and for RSLogix Emulate 500.
+  (`tools/probe_rslogix_micro.cmd`) and the `.RSS` writer. It is not needed for
+  Starter Lite's editor or for RSLogix Emulate 500.
+
+### Emulate 500: verified, 2026-11-30
+
+RSLogix Emulate 500 6.00.00.07 emulates MicroLogix 1100 Series A/B and 1400
+Series A (its release notes list all three). The conveyor project was run through
+the following sequence:
+
+1. In Starter Lite, **Edit → Verify Project** (status: "Verify has completed, no
+   errors found"), then **File → Save As**. A project that was only saved is
+   rejected with "This SLC500 program must be compiled before it can be
+   emulated"; the save *after* verification carries the compiled image.
+2. Start **RSLinx Classic first**, then **RSLogix Emulate 500**, and open the
+   compiled `.RSS` (File → Open; accept Main File #2 and the emulated station).
+3. Press Run. The emulator showed the project path in its title and
+   `Mode: Run` / `Server: RSLinx` in its status bar; RSLinx's RSWho listed
+   `01, MicroLogix 1100` under `EMU500-1, DH-485`.
+
+The start order is not cosmetic. Restarting Emulate while RSLinx's EMU500 driver
+is loaded fails with `Can't load ...\RSLinx\EMU500X.DLL`; restarting RSLinx while
+Emulate is running fails with `The emulator support DLL cannot be located or
+loaded`. Stop both and start RSLinx, then Emulate.
+
+**What this proves:** the generated rung listing compiles in Starter Lite, and the
+compiled image loads and scans in Emulate 500. **What it does not prove:** that
+the tag values match the simulator. Emulate does not simulate I/O; inputs stay in
+their last state, so the conveyor needs a start signal. On this machine that
+stimulus has no supported path:
+
+- RSLinx Classic Lite has no DDE/OPC. Topic Configuration entries exist, but a
+  DDE `ConnectTo` fails, and Rockwell's RSLinx documentation lists DDE/OPC as
+  unsupported in Lite.
+- Starter Lite's **Comms → Go Online** against `EMU500-1` fails with
+  `Not able to start emulator`, even with the project path set to Processor
+  `EMU500-1`, Node 1.
+- The embedded RSWho control in the Communications/Who Active dialogs fails with
+  `Failed to show RSWho. Need register file: ...\RSOBSERV.exe`;
+  `RSOBSERV /RegServer` did not change it.
+
+A licensed RSLinx Classic (Single Node or higher, for DDE/OPC), a full RSLogix
+500 online session, or a physical MicroLogix 1100/1400 would supply the missing
+stimulus and read-back. The license-free alternative is an emulator debug file:
+Starter Lite can create one (a program file with the Debug attribute), but the
+emulator rejected the debug-file project as uncompiled in this trial. That
+remains unresolved.
 
 ## Implemented so far
 
@@ -179,9 +224,10 @@ IR one.
    creates the `.RSS`; requires a licensed full RSLogix Micro or a licensed
    machine elsewhere.
 6. **Oracle**: open the generated `.RSS` in RSLogix Emulate 500, run scans, and
-   compare the tag values/traces with the soft-PLC simulator. Until that passes,
-   the target is unproven in the same way the L5X target is unproven without
-   Studio 5000.
+   compare the tag values/traces with the soft-PLC simulator. The load-and-scan
+   half passed on 2026-11-30; the value comparison is blocked by the missing
+   stimulus path on this machine. Until it passes, the target is unproven in the
+   same way the L5X target is unproven without Studio 5000.
 
 ## What is not being done
 
