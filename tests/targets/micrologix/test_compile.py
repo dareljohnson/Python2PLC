@@ -61,18 +61,28 @@ class Conveyor:
         self.part_count = self.parts.CV
 '''
 
-UNSUPPORTED = '''
-from p2plc import BOOL, INTERNAL, plc_program, routine, ST
+CONTROL = '''
+from p2plc import BOOL, INT, INPUT, INTERNAL, plc_program, routine, ST
 
 
-@plc_program(name="Branch")
-class Branch:
+@plc_program(name="Choose")
+class Choose:
+    mode: BOOL = INPUT(di=0)
+    a: INT = INTERNAL(initial=0)
+    b: INT = INTERNAL(initial=0)
     flag: BOOL = INTERNAL(initial=False)
+    other: BOOL = INTERNAL(initial=False)
 
     @routine(language=ST)
     def run(self):
-        if self.flag:
+        if self.mode:
+            self.a = self.a + 1
+            self.flag = True
+        else:
+            self.b = 5
             self.flag = False
+        if self.a > 10:
+            self.other = ~self.flag
 '''
 
 MATH = '''
@@ -249,11 +259,88 @@ def test_the_artifact_lists_the_files_the_rungs_address() -> None:
     assert "Data files (minimum element counts):\nB3 1\nT4 2" in timers.value.artifact.text
 
 
-def test_an_if_is_refused_before_any_rung_exists() -> None:
-    result = build(UNSUPPORTED)
+def test_if_else_latches_each_selection_before_its_body() -> None:
+    result = build(CONTROL)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC I:0.0/0 OTE B3:0/2 EOR" in text
+    assert "SOR XIC B3:0/2 ADD N7:0 1 N7:0 EOR" in text
+    assert "SOR XIC B3:0/2 OTL B3:0/0 EOR" in text
+    assert "SOR XIO B3:0/2 MOV 5 N7:1 EOR" in text
+    assert "SOR XIO B3:0/2 OTU B3:0/0 EOR" in text
+    assert "SOR GRT N7:0 10 OTE B3:0/3 EOR" in text
+    assert "SOR XIO B3:0/0 OTE B3:0/4 EOR" in text
+    assert "SOR XIC B3:0/3 XIC B3:0/4 OTL B3:0/1 EOR" in text
+    assert "SOR XIC B3:0/3 XIO B3:0/4 OTU B3:0/1 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 2" in text
+
+
+def test_a_nested_if_guards_its_selection_with_the_outer_bit() -> None:
+    source = '''
+from p2plc import BOOL, INT, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Nested")
+class Nested:
+    mode: BOOL = INPUT(di=0)
+    a: INT = INTERNAL(initial=0)
+    b: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        if self.mode:
+            if self.a > 10:
+                self.b = 1
+'''
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC I:0.0/0 OTE B3:0/0 EOR" in text
+    assert "SOR XIC B3:0/0 GRT N7:0 10 OTE B3:0/1 EOR" in text
+    assert "SOR XIC B3:0/1 MOV 1 N7:1 EOR" in text
+
+
+def test_a_block_call_inside_a_branch_is_refused() -> None:
+    source = '''
+from p2plc import BOOL, TIME, TON, TIMER, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="GuardedTimer")
+class GuardedTimer:
+    run_it: BOOL = INPUT(di=0)
+    flag: BOOL = INTERNAL(initial=False)
+    delay: TON = TIMER(preset=TIME(ms=10))
+
+    @routine(language=ST)
+    def run(self):
+        if self.flag:
+            self.delay(IN=self.run_it)
+'''
+    result = build(source)
     assert isinstance(result, Err)
-    assert any(d.code == "E-CAP-003" for d in result.diagnostics.errors)
-    assert any("if/elif" in d.message for d in result.diagnostics.errors)
+    assert any(
+        "block call inside an if" in d.message for d in result.diagnostics.errors
+    )
+
+
+def test_a_time_tag_assignment_is_refused_instead_of_crashing() -> None:
+    source = '''
+from p2plc import TIME, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Timed")
+class Timed:
+    elapsed: TIME = INTERNAL(initial=0)
+    copy: TIME = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.copy = self.elapsed
+'''
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("TIME assignment" in d.message for d in result.diagnostics.errors)
+    assert any("TIME tag as a value" in d.message for d in result.diagnostics.errors)
 
 
 def test_integer_arithmetic_becomes_math_rungs() -> None:
@@ -436,6 +523,16 @@ class Divider:
     assert any("analog I/O point" in d.message for d in result.diagnostics.errors)
 
 
+def test_an_explicit_timer_preset_is_refused_where_it_cannot_be_honoured() -> None:
+    source = TIMERS.replace(
+        "self.on_delay(IN=self.start)",
+        "self.on_delay(IN=self.start, PT=TIME(ms=5))",
+    )
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("explicit PT" in d.message for d in result.diagnostics.errors)
+
+
 def test_an_explicit_counter_preset_is_refused_where_it_cannot_be_honoured() -> None:
     source = COUNT_UP_DOWN.replace(
         "self.counter(CU=self.up, CD=self.down, R=self.reset, LD=self.load)",
@@ -506,10 +603,11 @@ def test_standard_functions_become_comparisons_moves_and_abs() -> None:
     assert "SOR GEQ N7:1 N7:0 MOV N7:0 N7:8 EOR" in text
     assert "SOR LEQ N7:8 N7:0 MOV N7:0 N7:5 EOR" in text
     assert "SOR GRT N7:8 N7:0 MOV N7:8 N7:5 EOR" in text
-    assert "SOR XIC I:0.0/0 MOV N7:0 N7:6 EOR" in text
-    assert "SOR XIO I:0.0/0 MOV N7:1 N7:6 EOR" in text
+    assert "SOR XIC I:0.0/0 OTE B3:0/0 EOR" in text
+    assert "SOR XIC B3:0/0 MOV N7:0 N7:6 EOR" in text
+    assert "SOR XIO B3:0/0 MOV N7:1 N7:6 EOR" in text
     assert "SOR ADD N7:9 N7:10 N7:7 EOR" in text
-    assert "Data files (minimum element counts):\nN7 11" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 11" in text
 
 
 def test_sel_with_a_comparison_selector_uses_the_negated_comparison() -> None:
@@ -520,8 +618,9 @@ def test_sel_with_a_comparison_selector_uses_the_negated_comparison() -> None:
     result = build(source)
     assert isinstance(result, Ok), result.diagnostics.items
     text = result.value.artifact.text
-    assert "SOR GRT N7:0 N7:1 MOV N7:0 N7:6 EOR" in text
-    assert "SOR LEQ N7:0 N7:1 MOV N7:1 N7:6 EOR" in text
+    assert "SOR GRT N7:0 N7:1 OTE B3:0/0 EOR" in text
+    assert "SOR XIC B3:0/0 MOV N7:0 N7:6 EOR" in text
+    assert "SOR XIO B3:0/0 MOV N7:1 N7:6 EOR" in text
 
 
 def test_a_standard_function_on_non_int_values_is_refused() -> None:

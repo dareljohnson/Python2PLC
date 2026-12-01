@@ -31,12 +31,13 @@ from ...ir.nodes import (
     Ref,
     Return,
     SourceSpan,
+    Stmt,
     TimeLit,
     Unary,
     UnaryOp,
 )
 from ...ir.program import CounterPreset, IoKind, Project, Tag, TimerPreset
-from ...ir.types import IEC_INT, BoolType, FbInstanceType, NumType
+from ...ir.types import IEC_INT, BoolType, FbInstanceType, NumType, TimeType
 from ..base import quantize
 from .ladder import (
     AddressBook,
@@ -185,21 +186,50 @@ def validate_project(project: Project) -> DiagnosticSet:
             )
     for pou in project.pous:
         for routine in pou.routines:
-            for statement in routine.body:
-                problems.extend(_validate_statement(statement))
+            problems.extend(_validate_block(routine.body, in_branch=False))
     return DiagnosticSet(tuple(problems))
 
 
-def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> list[Diagnostic]:
+def _validate_block(statements: tuple[Stmt, ...], *, in_branch: bool) -> list[Diagnostic]:
+    problems: list[Diagnostic] = []
+    for statement in statements:
+        problems.extend(_validate_statement(statement, in_branch=in_branch))
+    return problems
+
+
+def _validate_statement(statement: Stmt, *, in_branch: bool = False) -> list[Diagnostic]:
+    problems: list[Diagnostic]
     match statement:
-        case Assign(value=value):
-            return _validate_expression(value)
+        case Assign(target=target, value=value):
+            problems = []
+            if isinstance(target.type, TimeType):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        "a TIME assignment",
+                        target.span,
+                        "this pack has not chosen a TIME representation yet; "
+                        "compute with INT milliseconds",
+                    )
+                )
+            problems.extend(_validate_expression(value))
+            return problems
         case FbInvoke(fb_name=name, args=args, span=span):
             # An unsupported block is `negotiate`'s error, with the pack's own
             # reason; validating it here would report the same fact twice.
             if name not in SUPPORTED_BLOCKS:
                 return []
-            problems: list[Diagnostic] = []
+            if in_branch:
+                return [
+                    _unsupported(
+                        statement,
+                        "a block call inside an if",
+                        span,
+                        "ladder updates every block every scan; move the call out "
+                        "of the branch, or assign its outputs",
+                    )
+                ]
+            problems = []
             passed = {arg: value for arg, value in args}
             if name in ("TON", "TOF", "TP") and "IN" not in passed:
                 problems.append(_unsupported(statement, f"a {name} with no IN", span, "pass IN="))
@@ -208,6 +238,16 @@ def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> lis
             if name == "CTD" and ("CD" not in passed or "LD" not in passed):
                 problems.append(
                     _unsupported(statement, "a CTD with no CD or LD", span, "pass CD= and LD=")
+                )
+            if name in ("TON", "TOF", "TP") and "PT" in passed:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"a {name} with an explicit PT",
+                        span,
+                        "this pack takes a timer preset from TIMER(preset=...); "
+                        "remove PT= from the call",
+                    )
                 )
             if name in ("CTU", "CTD") and "PV" in passed:
                 problems.append(
@@ -245,12 +285,13 @@ def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> lis
                 else:
                     problems.extend(_validate_expression(value))
             return problems
-        case If(span=span):
-            return [
-                _unsupported(
-                    statement, "an if/elif", span, "ladder branches are not emitted yet"
-                )
-            ]
+        case If(branches=branches, orelse=orelse):
+            problems = []
+            for branch in branches:
+                problems.extend(_validate_expression(branch.condition))
+                problems.extend(_validate_block(branch.body, in_branch=True))
+            problems.extend(_validate_block(orelse, in_branch=True))
+            return problems
         case For(span=span):
             return [_unsupported(statement, "a for loop", span, "ladder has no counted loop")]
         case Return(span=span):
@@ -270,6 +311,16 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
     match expression:
         case Ref(type=FbInstanceType()):
             return [_unsupported(expression, "a block instance as a value", expression.span)]
+        case Ref(type=TimeType()):
+            return [
+                _unsupported(
+                    expression,
+                    "a TIME tag as a value",
+                    expression.span,
+                    "this pack has not chosen a TIME representation yet; "
+                    "compute with INT milliseconds",
+                )
+            ]
         case Ref() | Lit() | TimeLit() | Member():
             return []
         case Call() as call:
@@ -526,22 +577,82 @@ class _Compiler:
             case _:
                 raise AssertionError(f"no negated condition for {expression!r}")
 
-    def statement(self, statement: Assign | FbInvoke) -> None:
+    def block(self, statements: tuple[Stmt, ...], guard: tuple[str, ...]) -> None:
+        for statement in statements:
+            match statement:
+                case If():
+                    self.conditional(statement, guard)
+                case Assign() | FbInvoke():
+                    self.statement(statement, guard)
+                case For() | Return():
+                    raise AssertionError(
+                        f"validated but uncompiled statement: {statement!r}"
+                    )
+                case _:
+                    assert_never(statement)
+
+    def conditional(self, node: If, guard: tuple[str, ...]) -> None:
+        """An if/elif/else over assignments.
+
+        Every branch's selection is latched into its own bit before any body
+        runs, so a body that writes a tag named in a condition cannot change
+        which branch is taken later in the same scan. The masks are the earlier
+        selection bits, not a second evaluation of their conditions.
+        """
+        selections: list[str] = []
+        for branch in node.branches:
+            selected = self.temp("case")
+            not_taken = [xio(previous) for previous in selections]
+            self.rungs.append(
+                rung(*guard, *not_taken, *self.condition(branch.condition), ote(selected))
+            )
+            selections.append(selected)
+        for branch, selected in zip(node.branches, selections, strict=True):
+            self.block(branch.body, (xic(selected),))
+        if node.orelse:
+            not_taken = [xio(previous) for previous in selections]
+            self.block(node.orelse, (*guard, *not_taken))
+
+    def assign_bit(self, value: Expr, destination: str, guard: tuple[str, ...]) -> None:
+        """A conditional BOOL assignment, which holds when the branch is not taken.
+
+        OTE would clear the bit on a false rung, but the simulator leaves the
+        tag unchanged when the statement is not executed. The value goes into a
+        helper first, so a value that reads ``destination`` sees its value from
+        before either latch rung.
+        """
+        if isinstance(value, Lit) and value.value is True:
+            self.rungs.append(rung(*guard, otl(destination)))
+            return
+        if isinstance(value, Lit) and value.value is False:
+            self.rungs.append(rung(*guard, otu(destination)))
+            return
+        computed = self.temp("if")
+        self.rungs.append(rung(*self.condition(value), ote(computed)))
+        self.rungs.append(rung(*guard, xic(computed), otl(destination)))
+        self.rungs.append(rung(*guard, xio(computed), otu(destination)))
+
+    def statement(self, statement: Assign | FbInvoke, guard: tuple[str, ...]) -> None:
+        if isinstance(statement, FbInvoke) and guard:
+            raise AssertionError(f"a block call inside an if was validated: {statement!r}")
         match statement:
             case Assign(target=target, value=value):
                 destination = self.addresses[target.path]
                 if isinstance(target.type, BoolType):
-                    self.rungs.append(rung(*self.condition(value), ote(destination)))
+                    if guard:
+                        self.assign_bit(value, destination, guard)
+                    else:
+                        self.rungs.append(rung(*self.condition(value), ote(destination)))
                 elif isinstance(value, Binary) and value.op in MATH:
                     left_value = self.value(value.left)
                     right_value = self.value(value.right)
                     self.rungs.append(
-                        rung(MATH[value.op](left_value, right_value, destination))
+                        rung(*guard, MATH[value.op](left_value, right_value, destination))
                     )
                 elif isinstance(value, Call) and value.func in SUPPORTED_FUNCTIONS:
-                    self.function(value.func, value.args, destination)
+                    self.function(value.func, value.args, destination, guard)
                 else:
-                    self.rungs.append(rung(mov(self.value(value), destination)))
+                    self.rungs.append(rung(*guard, mov(self.value(value), destination)))
             case FbInvoke(fb_name="TON", instance=instance, args=args):
                 address = self.addresses[instance.path]
                 base, preset = self.preset(instance.path)
@@ -653,27 +764,42 @@ class _Compiler:
             case _:
                 raise AssertionError(f"validated but uncompiled: {statement!r}")
 
-    def function(self, func: str, args: tuple[Expr, ...], destination: str) -> None:
+    def function(
+        self,
+        func: str,
+        args: tuple[Expr, ...],
+        destination: str,
+        guard: tuple[str, ...] = (),
+    ) -> None:
         """Compile a standard function into ``destination``.
 
-        MIN and MAX are one comparison per outcome; SEL is two conditioned
-        moves. LIMIT composes the simulator's ``max(low, min(value, high))``
-        through one temporary, which also gives the simulator's answer when
-        ``low > high``. ABS is the SLC instruction.
+        MIN and MAX are one comparison per outcome; SEL latches its selector
+        first so a selector that reads the destination still sees the value
+        from before either move. LIMIT composes the simulator's
+        ``max(low, min(value, high))`` through one temporary, which also gives
+        the simulator's answer when ``low > high``. ABS is the SLC instruction.
         """
         match func:
             case "ABS":
-                self.rungs.append(rung(absolute(self.value(args[0]), destination)))
+                self.rungs.append(rung(*guard, absolute(self.value(args[0]), destination)))
             case "MIN":
                 left = self.value(args[0])
                 right = self.value(args[1])
-                self.rungs.append(rung(f"LES {left} {right}", mov(left, destination)))
-                self.rungs.append(rung(f"GEQ {left} {right}", mov(right, destination)))
+                self.rungs.append(
+                    rung(*guard, f"LES {left} {right}", mov(left, destination))
+                )
+                self.rungs.append(
+                    rung(*guard, f"GEQ {left} {right}", mov(right, destination))
+                )
             case "MAX":
                 left = self.value(args[0])
                 right = self.value(args[1])
-                self.rungs.append(rung(f"GRT {left} {right}", mov(left, destination)))
-                self.rungs.append(rung(f"LEQ {left} {right}", mov(right, destination)))
+                self.rungs.append(
+                    rung(*guard, f"GRT {left} {right}", mov(left, destination))
+                )
+                self.rungs.append(
+                    rung(*guard, f"LEQ {left} {right}", mov(right, destination))
+                )
             case "LIMIT":
                 low = self.value(args[0])
                 value = self.value(args[1])
@@ -681,17 +807,19 @@ class _Compiler:
                 smallest = self.temp_int()
                 self.rungs.append(rung(f"LES {value} {high}", mov(value, smallest)))
                 self.rungs.append(rung(f"GEQ {value} {high}", mov(high, smallest)))
-                self.rungs.append(rung(f"LEQ {smallest} {low}", mov(low, destination)))
-                self.rungs.append(rung(f"GRT {smallest} {low}", mov(smallest, destination)))
+                self.rungs.append(
+                    rung(*guard, f"LEQ {smallest} {low}", mov(low, destination))
+                )
+                self.rungs.append(
+                    rung(*guard, f"GRT {smallest} {low}", mov(smallest, destination))
+                )
             case "SEL":
                 when_false = self.value(args[1])
                 when_true = self.value(args[2])
-                self.rungs.append(
-                    rung(*self.condition(args[0]), mov(when_true, destination))
-                )
-                self.rungs.append(
-                    rung(*self.condition_not(args[0]), mov(when_false, destination))
-                )
+                selector = self.temp("sel")
+                self.rungs.append(rung(*self.condition(args[0]), ote(selector)))
+                self.rungs.append(rung(*guard, xic(selector), mov(when_true, destination)))
+                self.rungs.append(rung(*guard, xio(selector), mov(when_false, destination)))
             case _:
                 raise AssertionError(f"validated but uncompiled function: {func}")
 
@@ -720,12 +848,7 @@ class _Compiler:
     def compile(self) -> Ladder:
         for pou in self.project.pous:
             for routine in pou.routines:
-                for statement in routine.body:
-                    if not isinstance(statement, (Assign, FbInvoke)):
-                        raise AssertionError(
-                            f"validated but uncompiled statement: {statement!r}"
-                        )
-                    self.statement(statement)
+                self.block(routine.body, ())
         return Ladder(tuple(self.rungs), tuple(self.symbols), self.book.data_files())
 
 
