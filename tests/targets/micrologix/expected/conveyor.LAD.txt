@@ -1,7 +1,7 @@
 MicroLogix 1100 ladder for Program
 ASCII Edit Mode takes the text between SOR and EOR, one line per rung.
 The automation helper takes the whole SOR ... EOR line.
-The CSV section is the address/symbol database.
+The CSV section is the RSLogix 500 address/symbol database (13 fields per row).
 
 ASCII Edit Mode (paste one line per rung):
 XIC I:0.0/0 ONS B3:0/1 OTE B3:0/2
@@ -21,10 +21,15 @@ SOR XIC B3:0/0 OTE O:0.0/0 EOR
 SOR XIC B3:0/0 CTU C5:0 2 0 EOR
 SOR MOV C5:0.ACC N7:0 EOR
 
-Address,Symbol,Description
-I:0.0/0,start_btn,
-I:0.0/1,stop_btn,
-O:0.0/0,run_motor,
-B3:0/0,sealed,
-N7:0,part_count,
-C5:0,parts,
+Data files (minimum element counts):
+B3 1
+N7 1
+C5 1
+
+Address/Symbol database (RSLogix 500 CSV import; 13 fields per row):
+"I:0.0/0","0","start_btn","","","","","","0","","","0",""
+"I:0.0/1","0","stop_btn","","","","","","0","","","0",""
+"O:0.0/0","0","run_motor","","","","","","0","","","0",""
+"B3:0/0","0","sealed","","","","","","0","","","0",""
+"N7:0","0","part_count","","","","","","0","","","0",""
+"C5:0","0","parts","","","","","","0","","","0",""

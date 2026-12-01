@@ -37,7 +37,9 @@ target produces **text a person imports/pastes**:
 - a rung-ASCII listing, one rung per line, in the form the ASCII editor accepts
   (`SOR … EOR`; the exact timer/counter forms are taken from Starter Lite's own
   ASCII editor or the installed sample, not guessed);
-- an address/symbol CSV for the documentation database (address, symbol, description);
+- an RSLogix 500 address/symbol CSV for the documentation database (13 quoted
+  fields per row: address, scope, symbol, five description lines, device code,
+  device descriptions, cross-reference flag, symbol group);
 - a short import/paste procedure for a new ML1100 project.
 
 That is a real translation, but it is deliberately not a one-click `.RSS`.
@@ -109,7 +111,10 @@ licensed machine elsewhere, is required for the `.RSS` route.
   pasted into a new ML1100 project, including `ONS`, `CTU` and
   `MOV C5:0.ACC N7:0`, and Starter Lite's **project verification reports no
   errors**. That is syntax and project acceptance; the Emulate run is recorded
-  below. The address/symbol CSV's import layout remains untested.
+  below. The 13-field address/symbol CSV import was exercised on 2026-11-30:
+  Starter Lite imported the `Math` symbols, and its database export showed
+  `C5:0 PARTS`, `N7:0 A`, and the rest. The GUI export performs that import
+  automatically.
 
 - **Full product (1100/1400)**: a licensed install for the COM probe
   (`tools/probe_rslogix_micro.cmd`) and the `.RSS` writer. It is not needed for
@@ -167,27 +172,32 @@ stop at load-and-scan.
 
 `--target ml1100` and `--target ml1400` exist and write
 `<project>.LAD.txt`: a paste-ready rung section (no `SOR`/`EOR`), the same rungs
-wrapped for the automation API, and an `Address,Symbol,Description` section. The
-first slice covers
+wrapped for the automation API, a minimum data-file size plan, and a 13-field
+RSLogix 500 address/symbol CSV section. The first slice covers
 
 - straight-line routines,
 - BOOL assignments with `&`, `|`, `~` and comparisons,
+- integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`) for a whole assignment such as
+  `total = a + b`; nested arithmetic and arithmetic inside conditions are refused,
 - `TON`, `TOF`, `CTU` and `R_TRIG` calls,
 - `Q`, `CV` member reads (`T4:0/DN`, `C5:0/DN`, `C5:0.ACC`),
 - `I:0.0/n`, `O:0.0/n`, `B3`, `N7`, `T4`, `C5` address allocation.
 
-It refuses `If`, `For`, `Return`, arithmetic, `CTD`, `CTUD`, `F_TRIG`, `SR`,
-`RS` and all standard functions, by name. The corpus cases `timers` and
-`conveyor` produce listings; `counters`, `edges`, `control_flow`,
-`fault_divide` and `functions` refuse.
+It refuses `If`, `For`, `Return`, nested arithmetic, arithmetic inside conditions,
+`CTD`, `CTUD`, `F_TRIG`, `SR`, `RS` and all standard functions, by name. The
+corpus cases `timers` and `conveyor` produce listings; `counters`, `edges`,
+`control_flow`, `fault_divide` and `functions` refuse.
 
-**Acceptance so far:** both listings were pasted into Starter Lite's ASCII Edit
-Mode and the ML1100 project verified with no errors (2026-11-29). That covers the
-syntax, the addresses and the project structure, not runtime behaviour.
+**Acceptance so far:** both original listings were pasted into Starter Lite's
+ASCII Edit Mode and the ML1100 project verified with no errors (2026-11-29). On
+2026-11-30 the `Math` listing (`ADD`/`SUB`/`MUL`/`DIV`) was entered through the
+GUI export with `N7` grown to six words, and Verify Project reported no errors.
+The same export imported the 13-field address/symbol CSV; Starter Lite's
+database export then listed the symbols (`C5:0 PARTS`, `N7:0 A`, ...).
 
-The artifact is text for Starter Lite: the rungs are pasted through ASCII Edit
-Mode and the CSV rows go into the address/symbol database. It is not a `.RSS`
-yet; that needs the full edition's COM helper and a license.
+The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
+to enter the rungs, create or grow the data files, import the address/symbol
+database, Verify, and Save As a compiled `.RSS`.
 
 ## Address and data-table plan
 
@@ -211,6 +221,12 @@ refuse a preset past the 16-bit limit (327.67 s at 0.01 s, 32767 s at 1.0 s).
 MicroLogix data tables are retentive by default; a non-retained tag needs a
 non-retentive data file or a first-scan clear, which is a target decision, not an
 IR one.
+
+A new ML1100 project has files 0–8 in use (O, I, S, B3, T4, C5, R6, N7, F8), so
+B3 and N7 grow to 256 elements before another B or N file is needed. A further
+file takes the next free number from 9 upward (`B9`, `N9`, …). The artifact lists
+the minimum element count per used file, and the GUI's Starter Lite export
+creates missing files and grows existing ones before entering any rung.
 
 ## Milestones
 

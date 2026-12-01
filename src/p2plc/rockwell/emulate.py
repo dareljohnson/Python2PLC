@@ -48,6 +48,15 @@ def open_in_emulate(rss_path: Path, *, station: int = 1, run: bool = True) -> Pa
     _ensure_rslinx()
     app, window = connect_or_start(find_emulate(), r".*RSLogix Emulate500.*")
     _raise_driver_error(app)
+    if _has_file(window) and target.stem.lower() in window.window_text().lower():
+        # Emulate reloads its last file on startup; reopening it would mean
+        # closing a healthy program and hitting the station/close path for no
+        # reason. Just put it in Run.
+        if run:
+            press(window.handle, "^r")
+            time.sleep(1)
+        _raise_driver_error(app)
+        return target
     _close_current_file(app, window)
     _open_file(app, window, target, station)
     if run:

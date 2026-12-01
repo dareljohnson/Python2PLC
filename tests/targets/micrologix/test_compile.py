@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from pathlib import Path
 
 import pytest
@@ -73,6 +75,29 @@ class Branch:
             self.flag = False
 '''
 
+MATH = '''
+from p2plc import INT, CTU, COUNTER, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Math")
+class Math:
+    a: INT = INTERNAL(initial=10)
+    b: INT = INTERNAL(initial=3)
+    total: INT = INTERNAL(initial=0)
+    diff: INT = INTERNAL(initial=0)
+    product: INT = INTERNAL(initial=0)
+    quotient: INT = INTERNAL(initial=0)
+    parts: CTU = COUNTER(preset=2)
+
+    @routine(language=ST)
+    def run(self):
+        self.total = self.a + self.b
+        self.diff = self.a - self.b
+        self.product = self.a * self.b
+        self.quotient = self.a / self.b
+        self.total = self.parts.CV + 5
+'''
+
 
 def build(source: str) -> CompileResult[BuildResult]:
     compiled = compile_source(source, project_name="Program")
@@ -92,7 +117,7 @@ def test_timers_become_ton_and_tof_rungs_with_q_reads() -> None:
     assert "SOR XIC I:0.0/0 TOF T4:1 0.01 2 0 EOR" in text
     assert "SOR XIC T4:0/DN OTE B3:0/0 EOR" in text
     assert "SOR XIC T4:1/DN OTE B3:0/1 EOR" in text
-    assert "T4:0,on_delay" in text
+    assert '"T4:0","0","on_delay"' in text
 
 
 def test_a_counter_and_a_rising_edge_become_rungs() -> None:
@@ -103,7 +128,36 @@ def test_a_counter_and_a_rising_edge_become_rungs() -> None:
     assert "SOR XIC B3:0/0 CTU C5:0 2 0 EOR" in text or "CTU C5:0 2 0" in text
     assert "MOV C5:0.ACC N7:0" in text
     assert "O:0.0/0" in text
-    assert "C5:0,parts" in text
+    assert '"C5:0","0","parts"' in text
+
+
+def test_the_database_rows_are_the_thirteen_field_rslogix_csv() -> None:
+    result = build(MATH)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    heading = "Address/Symbol database (RSLogix 500 CSV import; 13 fields per row):"
+    start = text.index(heading) + len(heading)
+    block = text[start:].strip().splitlines()
+    rows = list(csv.reader(io.StringIO("\n".join(block))))
+    assert len(rows) == 7
+    assert all(len(row) == 13 for row in rows)
+    assert rows[0][0] == "N7:0"
+    assert rows[0][2] == "a"
+    assert rows[-1][0] == "C5:0"
+    assert rows[-1][2] == "parts"
+
+
+def test_the_artifact_lists_the_files_the_rungs_address() -> None:
+    conveyor = build(CONVEYOR)
+    assert isinstance(conveyor, Ok), conveyor.diagnostics.items
+    assert (
+        "Data files (minimum element counts):\nB3 1\nN7 1\nC5 1"
+        in conveyor.value.artifact.text
+    )
+
+    timers = build(TIMERS)
+    assert isinstance(timers, Ok), timers.diagnostics.items
+    assert "Data files (minimum element counts):\nB3 1\nT4 2" in timers.value.artifact.text
 
 
 def test_an_if_is_refused_before_any_rung_exists() -> None:
@@ -111,6 +165,50 @@ def test_an_if_is_refused_before_any_rung_exists() -> None:
     assert isinstance(result, Err)
     assert any(d.code == "E-CAP-003" for d in result.diagnostics.errors)
     assert any("if/elif" in d.message for d in result.diagnostics.errors)
+
+
+def test_integer_arithmetic_becomes_math_rungs() -> None:
+    result = build(MATH)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR ADD N7:0 N7:1 N7:2 EOR" in text
+    assert "SOR SUB N7:0 N7:1 N7:3 EOR" in text
+    assert "SOR MUL N7:0 N7:1 N7:4 EOR" in text
+    assert "SOR DIV N7:0 N7:1 N7:5 EOR" in text
+    assert "SOR ADD C5:0.ACC 5 N7:2 EOR" in text
+    assert "Data files (minimum element counts):\nN7 6\nC5 1" in text
+
+
+def test_nested_arithmetic_is_refused_with_a_help_line() -> None:
+    source = MATH.replace(
+        "self.total = self.a + self.b", "self.total = (self.a + self.b) * 2"
+    )
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("nested expression" in d.message for d in result.diagnostics.errors)
+
+
+def test_arithmetic_inside_a_condition_is_refused() -> None:
+    source = MATH.replace(
+        "self.total = self.a + self.b",
+        "self.flag = self.a + 1 > 2",
+    ).replace(
+        "    total: INT = INTERNAL(initial=0)",
+        "    total: INT = INTERNAL(initial=0)\n    flag: BOOL = INTERNAL(initial=False)",
+    ).replace(
+        "from p2plc import INT, CTU, COUNTER, INTERNAL, plc_program, routine, ST",
+        "from p2plc import BOOL, INT, CTU, COUNTER, INTERNAL, plc_program, routine, ST",
+    )
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("arithmetic (ADD) here" in d.message for d in result.diagnostics.errors)
+
+
+def test_division_by_a_literal_zero_is_refused() -> None:
+    source = MATH.replace("self.quotient = self.a / self.b", "self.quotient = self.a / 0")
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("literal zero" in d.message for d in result.diagnostics.errors)
 
 
 def test_an_unclaimed_block_is_refused_with_the_packs_reason() -> None:
@@ -137,7 +235,7 @@ def test_reading_et_is_refused_by_member_name() -> None:
 
 @pytest.mark.parametrize(
     ("name", "source"),
-    [("timers", TIMERS), ("conveyor", CONVEYOR)],
+    [("timers", TIMERS), ("conveyor", CONVEYOR), ("math", MATH)],
 )
 def test_the_verified_listing_matches_its_golden(name: str, source: str) -> None:
     """The text Starter Lite accepted is pinned byte for byte.

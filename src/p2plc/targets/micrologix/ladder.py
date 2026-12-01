@@ -68,6 +68,26 @@ def mov(source: str, destination: str) -> str:
     return f"MOV {source} {destination}"
 
 
+def add(source_a: str, source_b: str, destination: str) -> str:
+    """Add two words into a destination."""
+    return f"ADD {source_a} {source_b} {destination}"
+
+
+def sub(source_a: str, source_b: str, destination: str) -> str:
+    """Subtract source B from source A into a destination."""
+    return f"SUB {source_a} {source_b} {destination}"
+
+
+def mul(source_a: str, source_b: str, destination: str) -> str:
+    """Multiply two words into a destination."""
+    return f"MUL {source_a} {source_b} {destination}"
+
+
+def div(source_a: str, source_b: str, destination: str) -> str:
+    """Divide source A by source B; the quotient goes to the destination."""
+    return f"DIV {source_a} {source_b} {destination}"
+
+
 def res(address: str) -> str:
     """Reset a timer or counter structure."""
     return f"RES {address}"
@@ -105,38 +125,57 @@ def io_address(kind: IoKind, channel: int) -> str:
             raise ValueError(f"{kind} is not an embedded digital point")
 
 
+@dataclass(frozen=True, slots=True)
+class DataFile:
+    """One data file the rungs address, and its minimum element count."""
+
+    address: str
+    size: int
+
+
 @dataclass(slots=True)
 class AddressBook:
     """Allocate data-table addresses in the order the program declares tags.
 
-    Integer files start at N7 and bit files at B3 because those are the files
-    RSLogix 500 projects have by default. Timers and counters get their own files
-    (T4, C5). The allocator is deterministic: the same declaration order always
-    produces the same addresses, which is what makes a rung listing reviewable.
+    A new ML1100 project has files 0-8 in use (O, I, S, B3, T4, C5, R6, N7, F8),
+    so B3 and N7 grow to 256 elements before a new file is needed; new files take
+    the next free number from 9 upward. The allocator is deterministic: the same
+    declaration order always produces the same addresses, which is what makes a
+    rung listing reviewable.
     """
 
-    bit_word: int = 3
+    bit_file: int = 3
+    bit_word: int = 0
     bit_index: int = 0
-    int_word: int = 7
+    int_file: int = 7
     int_index: int = 0
     timer_index: int = 0
     counter_index: int = 0
+    next_file: int = 9
     _bits: dict[str, str] = field(default_factory=dict)
     _integers: dict[str, str] = field(default_factory=dict)
     _timers: dict[str, str] = field(default_factory=dict)
     _counters: dict[str, str] = field(default_factory=dict)
+    _bit_sizes: dict[int, int] = field(default_factory=dict)
+    _int_sizes: dict[int, int] = field(default_factory=dict)
 
     def bit(self, name: str) -> str:
         """A named BOOL address, allocated once and remembered."""
         remembered = self._bits.get(name)
         if remembered is not None:
             return remembered
-        address = f"B{self.bit_word}:0/{self.bit_index}"
+        address = f"B{self.bit_file}:{self.bit_word}/{self.bit_index}"
+        self._bits[name] = address
+        self._bit_sizes[self.bit_file] = max(
+            self._bit_sizes.get(self.bit_file, 0), self.bit_word + 1
+        )
         self.bit_index += 1
         if self.bit_index == 16:
             self.bit_index = 0
             self.bit_word += 1
-        self._bits[name] = address
+            if self.bit_word == 256:
+                self.bit_file = self._next_file()
+                self.bit_word = 0
         return address
 
     def integer(self, name: str) -> str:
@@ -144,13 +183,21 @@ class AddressBook:
         remembered = self._integers.get(name)
         if remembered is not None:
             return remembered
-        address = f"N{self.int_word}:{self.int_index}"
+        address = f"N{self.int_file}:{self.int_index}"
+        self._integers[name] = address
+        self._int_sizes[self.int_file] = max(
+            self._int_sizes.get(self.int_file, 0), self.int_index + 1
+        )
         self.int_index += 1
         if self.int_index == 256:
             self.int_index = 0
-            self.int_word += 1
-        self._integers[name] = address
+            self.int_file = self._next_file()
         return address
+
+    def _next_file(self) -> int:
+        number = self.next_file
+        self.next_file += 1
+        return number
 
     def timer(self, name: str) -> str:
         remembered = self._timers.get(name)
@@ -169,3 +216,24 @@ class AddressBook:
         self.counter_index += 1
         self._counters[name] = address
         return address
+
+    def data_files(self) -> tuple[DataFile, ...]:
+        """The data files these addresses need, and their minimum sizes.
+
+        B3 and N7 are grown first; a new file is created only after 256
+        elements. The sizes are minimums — the Starter Lite project may already
+        be larger.
+        """
+        files = [
+            DataFile(f"B{number}", size)
+            for number, size in sorted(self._bit_sizes.items())
+        ]
+        files.extend(
+            DataFile(f"N{number}", size)
+            for number, size in sorted(self._int_sizes.items())
+        )
+        if self.timer_index:
+            files.append(DataFile("T4", self.timer_index))
+        if self.counter_index:
+            files.append(DataFile("C5", self.counter_index))
+        return tuple(files)

@@ -16,7 +16,15 @@ import flet as ft
 
 from ..cli.main import parse_io_map
 from ..diagnostics import DiagnosticSet, Err
-from ..rockwell import RockwellError, artifact_rungs, export_project, open_in_emulate
+from ..rockwell import (
+    RockwellError,
+    artifact_data_files,
+    artifact_database_csv,
+    artifact_rungs,
+    export_project,
+    open_in_emulate,
+)
+from ..targets.micrologix.ladder import DataFile
 from .controller import (
     SAMPLE_PROGRAM,
     TARGET_IEC,
@@ -184,9 +192,16 @@ def main(page: ft.Page) -> None:
             status.color = ft.Colors.GREEN_400
         page.update()
 
-    def export_worker(rungs: tuple[str, ...], path: Path) -> None:
+    def export_worker(
+        rungs: tuple[str, ...],
+        data_files: tuple[DataFile, ...],
+        database_csv: str,
+        path: Path,
+    ) -> None:
         try:
-            written = export_project(rungs, path)
+            written = export_project(
+                rungs, path, data_files=data_files, database_csv=database_csv
+            )
         except RockwellError as exc:
             set_status(str(exc), ft.Colors.RED_400)
         except Exception as exc:  # Windows automation can raise many exception types
@@ -223,6 +238,8 @@ def main(page: ft.Page) -> None:
             return
         try:
             rungs = artifact_rungs(translation.preview)
+            data_files = artifact_data_files(translation.preview)
+            database_csv = artifact_database_csv(translation.preview)
         except RockwellError as exc:
             set_status(str(exc), ft.Colors.RED_400)
             return
@@ -233,7 +250,7 @@ def main(page: ft.Page) -> None:
         rss_path.value = str(path)
         set_busy(True)
         set_status(f"Entering {len(rungs)} rungs in Starter Lite...", ft.Colors.BLUE_400)
-        page.run_thread(export_worker, rungs, path)
+        page.run_thread(export_worker, rungs, data_files, database_csv, path)
 
     def on_emulate(_: object) -> None:
         number = station_number()

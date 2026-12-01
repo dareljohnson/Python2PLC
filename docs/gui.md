@@ -32,8 +32,10 @@ With the `rockwell` extra installed, and `p2plc gui` started from an **elevated*
 terminal, two buttons close the loop for the MicroLogix 1100 target:
 
 - **Send to Starter Lite** takes the rungs from the current ladder preview,
-  creates a new ML1100 project, enters the rungs, runs **Edit → Verify Project**,
-  and saves the `.RSS` with **Save As**. The save must follow verification:
+  creates a new ML1100 project, creates or grows the data files the rungs need,
+  imports the 13-field address/symbol CSV into the documentation database,
+  enters the rungs, runs **Edit → Verify Project**, and saves the `.RSS` with
+  **Save As**. The save must follow verification:
   Emulate 500 rejects a project without a compiled image. The step refuses to
   start if Starter Lite already has a project open (the new project would discard
   it) and will not overwrite an existing `.RSS`.
