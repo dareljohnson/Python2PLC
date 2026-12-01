@@ -184,6 +184,10 @@ RSLogix 500 address/symbol CSV section. The first slice covers
 - `CTD` loads its preset with `MOV <preset> C5:n.ACC` on `LD`; `SR`/`RS` become
   `OTL`/`OTU` with the IEC set/reset priority encoded in the rung order,
 - `TP` is a rising-edge `ONS`/`OTL` latch around a `TON`; its `Q` is the latch,
+- `ABS`, `MIN`, `MAX`, `LIMIT` and `SEL` for `INT` values: `ABS` is the SLC
+  instruction, `MIN`/`MAX` are a comparison and a move, `SEL` is two
+  conditioned moves, and `LIMIT` composes `MIN` then `MAX` through one `N7`
+  temporary. A call whose values are not `INT` is refused by name,
 - `CTUD` is a software counter: `CV` is an `N7` word, the `CU`/`CD` edge pulses
   and the `QU`/`QD` outputs are `B3` bits. `R` wins over `LD`; the count
   saturates at the `INT` bounds; `QU` is `CV >= PV` and `QD` is `CV <= 0`, both
@@ -194,11 +198,19 @@ RSLogix 500 address/symbol CSV section. The first slice covers
   `CTUD`, and `Q1` for `SR`/`RS`,
 - `I:0.0/n`, `O:0.0/n`, `B3`, `N7`, `T4`, `C5` address allocation.
 
+BOOL `|` is one NOR rung read inverted (`XIO a XIO b OTE t`, then `XIO t`), and
+`~(a & b)` is one AND rung read inverted. The earlier form wrote one `OTE` per
+operand to the same helper; at runtime the second `OTE` overwrote the first, so
+the rung kept the second operand instead of the OR. The corrected listings were
+re-exported and Verify passed, and the `conveyor` golden was re-approved.
+
 It refuses `If`, `For`, `Return`, a division by a literal zero, analog I/O
 points, an explicit `PV=` on `CTU`/`CTD` (their preset comes from
-`COUNTER(preset=...)`), timer `.ET` member reads, and all standard functions,
-by name. The corpus cases `timers`, `conveyor`, `edges` and `counters` produce
-listings; `control_flow`, `fault_divide` and `functions` refuse.
+`COUNTER(preset=...)`), timer `.ET` member reads, the `%` operator, and the
+remaining standard functions (`SQRT`, which returns `REAL`, and the
+conversions), by name. The
+corpus cases `timers`, `conveyor`, `edges` and `counters` produce listings;
+`control_flow`, `fault_divide` and `functions` refuse.
 
 **Acceptance so far:** both original listings were pasted into Starter Lite's
 ASCII Edit Mode and the ML1100 project verified with no errors (2026-11-29). On
@@ -212,7 +224,9 @@ comparison program (`(a + b) * c` and `a + 1 > b`) was exported as well; its
 temporary `ADD`/`MUL` rungs and `GRT` comparison verified with no errors. A
 pulse-timer (`TP`) program was exported and verified too. A count-up/down
 (`CTUD`) program was exported with its `N7`/`B3` data files; Verify Project
-reported no errors.
+reported no errors. A standard-functions program (`ABS`, `MIN`, `MAX`, `LIMIT`,
+`SEL`, with two of the results feeding an `ADD`) was exported with `N7` grown
+to eleven words; Verify Project reported no errors.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
@@ -246,7 +260,8 @@ A new ML1100 project has files 0–8 in use (O, I, S, B3, T4, C5, R6, N7, F8), s
 B3 and N7 grow to 256 elements before another B or N file is needed. A further
 file takes the next free number from 9 upward (`B9`, `N9`, …). The artifact lists
 the minimum element count per used file, including the temporary `N7` words for
-nested arithmetic and the `N7` count word of each `CTUD`, and the GUI's Starter
+nested arithmetic and function composition and the `N7` count word of each
+`CTUD`, and the GUI's Starter
 Lite export creates missing files and grows existing ones before entering any
 rung.
 
