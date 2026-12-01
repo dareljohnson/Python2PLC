@@ -13,6 +13,7 @@ L5X target follows; a guessed rung is a program that runs and is wrong.
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from typing import assert_never
 
@@ -69,6 +70,7 @@ SUPPORTED_BLOCKS = frozenset(
     {"TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "SR", "RS"}
 )
 SUPPORTED_FUNCTIONS = frozenset({"ABS", "MIN", "MAX", "LIMIT", "SEL"})
+MAX_UNROLL = 256
 COMPARE = {
     BinaryOp.EQ: "EQU",
     BinaryOp.NE: "NEQ",
@@ -186,18 +188,57 @@ def validate_project(project: Project) -> DiagnosticSet:
             )
     for pou in project.pous:
         for routine in pou.routines:
-            problems.extend(_validate_block(routine.body, in_branch=False))
+            problems.extend(_validate_block(routine.body, nested=False))
     return DiagnosticSet(tuple(problems))
 
 
-def _validate_block(statements: tuple[Stmt, ...], *, in_branch: bool) -> list[Diagnostic]:
+def _validate_block(
+    statements: tuple[Stmt, ...], *, nested: bool, after_return: bool = False
+) -> list[Diagnostic]:
     problems: list[Diagnostic] = []
     for statement in statements:
-        problems.extend(_validate_statement(statement, in_branch=in_branch))
+        problems.extend(
+            _validate_statement(statement, nested=nested, after_return=after_return)
+        )
+        if _may_return(statement):
+            after_return = True
     return problems
 
 
-def _validate_statement(statement: Stmt, *, in_branch: bool = False) -> list[Diagnostic]:
+def _may_return(statement: Stmt) -> bool:
+    """Whether any path through this statement leaves the routine."""
+    match statement:
+        case Return():
+            return True
+        case If(branches=branches, orelse=orelse):
+            for branch in branches:
+                if any(_may_return(item) for item in branch.body):
+                    return True
+            return any(_may_return(item) for item in orelse)
+        case For(body=body):
+            return any(_may_return(item) for item in body)
+        case _:
+            return False
+
+
+def _for_values(start: Expr, stop: Expr, step: Expr) -> range | None:
+    """The loop's iteration values when every bound is an integer literal."""
+    if not (isinstance(start, Lit) and isinstance(stop, Lit) and isinstance(step, Lit)):
+        return None
+    values = (start.value, stop.value, step.value)
+    if not all(
+        isinstance(value, int) and not isinstance(value, bool) for value in values
+    ):
+        return None
+    begin, end, stride = (int(value) for value in values)
+    if stride <= 0:
+        return None
+    return range(begin, end, stride)
+
+
+def _validate_statement(
+    statement: Stmt, *, nested: bool = False, after_return: bool = False
+) -> list[Diagnostic]:
     problems: list[Diagnostic]
     match statement:
         case Assign(target=target, value=value):
@@ -219,14 +260,24 @@ def _validate_statement(statement: Stmt, *, in_branch: bool = False) -> list[Dia
             # reason; validating it here would report the same fact twice.
             if name not in SUPPORTED_BLOCKS:
                 return []
-            if in_branch:
+            if nested:
                 return [
                     _unsupported(
                         statement,
-                        "a block call inside an if",
+                        "a block call inside a branch or loop",
                         span,
                         "ladder updates every block every scan; move the call out "
-                        "of the branch, or assign its outputs",
+                        "of the branch or loop, or assign its outputs",
+                    )
+                ]
+            if after_return:
+                return [
+                    _unsupported(
+                        statement,
+                        "a block call after a return",
+                        span,
+                        "ladder updates every block every scan; keep the call on "
+                        "the routine's unconditional path",
                     )
                 ]
             problems = []
@@ -289,13 +340,36 @@ def _validate_statement(statement: Stmt, *, in_branch: bool = False) -> list[Dia
             problems = []
             for branch in branches:
                 problems.extend(_validate_expression(branch.condition))
-                problems.extend(_validate_block(branch.body, in_branch=True))
-            problems.extend(_validate_block(orelse, in_branch=True))
+                problems.extend(_validate_block(branch.body, nested=True))
+            problems.extend(_validate_block(orelse, nested=True))
             return problems
-        case For(span=span):
-            return [_unsupported(statement, "a for loop", span, "ladder has no counted loop")]
-        case Return(span=span):
-            return [_unsupported(statement, "a return", span, "ladder has no RETURN")]
+        case For(start=start, stop=stop, step=step, body=body, span=span):
+            problems = []
+            values = _for_values(start, stop, step)
+            if values is None:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        "a for loop with a non-literal bound",
+                        span,
+                        "ladder unrolls the loop, so its start and stop must be "
+                        "literals",
+                    )
+                )
+            elif len(values) > MAX_UNROLL:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"a for loop with {len(values)} iterations",
+                        span,
+                        f"ladder unrolls the loop; keep it to {MAX_UNROLL} "
+                        "iterations or fewer",
+                    )
+                )
+            problems.extend(_validate_block(body, nested=True))
+            return problems
+        case Return():
+            return []
         case _:
             assert_never(statement)
 
@@ -376,6 +450,10 @@ def _validate_call(call: Call) -> list[Diagnostic]:
     ]
 
 
+class _RoutineDoneError(Exception):
+    """An unconditional return: the rest of that routine is dead code."""
+
+
 @dataclass(frozen=True, slots=True)
 class _CountUpDown:
     """The addresses a software CTUD is built from: one word and four bits."""
@@ -396,6 +474,7 @@ class _Compiler:
         self.bistables: dict[str, str] = {}
         self.pulses: dict[str, tuple[str, str]] = {}
         self.ctuds: dict[str, _CountUpDown] = {}
+        self._returns: list[str] = []
         self.symbols: list[Symbol] = []
         self.rungs: list[str] = []
         self._temps = 0
@@ -579,17 +658,41 @@ class _Compiler:
 
     def block(self, statements: tuple[Stmt, ...], guard: tuple[str, ...]) -> None:
         for statement in statements:
+            effective = (*guard, *(xio(bit) for bit in self._returns))
             match statement:
                 case If():
-                    self.conditional(statement, guard)
+                    self.conditional(statement, effective)
+                case For():
+                    self.unroll(statement, effective)
+                case Return():
+                    self.return_(effective)
                 case Assign() | FbInvoke():
-                    self.statement(statement, guard)
-                case For() | Return():
-                    raise AssertionError(
-                        f"validated but uncompiled statement: {statement!r}"
-                    )
+                    self.statement(statement, effective)
                 case _:
                     assert_never(statement)
+
+    def unroll(self, node: For, guard: tuple[str, ...]) -> None:
+        """A for loop over literal bounds, one copy of the body per value.
+
+        Each copy starts by moving its value into the declared counter, so the
+        tag matches the simulator whether the body reads it, writes it, or exits
+        the routine early; later copies carry the masks of any return taken.
+        """
+        values = _for_values(node.start, node.stop, node.step)
+        if values is None:
+            raise AssertionError(f"validated but uncompiled for loop: {node!r}")
+        destination = self.addresses[node.var.path]
+        for value in values:
+            effective = (*guard, *(xio(bit) for bit in self._returns))
+            self.rungs.append(rung(*effective, mov(str(value), destination)))
+            self.block(node.body, guard)
+
+    def return_(self, guard: tuple[str, ...]) -> None:
+        if not guard:
+            raise _RoutineDoneError
+        returned = self.temp("return")
+        self.rungs.append(rung(*guard, ote(returned)))
+        self._returns.append(returned)
 
     def conditional(self, node: If, guard: tuple[str, ...]) -> None:
         """An if/elif/else over assignments.
@@ -848,7 +951,9 @@ class _Compiler:
     def compile(self) -> Ladder:
         for pou in self.project.pous:
             for routine in pou.routines:
-                self.block(routine.body, ())
+                self._returns.clear()
+                with contextlib.suppress(_RoutineDoneError):
+                    self.block(routine.body, ())
         return Ladder(tuple(self.rungs), tuple(self.symbols), self.book.data_files())
 
 

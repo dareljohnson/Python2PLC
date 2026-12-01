@@ -319,7 +319,188 @@ class GuardedTimer:
     result = build(source)
     assert isinstance(result, Err)
     assert any(
-        "block call inside an if" in d.message for d in result.diagnostics.errors
+        "block call inside a branch or loop" in d.message
+        for d in result.diagnostics.errors
+    )
+
+
+def test_a_for_loop_unrolls_over_its_literal_range() -> None:
+    source = '''
+from p2plc import INT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Loop")
+class Loop:
+    total: INT = INTERNAL(initial=0)
+    index: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.total = 0
+        for self.index in range(1, 5):
+            self.total = self.total + self.index
+'''
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR MOV 0 N7:0 EOR" in text
+    for value in (1, 2, 3, 4):
+        assert f"SOR MOV {value} N7:1 EOR" in text
+    assert text.count("SOR ADD N7:0 N7:1 N7:0 EOR") == 4
+    assert "Data files (minimum element counts):\nN7 2" in text
+
+
+def test_a_for_loop_with_a_non_literal_bound_is_refused() -> None:
+    source = '''
+from p2plc import INT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Variable")
+class Variable:
+    limit: INT = INTERNAL(initial=3)
+    index: INT = INTERNAL(initial=0)
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        for self.index in range(0, self.limit):
+            self.total = self.total + 1
+'''
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any(
+        "for loop with a non-literal bound" in d.message
+        for d in result.diagnostics.errors
+    )
+
+
+def test_a_for_loop_too_long_to_unroll_is_refused() -> None:
+    source = '''
+from p2plc import INT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Long")
+class Long:
+    index: INT = INTERNAL(initial=0)
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        for self.index in range(0, 300):
+            self.total = self.total + 1
+'''
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any(
+        "300 iterations" in d.message for d in result.diagnostics.errors
+    )
+
+
+def test_a_block_call_inside_a_for_is_refused() -> None:
+    source = '''
+from p2plc import BOOL, INT, TIME, TON, TIMER, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="LoopedTimer")
+class LoopedTimer:
+    run_it: BOOL = INPUT(di=0)
+    index: INT = INTERNAL(initial=0)
+    delay: TON = TIMER(preset=TIME(ms=10))
+
+    @routine(language=ST)
+    def run(self):
+        for self.index in range(1, 3):
+            self.delay(IN=self.run_it)
+'''
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any(
+        "block call inside a branch or loop" in d.message
+        for d in result.diagnostics.errors
+    )
+
+
+def test_a_guarded_return_masks_the_rest_of_the_routine() -> None:
+    source = '''
+from p2plc import BOOL, INT, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Early")
+class Early:
+    fault: BOOL = INPUT(di=0)
+    count: INT = INTERNAL(initial=0)
+    done: BOOL = INTERNAL(initial=False)
+
+    @routine(language=ST)
+    def run(self):
+        self.count = self.count + 1
+        if self.fault:
+            return
+        self.done = True
+'''
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR ADD N7:0 1 N7:0 EOR" in text
+    assert "SOR XIC I:0.0/0 OTE B3:0/1 EOR" in text
+    assert "SOR XIC B3:0/1 OTE B3:0/2 EOR" in text
+    assert "SOR XIO B3:0/2 OTL B3:0/0 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 1" in text
+
+
+def test_a_return_inside_a_loop_masks_the_later_iterations() -> None:
+    source = '''
+from p2plc import BOOL, INT, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="LoopReturn")
+class LoopReturn:
+    stop: BOOL = INPUT(di=0)
+    index: INT = INTERNAL(initial=0)
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        for self.index in range(1, 3):
+            if self.stop:
+                return
+            self.total = self.total + self.index
+'''
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR MOV 1 N7:0 EOR" in text
+    assert "SOR XIC I:0.0/0 OTE B3:0/0 EOR" in text
+    assert "SOR XIC B3:0/0 OTE B3:0/1 EOR" in text
+    assert "SOR XIO B3:0/1 ADD N7:1 N7:0 N7:1 EOR" in text
+    assert "SOR XIO B3:0/1 MOV 2 N7:0 EOR" in text
+    assert "SOR XIO B3:0/1 XIC I:0.0/0 OTE B3:0/2 EOR" in text
+    assert "SOR XIC B3:0/2 XIO B3:0/1 OTE B3:0/3 EOR" in text
+    assert "SOR XIO B3:0/1 XIO B3:0/3 ADD N7:1 N7:0 N7:1 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 2" in text
+
+
+def test_a_block_call_after_a_return_is_refused() -> None:
+    source = '''
+from p2plc import BOOL, TIME, TON, TIMER, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="AfterReturn")
+class AfterReturn:
+    run_it: BOOL = INPUT(di=0)
+    flag: BOOL = INTERNAL(initial=False)
+    delay: TON = TIMER(preset=TIME(ms=10))
+
+    @routine(language=ST)
+    def run(self):
+        if self.flag:
+            return
+        self.delay(IN=self.run_it)
+'''
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any(
+        "block call after a return" in d.message for d in result.diagnostics.errors
     )
 
 
