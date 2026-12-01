@@ -194,6 +194,21 @@ def test_ctud_resets_and_loads() -> None:
     assert drive("CTUD", [load])[-1]["CV"] == 5
 
 
+def test_ctud_remembers_an_edge_that_arrives_during_a_reset() -> None:
+    """R wins the scan, but the edge is seen, so it does not fire again later.
+
+    The generator samples both edges every scan for the same reason: an ONS
+    rung gated by R would forget the edge instead of consuming it.
+    """
+    frames = [
+        {"CU": False, "CD": False, "R": True, "LD": False, "PV": 5},
+        {"CU": True, "CD": False, "R": True, "LD": False, "PV": 5},
+        {"CU": True, "CD": False, "R": False, "LD": False, "PV": 5},
+    ]
+    results = drive("CTUD", frames)
+    assert [r["CV"] for r in results] == [0, 0, 0]
+
+
 # ── Edge detection ──
 
 
