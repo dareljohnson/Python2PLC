@@ -177,11 +177,11 @@ The build is deliberately narrow, and this list is what it does not do:
   `--target ml1400` writes a rung listing (`SOR … EOR`), a minimum data-file size
   plan, and a 13-field address/symbol CSV for RSLogix Micro's ASCII editor and
   documentation database. It covers
-  straight-line routines, BOOL logic, `TON`/`TOF`/`TP`, `CTU`, `CTD`, `R_TRIG`,
-  `F_TRIG`, `SR`/`RS` and integer arithmetic (`ADD`/`SUB`/`MUL`/`DIV`, including
-  nested expressions and comparisons; temporaries are `N7` words); `if`/`for`/
-  `return`, division by a literal zero, `CTUD`, timer `.ET` reads and functions
-  are refused by name. The 1100 can use the free Starter Lite edition; the 1400
+  straight-line routines, BOOL logic, `TON`/`TOF`/`TP`, `CTU`/`CTD`/`CTUD`,
+  `R_TRIG`, `F_TRIG`, `SR`/`RS` and integer arithmetic (`ADD`/`SUB`/`MUL`/`DIV`,
+  including nested expressions and comparisons; temporaries are `N7` words);
+  `if`/`for`/`return`, division by a literal zero, analog I/O, timer `.ET`
+  reads and functions are refused by name. The 1100 can use the free Starter Lite edition; the 1400
   needs the paid full edition. The optional Windows GUI buttons can enter the
   listing in Starter Lite, create or grow its data files, import its
   address/symbol database, and save a compiled `.RSS`; the target itself still

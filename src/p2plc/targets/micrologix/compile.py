@@ -64,7 +64,7 @@ from .ladder import (
 TIME_BASE_NS = 10_000_000  # 0.01 s, the MicroLogix 1100/1400's finer base
 TIME_BASE_TEXT = "0.01"
 SUPPORTED_BLOCKS = frozenset(
-    {"TON", "TOF", "TP", "CTU", "CTD", "R_TRIG", "F_TRIG", "SR", "RS"}
+    {"TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "SR", "RS"}
 )
 COMPARE = {
     BinaryOp.EQ: "EQU",
@@ -170,6 +170,17 @@ def _unsupported(
 def validate_project(project: Project) -> DiagnosticSet:
     """Every construct this first ladder slice cannot express, by name."""
     problems: list[Diagnostic] = []
+    for tag in (*project.tags, *(tag for pou in project.pous for tag in pou.tags)):
+        if tag.io is not None and tag.io.kind not in (IoKind.DI, IoKind.DO):
+            problems.append(
+                _unsupported(
+                    tag,
+                    "an analog I/O point",
+                    tag.span,
+                    "the embedded analog address depends on the model and its "
+                    "expansion modules, and this pack emits only the digital points",
+                )
+            )
     for pou in project.pous:
         for routine in pou.routines:
             for statement in routine.body:
@@ -195,6 +206,22 @@ def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> lis
             if name == "CTD" and ("CD" not in passed or "LD" not in passed):
                 problems.append(
                     _unsupported(statement, "a CTD with no CD or LD", span, "pass CD= and LD=")
+                )
+            if name in ("CTU", "CTD") and "PV" in passed:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"a {name} with an explicit PV",
+                        span,
+                        "this pack takes a counter preset from COUNTER(preset=...); "
+                        "remove PV= from the call",
+                    )
+                )
+            if name == "CTUD" and ("CU" not in passed or "CD" not in passed):
+                problems.append(
+                    _unsupported(
+                        statement, "a CTUD with no CU or CD", span, "pass CU= and CD="
+                    )
                 )
             if name in ("R_TRIG", "F_TRIG") and "CLK" not in passed:
                 problems.append(
@@ -273,6 +300,17 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
             assert_never(expression)
 
 
+@dataclass(frozen=True, slots=True)
+class _CountUpDown:
+    """The addresses a software CTUD is built from: one word and four bits."""
+
+    cv: str
+    up_edge: str
+    down_edge: str
+    qu: str
+    qd: str
+
+
 class _Compiler:
     def __init__(self, project: Project) -> None:
         self.project = project
@@ -281,6 +319,7 @@ class _Compiler:
         self.triggers: dict[str, tuple[str, str, bool]] = {}
         self.bistables: dict[str, str] = {}
         self.pulses: dict[str, tuple[str, str]] = {}
+        self.ctuds: dict[str, _CountUpDown] = {}
         self.symbols: list[Symbol] = []
         self.rungs: list[str] = []
         self._temps = 0
@@ -319,6 +358,15 @@ class _Compiler:
                     )
             elif tag.type.fb_name in ("CTU", "CTD"):
                 address = self.book.counter(path)
+            elif tag.type.fb_name == "CTUD":
+                address = self.book.integer(f"{path}.__cv")
+                self.ctuds[path] = _CountUpDown(
+                    cv=address,
+                    up_edge=self.book.bit(f"{path}.__cu_edge"),
+                    down_edge=self.book.bit(f"{path}.__cd_edge"),
+                    qu=self.book.bit(f"{path}.QU"),
+                    qd=self.book.bit(f"{path}.QD"),
+                )
             elif tag.type.fb_name in ("R_TRIG", "F_TRIG"):
                 storage = self.book.bit(f"{path}.__storage")
                 output = self.book.bit(f"{path}.Q")
@@ -374,7 +422,14 @@ class _Compiler:
             case Lit(value=value):
                 return str(value)
             case Member(base=Ref(path=path), name="CV"):
+                count_up_down = self.ctuds.get(path)
+                if count_up_down is not None:
+                    return count_up_down.cv
                 return f"{self.addresses[path]}.ACC"
+            case Member(base=Ref(path=path), name="QU"):
+                return self.ctuds[path].qu
+            case Member(base=Ref(path=path), name="QD"):
+                return self.ctuds[path].qd
             case Member(base=Ref(path=path), name="Q"):
                 if path in self.triggers:
                     return self.triggers[path][1]
@@ -488,6 +543,42 @@ class _Compiler:
                 self.rungs.append(
                     rung(*self.condition(passed["LD"]), mov(str(preset), f"{address}.ACC"))
                 )
+            case FbInvoke(fb_name="CTUD", instance=instance, args=args):
+                state = self.ctuds[instance.path]
+                passed = dict(args)
+                pv = self._counter_pv(instance.path, passed)
+                reset = self.condition(passed["R"]) if "R" in passed else []
+                load = self.condition(passed["LD"]) if "LD" in passed else []
+                no_reset = self.condition_not(passed["R"]) if "R" in passed else []
+                no_load = self.condition_not(passed["LD"]) if "LD" in passed else []
+                self.rungs.append(rung(*self.condition(passed["CU"]), ons(state.up_edge)))
+                self.rungs.append(rung(*self.condition(passed["CD"]), ons(state.down_edge)))
+                self.rungs.append(
+                    rung(
+                        xic(state.up_edge),
+                        xio(state.down_edge),
+                        *no_reset,
+                        *no_load,
+                        f"LES {state.cv} 32767",
+                        add(state.cv, "1", state.cv),
+                    )
+                )
+                self.rungs.append(
+                    rung(
+                        xic(state.down_edge),
+                        xio(state.up_edge),
+                        *no_reset,
+                        *no_load,
+                        f"GRT {state.cv} -32768",
+                        sub(state.cv, "1", state.cv),
+                    )
+                )
+                if "LD" in passed:
+                    self.rungs.append(rung(*load, *no_reset, mov(pv, state.cv)))
+                if "R" in passed:
+                    self.rungs.append(rung(*reset, mov("0", state.cv)))
+                self.rungs.append(rung(f"GEQ {state.cv} {pv}", ote(state.qu)))
+                self.rungs.append(rung(f"LEQ {state.cv} 0", ote(state.qd)))
             case FbInvoke(
                 fb_name=name, instance=instance, args=args
             ) if name in ("R_TRIG", "F_TRIG"):
@@ -539,6 +630,12 @@ class _Compiler:
                 return value
             case _:
                 raise AssertionError(f"{path} has no counter preset")
+
+    def _counter_pv(self, path: str, passed: dict[str, Expr]) -> str:
+        """The counter's effective preset: a call argument wins over the declaration."""
+        if "PV" in passed:
+            return self.value(passed["PV"])
+        return str(self._counter_preset(path))
 
     def compile(self) -> Ladder:
         for pou in self.project.pous:

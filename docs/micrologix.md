@@ -180,17 +180,25 @@ RSLogix 500 address/symbol CSV section. The first slice covers
 - integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`), including nested expressions
   and arithmetic in comparisons; nested values are computed in temporary `N7`
   words, which the data-file plan includes,
-- `TON`, `TOF`, `TP`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
+- `TON`, `TOF`, `TP`, `CTU`, `CTD`, `CTUD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
 - `CTD` loads its preset with `MOV <preset> C5:n.ACC` on `LD`; `SR`/`RS` become
   `OTL`/`OTU` with the IEC set/reset priority encoded in the rung order,
 - `TP` is a rising-edge `ONS`/`OTL` latch around a `TON`; its `Q` is the latch,
-- `Q`, `CV` member reads (`T4:0/DN`, `C5:0/DN`, `C5:0.ACC`), and `Q1` for `SR`/`RS`,
+- `CTUD` is a software counter: `CV` is an `N7` word, the `CU`/`CD` edge pulses
+  and the `QU`/`QD` outputs are `B3` bits. `R` wins over `LD`; the count
+  saturates at the `INT` bounds; `QU` is `CV >= PV` and `QD` is `CV <= 0`, both
+  refreshed every scan. `PV` may be the declaration preset or a call argument.
+  The edge pulses are sampled every scan, so an edge that arrives while `R` or
+  `LD` is held is consumed rather than fired later,
+- `Q`, `CV` member reads (`T4:0/DN`, `C5:0/DN`, `C5:0.ACC`), `QU`/`QD` for
+  `CTUD`, and `Q1` for `SR`/`RS`,
 - `I:0.0/n`, `O:0.0/n`, `B3`, `N7`, `T4`, `C5` address allocation.
 
-It refuses `If`, `For`, `Return`, a division by a literal zero, `CTUD`, timer
-`.ET` member reads, and all standard functions, by name. The corpus cases
-`timers`, `conveyor` and `edges` produce listings; `counters`, `control_flow`,
-`fault_divide` and `functions` refuse.
+It refuses `If`, `For`, `Return`, a division by a literal zero, analog I/O
+points, an explicit `PV=` on `CTU`/`CTD` (their preset comes from
+`COUNTER(preset=...)`), timer `.ET` member reads, and all standard functions,
+by name. The corpus cases `timers`, `conveyor`, `edges` and `counters` produce
+listings; `control_flow`, `fault_divide` and `functions` refuse.
 
 **Acceptance so far:** both original listings were pasted into Starter Lite's
 ASCII Edit Mode and the ML1100 project verified with no errors (2026-11-29). On
@@ -202,7 +210,9 @@ database export then listed the symbols (`C5:0 PARTS`, `N7:0 A`, ...). A combine
 database, and Verify Project reported no errors. A nested arithmetic and
 comparison program (`(a + b) * c` and `a + 1 > b`) was exported as well; its
 temporary `ADD`/`MUL` rungs and `GRT` comparison verified with no errors. A
-pulse-timer (`TP`) program was exported and verified too.
+pulse-timer (`TP`) program was exported and verified too. A count-up/down
+(`CTUD`) program was exported with its `N7`/`B3` data files; Verify Project
+reported no errors.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
@@ -214,14 +224,15 @@ database, Verify, and Save As a compiled `.RSS`.
 |---|---|
 | `INPUT(di=n)` | `I:0.0/n` |
 | `OUTPUT(do=n)` | `O:0.0/n` |
-| `INPUT(ai=n)` / `OUTPUT(ao=n)` | analog input/output word, model-dependent |
+| `INPUT(ai=n)` / `OUTPUT(ao=n)` | refused: the analog address depends on the model and expansion modules |
 | `BOOL` tag | `B3:<word>/<bit>` |
 | `INT` tag | `N7:<word>` |
 | `DINT` tag | `L9:<word>` where the processor has L files |
 | `REAL` tag | `F8:<word>` where the processor has F files |
 | `TIME` tag | `N7:<word>` in the target's time base, with `W-CAP-012` |
-| `TON`/`TOF` | `T4:<n>` |
-| `CTU`/`CTD`/`CTUD` | `C5:<n>` |
+| `TON`/`TOF`/`TP` | `T4:<n>` |
+| `CTU`/`CTD` | `C5:<n>` |
+| `CTUD` | software counter: `N7:<n>` for `CV`, `B3` bits for edges and `QU`/`QD` |
 | `STRING` tag | `ST` data file, if the target supports it |
 
 Timer presets are a 16-bit count at a per-timer base of 1.0 s or 0.01 s. The pack
@@ -235,8 +246,9 @@ A new ML1100 project has files 0–8 in use (O, I, S, B3, T4, C5, R6, N7, F8), s
 B3 and N7 grow to 256 elements before another B or N file is needed. A further
 file takes the next free number from 9 upward (`B9`, `N9`, …). The artifact lists
 the minimum element count per used file, including the temporary `N7` words for
-nested arithmetic, and the GUI's Starter Lite export creates missing files and
-grows existing ones before entering any rung.
+nested arithmetic and the `N7` count word of each `CTUD`, and the GUI's Starter
+Lite export creates missing files and grows existing ones before entering any
+rung.
 
 ## Milestones
 

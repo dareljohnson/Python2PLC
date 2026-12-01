@@ -346,10 +346,87 @@ def test_a_pulse_timer_uses_ton_and_a_run_latch() -> None:
     assert "Data files (minimum element counts):\nB3 1\nT4 1" in text
 
 
-def test_an_unclaimed_block_is_refused_with_the_packs_reason() -> None:
+def test_a_count_up_down_becomes_a_software_counter() -> None:
     result = build(COUNT_UP_DOWN)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC I:0.0/0 ONS B3:0/0 EOR" in text
+    assert "SOR XIC I:0.0/1 ONS B3:0/1 EOR" in text
+    assert (
+        "SOR XIC B3:0/0 XIO B3:0/1 XIO I:0.0/2 XIO I:0.0/3 "
+        "LES N7:1 32767 ADD N7:1 1 N7:1 EOR"
+    ) in text
+    assert (
+        "SOR XIC B3:0/1 XIO B3:0/0 XIO I:0.0/2 XIO I:0.0/3 "
+        "GRT N7:1 -32768 SUB N7:1 1 N7:1 EOR"
+    ) in text
+    assert "SOR XIC I:0.0/3 XIO I:0.0/2 MOV 5 N7:1 EOR" in text
+    assert "SOR XIC I:0.0/2 MOV 0 N7:1 EOR" in text
+    assert "SOR GEQ N7:1 5 OTE B3:0/2 EOR" in text
+    assert "SOR LEQ N7:1 0 OTE B3:0/3 EOR" in text
+    assert "SOR MOV N7:1 N7:0 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 2" in text
+    assert '"N7:1","0","counter"' in text
+
+
+def test_a_ctud_without_reset_or_load_emits_only_the_count_rungs() -> None:
+    source = COUNT_UP_DOWN.replace(
+        "self.counter(CU=self.up, CD=self.down, R=self.reset, LD=self.load)",
+        "self.counter(CU=self.up, CD=self.down)",
+    )
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC B3:0/0 XIO B3:0/1 LES N7:1 32767 ADD N7:1 1 N7:1 EOR" in text
+    assert "SOR XIC B3:0/1 XIO B3:0/0 GRT N7:1 -32768 SUB N7:1 1 N7:1 EOR" in text
+    assert "MOV 5 N7:1" not in text
+    assert "MOV 0 N7:1" not in text
+
+
+def test_an_analog_input_is_refused_before_its_address_is_needed() -> None:
+    source = '''
+from p2plc import INT, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Divider")
+class Divider:
+    divisor: INT = INPUT(ai=0)
+    ratio: INT = INTERNAL(initial=100)
+
+    @routine(language=ST)
+    def run(self):
+        self.ratio = self.ratio / self.divisor
+'''
+    result = build(source)
     assert isinstance(result, Err)
-    assert any("CTUD" in d.message for d in result.diagnostics.errors)
+    assert any("analog I/O point" in d.message for d in result.diagnostics.errors)
+
+
+def test_an_explicit_counter_preset_is_refused_where_it_cannot_be_honoured() -> None:
+    source = COUNT_UP_DOWN.replace(
+        "self.counter(CU=self.up, CD=self.down, R=self.reset, LD=self.load)",
+        "self.counter(CU=self.up, CD=self.down, R=self.reset, LD=self.load, PV=9)",
+    )
+    ctud = build(source)
+    assert isinstance(ctud, Ok), ctud.diagnostics.items
+    ctud_text = ctud.value.artifact.text
+    assert "SOR XIC I:0.0/3 XIO I:0.0/2 MOV 9 N7:1 EOR" in ctud_text
+    assert "SOR GEQ N7:1 9 OTE B3:0/2 EOR" in ctud_text
+
+    ctu = CONVEYOR.replace("self.parts(CU=self.sealed)", "self.parts(CU=self.sealed, PV=9)")
+    result = build(ctu)
+    assert isinstance(result, Err)
+    assert any("explicit PV" in d.message for d in result.diagnostics.errors)
+
+
+def test_a_ctud_without_both_edge_inputs_is_refused() -> None:
+    source = COUNT_UP_DOWN.replace(
+        "self.counter(CU=self.up, CD=self.down, R=self.reset, LD=self.load)",
+        "self.counter(CU=self.up, R=self.reset, LD=self.load)",
+    )
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("CTUD with no CU or CD" in d.message for d in result.diagnostics.errors)
 
 
 def test_reading_et_is_refused_by_member_name() -> None:

@@ -39,8 +39,12 @@ count stops rather than overflowing, and `Q`/`QU`/`QD` keep their meaning past
 `PV`. Rockwell's `CTU.ACC` and CODESYS' `CTU.CV` do the same, so this is not a
 divergence — it is the shared behaviour, recorded because it is not obvious.
 
-**`CTUD` reset versus load.** `R` is checked before `LD`, so a reset wins when
-both are asserted in the same scan.
+**`CTUD` evaluation order.** `R` is checked before `LD`, so a reset wins when
+both are asserted in the same scan. Both `CU` and `CD` edges are sampled before
+that check, so an edge that arrives while `R` or `LD` is asserted is remembered
+and does not fire again when the override drops; simultaneous `CU` and `CD`
+edges cancel. The ladder generator samples both `ONS` pulses every scan for the
+same reason.
 
 **Timer reset.** `TON` clears `ET` to 0 when `IN` goes false, rather than holding
 the elapsed time. This is IEC 61131-3; some vendor timers hold it.

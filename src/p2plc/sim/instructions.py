@@ -164,20 +164,21 @@ def _ctud(state: FbState, inputs: Mapping[str, object], dt_ns: int) -> dict[str,
     """Count up and down, with an independent reset and load.
 
     R is checked before LD, so a reset wins if both are asserted in the same
-    scan. That ordering is the IEC one and is recorded in docs/simulator.md.
+    scan. Both edges are sampled before that check, so an edge that arrives
+    while R or LD is asserted is remembered and does not count again when the
+    override drops. Both orderings are recorded in docs/simulator.md.
     """
     preset = _count(inputs["PV"])
+    up = _rising(state, "CU", _bool(inputs["CU"]))
+    down = _rising(state, "CD", _bool(inputs["CD"]))
     if _bool(inputs["R"]):
         state.count = 0
     elif _bool(inputs["LD"]):
         state.count = preset
-    else:
-        up = _rising(state, "CU", _bool(inputs["CU"]))
-        down = _rising(state, "CD", _bool(inputs["CD"]))
-        if up and not down:
-            state.count = min(state.count + 1, IEC_INT_MAX)
-        elif down and not up:
-            state.count = max(state.count - 1, IEC_INT_MIN)
+    elif up and not down:
+        state.count = min(state.count + 1, IEC_INT_MAX)
+    elif down and not up:
+        state.count = max(state.count - 1, IEC_INT_MIN)
     return {
         "QU": state.count >= preset,
         "QD": state.count <= 0,
