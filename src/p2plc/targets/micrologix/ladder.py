@@ -58,6 +58,16 @@ def ons(storage: str) -> str:
     return f"ONS {storage}"
 
 
+def otl(address: str) -> str:
+    """Output latch: set the bit, leaving it set after the rung goes false."""
+    return f"OTL {address}"
+
+
+def otu(address: str) -> str:
+    """Output unlatch: clear the bit, leaving it clear after the rung goes false."""
+    return f"OTU {address}"
+
+
 def equ(left: str, right: str) -> str:
     """Equal comparison; the rung condition is the comparison's result."""
     return f"EQU {left} {right}"
@@ -96,6 +106,11 @@ def res(address: str) -> str:
 def ctu(counter: str, preset: int, accum: int = 0) -> str:
     """Count up. The counter's done bit is ``<counter>/DN``; its count is ``.ACC``."""
     return f"CTU {counter} {preset} {accum}"
+
+
+def ctd(counter: str, preset: int, accum: int = 0) -> str:
+    """Count down. The done bit is ``<counter>/DN``; its count is ``.ACC``."""
+    return f"CTD {counter} {preset} {accum}"
 
 
 def ton(timer: str, time_base: str, preset: int, accum: int = 0) -> str:

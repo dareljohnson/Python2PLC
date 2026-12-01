@@ -179,21 +179,25 @@ RSLogix 500 address/symbol CSV section. The first slice covers
 - BOOL assignments with `&`, `|`, `~` and comparisons,
 - integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`) for a whole assignment such as
   `total = a + b`; nested arithmetic and arithmetic inside conditions are refused,
-- `TON`, `TOF`, `CTU` and `R_TRIG` calls,
-- `Q`, `CV` member reads (`T4:0/DN`, `C5:0/DN`, `C5:0.ACC`),
+- `TON`, `TOF`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
+- `CTD` loads its preset with `MOV <preset> C5:n.ACC` on `LD`; `SR`/`RS` become
+  `OTL`/`OTU` with the IEC set/reset priority encoded in the rung order,
+- `Q`, `CV` member reads (`T4:0/DN`, `C5:0/DN`, `C5:0.ACC`), and `Q1` for `SR`/`RS`,
 - `I:0.0/n`, `O:0.0/n`, `B3`, `N7`, `T4`, `C5` address allocation.
 
 It refuses `If`, `For`, `Return`, nested arithmetic, arithmetic inside conditions,
-`CTD`, `CTUD`, `F_TRIG`, `SR`, `RS` and all standard functions, by name. The
-corpus cases `timers` and `conveyor` produce listings; `counters`, `edges`,
-`control_flow`, `fault_divide` and `functions` refuse.
+`TP`, `CTUD` and all standard functions, by name. The corpus cases `timers`,
+`conveyor` and `edges` produce listings; `counters`, `control_flow`,
+`fault_divide` and `functions` refuse.
 
 **Acceptance so far:** both original listings were pasted into Starter Lite's
 ASCII Edit Mode and the ML1100 project verified with no errors (2026-11-29). On
 2026-11-30 the `Math` listing (`ADD`/`SUB`/`MUL`/`DIV`) was entered through the
 GUI export with `N7` grown to six words, and Verify Project reported no errors.
 The same export imported the 13-field address/symbol CSV; Starter Lite's
-database export then listed the symbols (`C5:0 PARTS`, `N7:0 A`, ...).
+database export then listed the symbols (`C5:0 PARTS`, `N7:0 A`, ...). A combined
+`F_TRIG`/`CTD`/`SR`/`RS` program was also exported with its data files and
+database, and Verify Project reported no errors.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
