@@ -36,11 +36,12 @@ from ...ir.nodes import (
     UnaryOp,
 )
 from ...ir.program import CounterPreset, IoKind, Project, Tag, TimerPreset
-from ...ir.types import BoolType, FbInstanceType, NumType
+from ...ir.types import IEC_INT, BoolType, FbInstanceType, NumType
 from ..base import quantize
 from .ladder import (
     AddressBook,
     DataFile,
+    absolute,
     add,
     ctd,
     ctu,
@@ -66,6 +67,7 @@ TIME_BASE_TEXT = "0.01"
 SUPPORTED_BLOCKS = frozenset(
     {"TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "SR", "RS"}
 )
+SUPPORTED_FUNCTIONS = frozenset({"ABS", "MIN", "MAX", "LIMIT", "SEL"})
 COMPARE = {
     BinaryOp.EQ: "EQU",
     BinaryOp.NE: "NEQ",
@@ -268,8 +270,10 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
     match expression:
         case Ref(type=FbInstanceType()):
             return [_unsupported(expression, "a block instance as a value", expression.span)]
-        case Ref() | Lit() | TimeLit() | Member() | Call():
+        case Ref() | Lit() | TimeLit() | Member():
             return []
+        case Call() as call:
+            return _validate_call(call)
         case Unary(op=UnaryOp.NOT, operand=operand):
             return _validate_expression(operand)
         case Unary(op=UnaryOp.NEG, span=span):
@@ -298,6 +302,27 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
             return [_unsupported(expression, f"operator {op.value}", span)]
         case _:
             assert_never(expression)
+
+
+def _validate_call(call: Call) -> list[Diagnostic]:
+    """The pack spells ABS/MIN/MAX/LIMIT/SEL for INT values only.
+
+    An unsupported function is `negotiate`'s error, with the pack's own reason,
+    so it is not reported twice here.
+    """
+    if call.func not in SUPPORTED_FUNCTIONS:
+        return []
+    values = call.args[1:] if call.func == "SEL" else call.args
+    if all(argument.type is IEC_INT for argument in values):
+        return []
+    return [
+        _unsupported(
+            call,
+            f"a non-INT argument to {call.func}",
+            call.span,
+            "this pack spells ABS, MIN, MAX, LIMIT and SEL for INT values only",
+        )
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,13 +429,17 @@ class _Compiler:
         return self.book.integer(f"__temp_{self._temps}")
 
     def value(self, expression: Expr) -> str:
-        """An operand address, compiling nested arithmetic into a temp word."""
+        """An operand address, compiling nested arithmetic or functions into a temp."""
         match expression:
             case Binary(op=op, left=left, right=right) if op in MATH:
                 left_value = self.value(left)
                 right_value = self.value(right)
                 temp = self.temp_int()
                 self.rungs.append(rung(MATH[op](left_value, right_value, temp)))
+                return temp
+            case Call(func=func, args=args) if func in SUPPORTED_FUNCTIONS:
+                temp = self.temp_int()
+                self.function(func, args, temp)
                 return temp
             case _:
                 return self.address(expression)
@@ -456,10 +485,14 @@ class _Compiler:
             case Binary(op=BinaryOp.AND, left=left, right=right):
                 return self.condition(left) + self.condition(right)
             case Binary(op=BinaryOp.OR, left=left, right=right):
+                # One OTE per scan: two OTEs on one bit would leave the second
+                # operand's value, not the OR. Compute the NOR instead and
+                # invert the reference.
                 temp = self.temp("or")
-                self.rungs.append(rung(*self.condition(left), ote(temp)))
-                self.rungs.append(rung(*self.condition(right), ote(temp)))
-                return [xic(temp)]
+                self.rungs.append(
+                    rung(*self.condition_not(left), *self.condition_not(right), ote(temp))
+                )
+                return [xio(temp)]
             case Binary(op=op, left=left, right=right):
                 return [f"{COMPARE[op]} {self.value(left)} {self.value(right)}"]
             case _:
@@ -478,10 +511,13 @@ class _Compiler:
             case Unary(op=UnaryOp.NOT, operand=operand):
                 return self.condition(operand)
             case Binary(op=BinaryOp.AND, left=left, right=right):
+                # NOT(left AND right) is one AND to a helper, read inverted.
+                # The previous two-OTE form kept only the second negation.
                 temp = self.temp("not_and")
-                self.rungs.append(rung(*self.condition_not(left), ote(temp)))
-                self.rungs.append(rung(*self.condition_not(right), ote(temp)))
-                return [xic(temp)]
+                self.rungs.append(
+                    rung(*self.condition(left), *self.condition(right), ote(temp))
+                )
+                return [xio(temp)]
             case Binary(op=BinaryOp.OR, left=left, right=right):
                 return self.condition_not(left) + self.condition_not(right)
             case Binary(op=op, left=left, right=right):
@@ -502,6 +538,8 @@ class _Compiler:
                     self.rungs.append(
                         rung(MATH[value.op](left_value, right_value, destination))
                     )
+                elif isinstance(value, Call) and value.func in SUPPORTED_FUNCTIONS:
+                    self.function(value.func, value.args, destination)
                 else:
                     self.rungs.append(rung(mov(self.value(value), destination)))
             case FbInvoke(fb_name="TON", instance=instance, args=args):
@@ -614,6 +652,48 @@ class _Compiler:
                 )
             case _:
                 raise AssertionError(f"validated but uncompiled: {statement!r}")
+
+    def function(self, func: str, args: tuple[Expr, ...], destination: str) -> None:
+        """Compile a standard function into ``destination``.
+
+        MIN and MAX are one comparison per outcome; SEL is two conditioned
+        moves. LIMIT composes the simulator's ``max(low, min(value, high))``
+        through one temporary, which also gives the simulator's answer when
+        ``low > high``. ABS is the SLC instruction.
+        """
+        match func:
+            case "ABS":
+                self.rungs.append(rung(absolute(self.value(args[0]), destination)))
+            case "MIN":
+                left = self.value(args[0])
+                right = self.value(args[1])
+                self.rungs.append(rung(f"LES {left} {right}", mov(left, destination)))
+                self.rungs.append(rung(f"GEQ {left} {right}", mov(right, destination)))
+            case "MAX":
+                left = self.value(args[0])
+                right = self.value(args[1])
+                self.rungs.append(rung(f"GRT {left} {right}", mov(left, destination)))
+                self.rungs.append(rung(f"LEQ {left} {right}", mov(right, destination)))
+            case "LIMIT":
+                low = self.value(args[0])
+                value = self.value(args[1])
+                high = self.value(args[2])
+                smallest = self.temp_int()
+                self.rungs.append(rung(f"LES {value} {high}", mov(value, smallest)))
+                self.rungs.append(rung(f"GEQ {value} {high}", mov(high, smallest)))
+                self.rungs.append(rung(f"LEQ {smallest} {low}", mov(low, destination)))
+                self.rungs.append(rung(f"GRT {smallest} {low}", mov(smallest, destination)))
+            case "SEL":
+                when_false = self.value(args[1])
+                when_true = self.value(args[2])
+                self.rungs.append(
+                    rung(*self.condition(args[0]), mov(when_true, destination))
+                )
+                self.rungs.append(
+                    rung(*self.condition_not(args[0]), mov(when_false, destination))
+                )
+            case _:
+                raise AssertionError(f"validated but uncompiled function: {func}")
 
     def preset(self, path: str) -> tuple[str, int]:
         tag = self.project.tag_index()[path]

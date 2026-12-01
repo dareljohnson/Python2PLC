@@ -20,7 +20,12 @@ from ...ir.needs import LiteralKind
 from ...ir.program import Language, Project
 from ...ir.types import IEC_BOOL, IEC_INT
 from ..base import Capabilities, ControllerFacts, IoModel
-from .compile import SUPPORTED_BLOCKS, compile_project, validate_project
+from .compile import (
+    SUPPORTED_BLOCKS,
+    SUPPORTED_FUNCTIONS,
+    compile_project,
+    validate_project,
+)
 
 IDENTIFIER_LIMIT = 20
 _UNSAFE = re.compile(r"[^A-Za-z0-9_]")
@@ -36,6 +41,7 @@ _REFUSALS.update(
     {
         name: "the MicroLogix ladder backend emits no standard function calls"
         for name in STD_FUNCTIONS
+        if name not in SUPPORTED_FUNCTIONS
     }
 )
 # A block that is neither emitted nor named by a specific reason still needs a
@@ -56,7 +62,7 @@ CAPABILITIES = Capabilities(
     supports_retain=True,
     vendor_packs=frozenset({"micrologix"}),
     blocks=SUPPORTED_BLOCKS,
-    functions=frozenset(),
+    functions=SUPPORTED_FUNCTIONS,
     refusals=_REFUSALS,
     unspellable_literals=frozenset({LiteralKind.TIME, LiteralKind.STRING, LiteralKind.REAL}),
     time_limit_ns=32_767 * 10_000_000,

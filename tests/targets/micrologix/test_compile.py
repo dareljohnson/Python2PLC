@@ -346,6 +346,40 @@ def test_a_pulse_timer_uses_ton_and_a_run_latch() -> None:
     assert "Data files (minimum element counts):\nB3 1\nT4 1" in text
 
 
+LOGIC = '''
+from p2plc import BOOL, INPUT, OUTPUT, plc_program, routine, ST
+
+
+@plc_program(name="Logic")
+class Logic:
+    a: BOOL = INPUT(di=0)
+    b: BOOL = INPUT(di=1)
+    out: BOOL = OUTPUT(do=0)
+    other: BOOL = OUTPUT(do=1)
+
+    @routine(language=ST)
+    def run(self):
+        self.out = self.a | self.b
+        self.other = ~(self.a & self.b)
+'''
+
+
+def test_or_and_negated_and_write_their_helper_once() -> None:
+    """An OR is a NOR read inverted; two OTEs on one bit would keep the last operand.
+
+    The old OR emitted one OTE per operand, so the second operand overwrote the
+    first at runtime. The NOR reads the negation of each operand in series, so
+    the helper has exactly one writer and the result rung reads it inverted.
+    """
+    result = build(LOGIC)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIO I:0.0/0 XIO I:0.0/1 OTE B3:0/0 EOR" in text
+    assert "SOR XIO B3:0/0 OTE O:0.0/0 EOR" in text
+    assert "SOR XIC I:0.0/0 XIC I:0.0/1 OTE B3:0/1 EOR" in text
+    assert "SOR XIO B3:0/1 OTE O:0.0/1 EOR" in text
+
+
 def test_a_count_up_down_becomes_a_software_counter() -> None:
     result = build(COUNT_UP_DOWN)
     assert isinstance(result, Ok), result.diagnostics.items
@@ -427,6 +461,80 @@ def test_a_ctud_without_both_edge_inputs_is_refused() -> None:
     result = build(source)
     assert isinstance(result, Err)
     assert any("CTUD with no CU or CD" in d.message for d in result.diagnostics.errors)
+
+
+FUNCTIONS = '''
+from p2plc import (
+    BOOL, INT, ABS, MIN, MAX, LIMIT, SEL,
+    INPUT, INTERNAL, plc_program, routine, ST,
+)
+
+
+@plc_program(name="Functions")
+class Functions:
+    pick: BOOL = INPUT(di=0)
+    a: INT = INTERNAL(initial=7)
+    b: INT = INTERNAL(initial=2)
+    magnitude: INT = INTERNAL(initial=0)
+    smallest: INT = INTERNAL(initial=0)
+    largest: INT = INTERNAL(initial=0)
+    bounded: INT = INTERNAL(initial=0)
+    chosen: INT = INTERNAL(initial=0)
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.magnitude = ABS(self.a)
+        self.smallest = MIN(self.a, self.b)
+        self.largest = MAX(self.a, self.b)
+        self.bounded = LIMIT(self.a, self.b, self.a)
+        self.chosen = SEL(self.pick, self.b, self.a)
+        self.total = MIN(self.a, self.b) + MAX(self.a, self.b)
+'''
+
+
+def test_standard_functions_become_comparisons_moves_and_abs() -> None:
+    result = build(FUNCTIONS)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR ABS N7:0 N7:2 EOR" in text
+    assert "SOR LES N7:0 N7:1 MOV N7:0 N7:3 EOR" in text
+    assert "SOR GEQ N7:0 N7:1 MOV N7:1 N7:3 EOR" in text
+    assert "SOR GRT N7:0 N7:1 MOV N7:0 N7:4 EOR" in text
+    assert "SOR LEQ N7:0 N7:1 MOV N7:1 N7:4 EOR" in text
+    assert "SOR LES N7:1 N7:0 MOV N7:1 N7:8 EOR" in text
+    assert "SOR GEQ N7:1 N7:0 MOV N7:0 N7:8 EOR" in text
+    assert "SOR LEQ N7:8 N7:0 MOV N7:0 N7:5 EOR" in text
+    assert "SOR GRT N7:8 N7:0 MOV N7:8 N7:5 EOR" in text
+    assert "SOR XIC I:0.0/0 MOV N7:0 N7:6 EOR" in text
+    assert "SOR XIO I:0.0/0 MOV N7:1 N7:6 EOR" in text
+    assert "SOR ADD N7:9 N7:10 N7:7 EOR" in text
+    assert "Data files (minimum element counts):\nN7 11" in text
+
+
+def test_sel_with_a_comparison_selector_uses_the_negated_comparison() -> None:
+    source = FUNCTIONS.replace(
+        "self.chosen = SEL(self.pick, self.b, self.a)",
+        "self.chosen = SEL(self.a > self.b, self.b, self.a)",
+    )
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR GRT N7:0 N7:1 MOV N7:0 N7:6 EOR" in text
+    assert "SOR LEQ N7:0 N7:1 MOV N7:1 N7:6 EOR" in text
+
+
+def test_a_standard_function_on_non_int_values_is_refused() -> None:
+    source = FUNCTIONS.replace(
+        "    chosen: INT = INTERNAL(initial=0)",
+        "    chosen: INT = INTERNAL(initial=0)\n    both: BOOL = INTERNAL(initial=False)",
+    ).replace(
+        "self.chosen = SEL(self.pick, self.b, self.a)",
+        "self.both = MIN(self.pick, self.pick)",
+    )
+    result = build(source)
+    assert isinstance(result, Err)
+    assert any("non-INT argument to MIN" in d.message for d in result.diagnostics.errors)
 
 
 def test_reading_et_is_refused_by_member_name() -> None:

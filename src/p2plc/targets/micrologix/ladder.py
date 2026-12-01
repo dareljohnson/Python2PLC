@@ -78,6 +78,11 @@ def mov(source: str, destination: str) -> str:
     return f"MOV {source} {destination}"
 
 
+def absolute(source: str, destination: str) -> str:
+    """Absolute value of one word into a destination."""
+    return f"ABS {source} {destination}"
+
+
 def add(source_a: str, source_b: str, destination: str) -> str:
     """Add two words into a destination."""
     return f"ADD {source_a} {source_b} {destination}"
