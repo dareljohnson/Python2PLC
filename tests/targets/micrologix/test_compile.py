@@ -536,6 +536,65 @@ def test_integer_arithmetic_becomes_math_rungs() -> None:
     assert "Data files (minimum element counts):\nN7 6\nC5 1" in text
 
 
+def test_declared_initial_values_are_seeded_on_the_first_scan() -> None:
+    result = build(MATH)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    manual = text.split("ASCII Edit Mode (paste one line per rung):\n", 1)[1]
+    manual = manual.split("\n\nAutomation helper", 1)[0]
+    lines = manual.splitlines()
+    assert lines[:6] == [
+        "XIC S:1/15 MOV 10 N7:0",
+        "XIC S:1/15 MOV 3 N7:1",
+        "XIC S:1/15 MOV 0 N7:2",
+        "XIC S:1/15 MOV 0 N7:3",
+        "XIC S:1/15 MOV 0 N7:4",
+        "XIC S:1/15 MOV 0 N7:5",
+    ]
+    assert lines[6] == "ADD N7:0 N7:1 N7:2"
+
+
+def test_a_true_initial_latches_on_the_first_scan() -> None:
+    source = '''
+from p2plc import BOOL, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Seeded")
+class Seeded:
+    flag: BOOL = INTERNAL(initial=True)
+    other: BOOL = INTERNAL(initial=False)
+
+    @routine(language=ST)
+    def run(self):
+        self.other = self.flag
+'''
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC S:1/15 OTL B3:0/0 EOR" in text
+    assert "SOR XIC S:1/15 OTU B3:0/1 EOR" in text
+
+
+def test_a_retained_tag_is_not_reseeded() -> None:
+    source = '''
+from p2plc import INT, RETAIN, plc_program, routine, ST
+
+
+@plc_program(name="Retained")
+class Retained:
+    count: INT = RETAIN(initial=5)
+
+    @routine(language=ST)
+    def run(self):
+        self.count = self.count + 1
+'''
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "S:1/15" not in text
+    assert "SOR ADD N7:0 1 N7:0 EOR" in text
+
+
 def test_nested_arithmetic_uses_a_temp_word() -> None:
     source = MATH.replace(
         "self.total = self.a + self.b", "self.total = (self.a + self.b) * 2"
@@ -632,28 +691,22 @@ class Logic:
 '''
 
 
-def test_or_and_negated_and_write_their_helper_once() -> None:
-    """An OR is a NOR read inverted; two OTEs on one bit would keep the last operand.
-
-    The old OR emitted one OTE per operand, so the second operand overwrote the
-    first at runtime. The NOR reads the negation of each operand in series, so
-    the helper has exactly one writer and the result rung reads it inverted.
-    """
+def test_or_and_negated_and_use_branch_rungs() -> None:
+    """OR and NOT(AND) are real BST/NXB/BND branches, not helper bits."""
     result = build(LOGIC)
     assert isinstance(result, Ok), result.diagnostics.items
     text = result.value.artifact.text
-    assert "SOR XIO I:0.0/0 XIO I:0.0/1 OTE B3:0/0 EOR" in text
-    assert "SOR XIO B3:0/0 OTE O:0.0/0 EOR" in text
-    assert "SOR XIC I:0.0/0 XIC I:0.0/1 OTE B3:0/1 EOR" in text
-    assert "SOR XIO B3:0/1 OTE O:0.0/1 EOR" in text
+    assert "SOR BST XIC I:0.0/0 NXB XIC I:0.0/1 BND OTE O:0.0/0 EOR" in text
+    assert "SOR BST XIO I:0.0/0 NXB XIO I:0.0/1 BND OTE O:0.0/1 EOR" in text
+    assert "B3:" not in text
 
 
 def test_a_count_up_down_becomes_a_software_counter() -> None:
     result = build(COUNT_UP_DOWN)
     assert isinstance(result, Ok), result.diagnostics.items
     text = result.value.artifact.text
-    assert "SOR XIC I:0.0/0 ONS B3:0/0 EOR" in text
-    assert "SOR XIC I:0.0/1 ONS B3:0/1 EOR" in text
+    assert "SOR XIC I:0.0/0 ONS B3:0/0 OTE B3:0/4 EOR" in text
+    assert "SOR XIC I:0.0/1 ONS B3:0/1 OTE B3:0/4 EOR" in text
     assert (
         "SOR XIC B3:0/0 XIO B3:0/1 XIO I:0.0/2 XIO I:0.0/3 "
         "LES N7:1 32767 ADD N7:1 1 N7:1 EOR"

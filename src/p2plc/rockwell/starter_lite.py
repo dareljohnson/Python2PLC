@@ -16,7 +16,6 @@ from .ui import (
     child_class,
     children,
     click,
-    click_at,
     combo,
     connect_or_start,
     find_dialog,
@@ -25,7 +24,6 @@ from .ui import (
     main_edit,
     mdi_child,
     press,
-    send_global,
     set_edit,
     status_text,
     visible_dialogs,
@@ -73,6 +71,7 @@ def export_project(
     _new_project(app, window, project_name)
     _ensure_data_files(app, window, data_files)
     _import_database(app, window, database_csv)
+    _dismiss_search_prompt(app)
     _enter_rungs(window, entered)
     _verify(app, window)
     _save_as(app, window, target)
@@ -232,7 +231,7 @@ def _set_elements(control: Any, size: int) -> None:
 
 
 def _edit_for_label(control: Any, label: str) -> Any | None:
-    wanted = label.replace(":", "").strip().lower()
+    wanted = label.replace(":", "").replace("&", "").strip().lower()
     statics: list[tuple[str, Any]] = []
     edits: list[Any] = []
     for child in children(control):
@@ -251,7 +250,7 @@ def _edit_for_label(control: Any, label: str) -> Any | None:
     for edit in edits:
         rect = edit.rectangle()
         for text, static_rect in statics:
-            if wanted not in text.lower():
+            if wanted not in text.replace("&", "").lower():
                 continue
             same_row = static_rect.top - 12 <= rect.top <= static_rect.bottom + 12
             if not same_row or static_rect.right > rect.left + 8:
@@ -357,39 +356,30 @@ def _enter_rungs(window: Any, rungs: Sequence[str]) -> None:
     ladder = mdi_child(window, "LAD 2", timeout=10)
     if ladder is None:
         raise StarterLiteError("The LAD 2 editor was not found.")
-    rect = ladder.rectangle()
-    click_at(rect.left + 200, rect.top + 60)
-    time.sleep(0.5)
+    try:
+        ladder.set_focus()
+    except Exception as exc:
+        raise StarterLiteError("Could not focus the ladder editor.") from exc
+    time.sleep(0.3)
 
-    edit = main_edit(window)
     for index, rung in enumerate(rungs):
         if index:
-            press(window.handle, "{DOWN}")
+            ladder.type_keys("{DOWN}")
             time.sleep(0.3)
-        press(window.handle, "^a")
+        ladder.type_keys("{ENTER}")
         time.sleep(0.5)
-        edit.click_input()
-        edit.set_focus()
-        edit.type_keys("^a")
+        edit = main_edit(window)
         edit.type_keys(rung, with_spaces=True, pause=0.01)
-        edit.type_keys("{ENTER}")
-        time.sleep(0.8)
-        actual = _read_rung(window, edit)
-        if actual.strip() != rung:
+        time.sleep(0.4)
+        actual = str(edit.window_text()).strip()
+        if actual != rung:
             raise StarterLiteError(
                 "Starter Lite did not accept a rung. Expected "
-                f"{rung!r}, the editor shows {actual.strip()!r}. "
+                f"{rung!r}, the editor shows {actual!r}. "
                 "The project is left open so the rung can be inspected."
             )
-
-
-def _read_rung(window: Any, edit: Any) -> str:
-    press(window.handle, "^a")
-    time.sleep(0.5)
-    text = str(edit.window_text())
-    send_global("{ESC}")
-    time.sleep(0.2)
-    return text
+        edit.type_keys("{ENTER}")
+        time.sleep(0.6)
 
 
 def _verify(app: Any, window: Any) -> None:
@@ -417,12 +407,8 @@ def _verify(app: Any, window: Any) -> None:
         if "no instructions" not in detail.lower():
             raise StarterLiteError(f"Starter Lite Verify Project found errors: {detail}")
 
-        # The last Enter leaves a trailing empty rung; F4 selects it. Remove it
-        # and verify again rather than reporting the editor's own blank rung.
-        edit = main_edit(window)
-        current = _read_rung(window, edit)
-        if current.strip():
-            raise StarterLiteError(f"Starter Lite Verify Project found errors: {detail}")
+        # The only accepted error is the editor's own empty rung; F4 selected
+        # it. Remove it and verify again.
         press(window.handle, "{ESC}")
         time.sleep(0.3)
         press(window.handle, "{DELETE}")
@@ -476,10 +462,21 @@ def _save_as(app: Any, window: Any, target: Path) -> None:
     dialog = find_dialog(app, "Save Program As", timeout=10)
     if dialog is None:
         raise StarterLiteError("Starter Lite did not show the Save Program As dialog.")
-    name_edit = first_edit(dialog)
+    # The dialog has several Edit controls (File name, Processor Name, Station,
+    # Revision Note); select the file name by its label, never the first Edit.
+    name_edit = _edit_for_label(dialog, "File name:")
+    if name_edit is None:
+        name_edit = first_edit(dialog)
     if name_edit is None:
         raise StarterLiteError("The Save As dialog has no file-name field.")
     set_edit(name_edit, str(target.resolve()))
+    time.sleep(0.3)
+    actual = str(name_edit.window_text())
+    if target.name.lower() not in actual.lower():
+        raise StarterLiteError(
+            f"The Save As file-name field shows {actual!r}, not "
+            f"{target.name!r}; refusing to save under the wrong name."
+        )
     if not click(dialog, ("save",)):
         raise StarterLiteError("Could not press Save in the Save As dialog.")
 

@@ -206,16 +206,23 @@ RSLogix 500 address/symbol CSV section. The first slice covers
   saturates at the `INT` bounds; `QU` is `CV >= PV` and `QD` is `CV <= 0`, both
   refreshed every scan. `PV` may be the declaration preset or a call argument.
   The edge pulses are sampled every scan, so an edge that arrives while `R` or
-  `LD` is held is consumed rather than fired later,
+  `LD` is held is consumed rather than fired later. Each edge rung ends in a
+  shared discard `OTE`, because Verify rejects a rung whose only output is
+  `ONS`,
+- every scalar tag is seeded on the first scan: `XIC S:1/15 MOV …` for `INT`,
+  `XIC S:1/15 OTL`/`OTU …` for `BOOL`; `RETAIN` tags are left to the
+  controller's retained value,
 - `Q`, `CV` member reads (`T4:0/DN`, `C5:0/DN`, `C5:0.ACC`), `QU`/`QD` for
   `CTUD`, and `Q1` for `SR`/`RS`,
 - `I:0.0/n`, `O:0.0/n`, `B3`, `N7`, `T4`, `C5` address allocation.
 
-BOOL `|` is one NOR rung read inverted (`XIO a XIO b OTE t`, then `XIO t`), and
-`~(a & b)` is one AND rung read inverted. The earlier form wrote one `OTE` per
-operand to the same helper; at runtime the second `OTE` overwrote the first, so
-the rung kept the second operand instead of the OR. The corrected listings were
-re-exported and Verify passed, and the `conveyor` golden was re-approved.
+BOOL `|` is a real ladder branch: `BST` opens it, `NXB` starts another path,
+and `BND` closes it. A chain of ORs is flattened into one branch, and
+`~(a & b)` is a branch of the two negations. The mnemonics are the ones the
+installed RSLogix Micro instruction help documents (`BST`/`NXB`/`BND`), so the
+rung draws as a normal parallel branch rather than a helper-bit workaround.
+The `conveyor` listing with `BST XIC B3:0/2 NXB XIC B3:0/0 BND …` was verified
+in Starter Lite.
 
 It refuses a block call inside a branch or loop or after a return, a for loop
 with a non-literal bound or more than 256 iterations, a division by a literal
@@ -226,30 +233,63 @@ timer or `PV=` on `CTU`/`CTD` (their presets come from the declaration), timer
 `timers`, `conveyor`, `edges` and `counters` produce listings;
 `control_flow`, `fault_divide` and `functions` refuse.
 
-**Acceptance so far:** both original listings were pasted into Starter Lite's
-ASCII Edit Mode and the ML1100 project verified with no errors (2026-11-29). On
-2026-11-30 the `Math` listing (`ADD`/`SUB`/`MUL`/`DIV`) was entered through the
-GUI export with `N7` grown to six words, and Verify Project reported no errors.
-The same export imported the 13-field address/symbol CSV; Starter Lite's
-database export then listed the symbols (`C5:0 PARTS`, `N7:0 A`, ...). A combined
-`F_TRIG`/`CTD`/`SR`/`RS` program was also exported with its data files and
-database, and Verify Project reported no errors. A nested arithmetic and
-comparison program (`(a + b) * c` and `a + 1 > b`) was exported as well; its
-temporary `ADD`/`MUL` rungs and `GRT` comparison verified with no errors. A
-pulse-timer (`TP`) program was exported and verified too. A count-up/down
-(`CTUD`) program was exported with its `N7`/`B3` data files; Verify Project
-reported no errors. A standard-functions program (`ABS`, `MIN`, `MAX`, `LIMIT`,
-`SEL`, with two of the results feeding an `ADD`) was exported with `N7` grown
-to eleven words; Verify Project reported no errors. An `if`/`elif`/`else`
-program over INT and BOOL assignments, with a second `if` after the chain, was
-exported with `B3`/`N7` data files and verified as well. The functions listing
-was re-exported after `SEL` began latching its selector, and verified. A
-program with a four-iteration `for` loop and a guarded `return` was exported
-with `B3`/`N7` data files; Verify Project reported no errors.
+**Acceptance so far:** the listings in this document were re-entered through
+the GUI export on 2026-11-30 after rung entry was corrected. The earlier
+automation typed rungs into the instruction ComboBox, so those Verify runs
+covered an empty program; that is fixed (focus LAD 2, `Enter` to edit the
+selected rung, type, `Enter` to accept, `Down` before the next). With the rungs
+actually present, Starter Lite verified `timers`, `conveyor` (including its
+`BST/NXB/BND` branch), `math`, nested arithmetic, `TP`,
+`F_TRIG`/`CTD`/`SR`/`RS`, `CTUD`, the standard functions, `if`/`elif`/`else`,
+the unrolled `for` + `return`, the 17-BOOL data-file case and the
+documentation database case. The five programs in `examples/` were verified the
+same way. The empty runs had hidden two real defects that are now fixed:
+CTUD's output-less `ONS` rungs, and the Save As dialog's wrong file-name field.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
 database, Verify, and Save As a compiled `.RSS`.
+
+## Instruction coverage and PID
+
+The RSLogix Micro instruction set is much larger than this DSL. The pack
+claims the instructions the DSL can express; the rest are refused by name, and
+this table is the honest boundary.
+
+| Group | Instructions | Status on this target |
+|---|---|---|
+| Bit | `XIC`, `XIO`, `OTE`, `OTL`, `OTU`, `ONS` | emitted |
+| Branch | `BST`, `NXB`, `BND` | emitted for `\|`, `~(a & b)` and selection rungs |
+| Timer | `TON`, `TOF` | emitted; `TP` is software; `TONR`/`TOFR` need a DSL block |
+| Counter | `CTU`, `CTD`, `RES` | emitted; `CTUD` is software |
+| Compare | `EQU`, `NEQ`, `LES`, `LEQ`, `GRT`, `GEQ` | emitted; `LIM` is covered by `LIMIT` |
+| Math | `ADD`, `SUB`, `MUL`, `DIV`, `ABS` | emitted; `%`/`MOD` and `SQR` are next |
+| Move | `MOV` | emitted; `MVM`, `COP`, `FLL` have no DSL operation |
+| Program | `JSR`, `JMP`, `LBL`, `FOR`, `NEXT` | `if`/`for`/`return` compile structurally; subroutine files are future work |
+| PID | `PID` | planned, see below |
+| File/sequencer | `COP`, `FLL`, `AVE`, `STD`, `SQO`, `SQL`, `SCL`, `SCP` | no DSL construct yet |
+| String/ASCII | `AEX`, `ACN`, … | no DSL string operations |
+| Comms | `MSG` | no DSL construct |
+| Real | `F8` arithmetic | refused: the pack has no `REAL` type |
+
+The five programs in `examples/` show the discrete-control half of this table
+in use: branches, timers, counters, comparisons and the integer standard
+functions.
+
+### PID (planned)
+
+The installed help fixes the interface: the `PID` instruction is integer-only,
+takes a 23-word control block, a PV word and a CV word (0–16383). The setpoint
+is word 2, `Kc` word 3, `Ti` word 4, `Td` word 5 and the loop update word 13;
+the gains are hundredths (0.01–327.67). Word 0 holds the mode bits (`TM`,
+`AM`, `CM`, `OL`).
+
+The planned DSL block passes `PV`, `SP`, the gains and the update period; the
+target allocates a dedicated `N` block (23 elements), writes the setup words
+once, and emits `PID <block> <PV> <CV>`. The simulator gets the matching
+integer PID so the ladder and the soft PLC can be compared. Because the
+instruction owns its block, the target keeps every other instruction out of
+those addresses.
 
 ## Address and data-table plan
 

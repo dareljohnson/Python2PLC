@@ -309,11 +309,32 @@ def mdi_child(window: Any, title: str, *, timeout: float = 10.0) -> Any | None:
 
 
 def main_edit(window: Any) -> Any:
-    """The ladder editor's instruction edit control."""
+    """The ladder editor's instruction edit, not the instruction combo.
+
+    A fresh project exposes only the instruction ComboBox; the rung editor
+    appears when an edit session is open. Choosing the largest non-combo Edit
+    is stable across both states.
+    """
     try:
         edits = window.descendants(class_name="Edit")
     except Exception as exc:
         raise RockwellError("The ladder editor's edit control was not found.") from exc
-    if not edits:
+    best: Any | None = None
+    best_area = -1
+    for edit in edits:
+        try:
+            if child_class(edit.parent()) == "ComboBox":
+                continue
+        except Exception:
+            pass
+        try:
+            rect = edit.rectangle()
+            area = max(0, rect.right - rect.left) * max(0, rect.bottom - rect.top)
+        except Exception:
+            area = 0
+        if area > best_area:
+            best = edit
+            best_area = area
+    if best is None:
         raise RockwellError("The ladder editor's edit control was not found.")
-    return edits[0]
+    return best
