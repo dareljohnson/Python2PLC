@@ -37,6 +37,7 @@ FB_PARAMS: dict[str, tuple[str, ...]] = {
     "F_TRIG": ("CLK", "Q"),
     "SR": ("S1", "R", "Q1"),
     "RS": ("S", "R1", "Q1"),
+    "PID": ("PV", "SP", "KC", "TI", "TD", "UPDATE", "REVERSE", "OUT"),
 }
 
 # Input parameter -> its IEC type. PT and PV are the only non-BOOL parameters,
@@ -58,6 +59,15 @@ FB_PARAM_TYPES: dict[str, dict[str, IecType]] = {
     "F_TRIG": {"CLK": IEC_BOOL},
     "SR": {"S1": IEC_BOOL, "R": IEC_BOOL},
     "RS": {"S": IEC_BOOL, "R1": IEC_BOOL},
+    "PID": {
+        "PV": IEC_INT,
+        "SP": IEC_INT,
+        "KC": IEC_INT,
+        "TI": IEC_INT,
+        "TD": IEC_INT,
+        "UPDATE": IEC_INT,
+        "REVERSE": IEC_BOOL,
+    },
 }
 
 # Output members of an instance, with their IEC types. Reading any other member
@@ -73,6 +83,7 @@ FB_MEMBERS: dict[str, dict[str, IecType]] = {
     "F_TRIG": {"Q": IEC_BOOL},
     "SR": {"Q1": IEC_BOOL},
     "RS": {"Q1": IEC_BOOL},
+    "PID": {"OUT": IEC_INT},
 }
 
 # function name -> accepted argument counts (a floor for names in STD_EXTENSIBLE)

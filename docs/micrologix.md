@@ -245,6 +245,9 @@ the unrolled `for` + `return`, the 17-BOOL data-file case and the
 documentation database case. The five programs in `examples/` were verified the
 same way. The empty runs had hidden two real defects that are now fixed:
 CTUD's output-less `ONS` rungs, and the Save As dialog's wrong file-name field.
+The PID listing is not in that list: it is an ml1400 feature, Starter Lite is
+the 1100 edition, and the 1100 project rejects the instruction. Its text is
+covered by the ml1400 unit tests.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
@@ -266,7 +269,7 @@ this table is the honest boundary.
 | Math | `ADD`, `SUB`, `MUL`, `DIV`, `ABS` | emitted; `%`/`MOD` and `SQR` are next |
 | Move | `MOV` | emitted; `MVM`, `COP`, `FLL` have no DSL operation |
 | Program | `JSR`, `JMP`, `LBL`, `FOR`, `NEXT` | `if`/`for`/`return` compile structurally; subroutine files are future work |
-| PID | `PID` | planned, see below |
+| PID | `PID` | 1400 only; the 1100 has no PID instruction |
 | File/sequencer | `COP`, `FLL`, `AVE`, `STD`, `SQO`, `SQL`, `SCL`, `SCP` | no DSL construct yet |
 | String/ASCII | `AEX`, `ACN`, … | no DSL string operations |
 | Comms | `MSG` | no DSL construct |
@@ -276,20 +279,25 @@ The five programs in `examples/` show the discrete-control half of this table
 in use: branches, timers, counters, comparisons and the integer standard
 functions.
 
-### PID (planned)
+### PID (1400 only)
 
-The installed help fixes the interface: the `PID` instruction is integer-only,
-takes a 23-word control block, a PV word and a CV word (0–16383). The setpoint
-is word 2, `Kc` word 3, `Ti` word 4, `Td` word 5 and the loop update word 13;
-the gains are hundredths (0.01–327.67). Word 0 holds the mode bits (`TM`,
-`AM`, `CM`, `OL`).
+The installed help lists `PID` for the MicroLogix 1200, 1400 and 1500; the
+1100 has no PID instruction, so the ml1100 pack refuses it by name. On the
+1400 the control block is a 23-word **PD file**, not an integer file: PV and
+CV are words in the 0–16383 range, the setpoint is word 2, `Kc`/`Ti`/`Td`
+are words 3–5, the loop update is word 13, and the gains are hundredths.
+Word 0 holds `TM`, `AM`, `CM` and `OL`.
 
-The planned DSL block passes `PV`, `SP`, the gains and the update period; the
-target allocates a dedicated `N` block (23 elements), writes the setup words
-once, and emits `PID <block> <PV> <CV>`. The simulator gets the matching
-integer PID so the ladder and the soft PLC can be compared. Because the
-instruction owns its block, the target keeps every other instruction out of
-those addresses.
+The DSL block passes `PV`, `SP`, the gains, the update period and the acting
+direction. The target allocates `PD9:0` (23 elements), emits
+`PID PD9:0 <PV> <CV>`, and records SP and the tuning in the artifact's PID
+setup section for the instruction's Setup Screen; the help permits no other
+ladder writes to the block, so they are literals. The note prints the
+hundredths as the decimals the Setup Screen takes, and names the PD block
+(`PD9:0`). The simulator runs a positional integer PID with the same units. Starter Lite is
+the 1100 edition, so this rung **cannot be verified on this machine**; the
+ml1400 text is pinned by the unit tests, and a licensed 1400/full product is
+needed to Verify it.
 
 ## Address and data-table plan
 
@@ -306,6 +314,7 @@ those addresses.
 | `TON`/`TOF`/`TP` | `T4:<n>` |
 | `CTU`/`CTD` | `C5:<n>` |
 | `CTUD` | software counter: `N7:<n>` for `CV`, `B3` bits for edges and `QU`/`QD` |
+| `PID` | `PD<n>:0`, 23 elements, ml1400 only |
 | `STRING` tag | `ST` data file, if the target supports it |
 
 Timer presets are a 16-bit count at a per-timer base of 1.0 s or 0.01 s. The pack

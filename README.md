@@ -194,9 +194,10 @@ The build is deliberately narrow, and this list is what it does not do:
   listing in Starter Lite, create or grow its data files, import its
   address/symbol database, and save a compiled `.RSS`; the target itself still
   writes text, and the `.RSS` writer through the full product remains future
-  work. PID, file/sequencer, string and `MSG` instructions need DSL constructs
-  the dialect does not have yet; the coverage table in `docs/micrologix.md` is
-  the boundary.
+  work. `PID` is 1400-only: the 1100 has no PID instruction, so `ml1100`
+  refuses it. File/sequencer, string and `MSG` instructions need DSL
+  constructs the dialect does not have yet; the coverage table in
+  `docs/micrologix.md` is the boundary.
 - **The GUI is an editor, not yet a simulator panel.** `p2plc gui` compiles and
   shows the artifact with its diagnostics, but it does not open or save `.py`
   files, jump to a diagnostic's line, or run the soft-PLC scan. On Windows the

@@ -52,6 +52,11 @@ class FbState:
     count: int = 0
     running: bool = False
     latched: bool = False
+    pid_integral: float = 0.0
+    pid_last_error: float = 0.0
+    pid_output: int = 0
+    pid_elapsed_ns: int = 0
+    pid_ready: bool = False
 
 
 def _bool(value: object) -> bool:
@@ -186,6 +191,51 @@ def _ctud(state: FbState, inputs: Mapping[str, object], dt_ns: int) -> dict[str,
     }
 
 
+def _pid(state: FbState, inputs: Mapping[str, object], dt_ns: int) -> dict[str, object]:
+    """A positional PID on the 0-16383 scaled range the SLC PID uses.
+
+    Gains are hundredths: KC 100 is 1.00, TI 500 is 5.00 minutes per repeat and
+    TD 50 is 0.50 minutes. TI or TD of zero disables that term. UPDATE is the
+    loop period in hundredths of a second. The SLC instruction evaluates a
+    velocity algorithm over a 23-word block; this model is the standard
+    positional form and the difference is recorded in docs/simulator.md.
+    """
+    pv = _count(inputs["PV"])
+    sp = _count(inputs["SP"])
+    kc = _count(inputs["KC"])
+    ti = _count(inputs["TI"])
+    td = _count(inputs["TD"])
+    update = max(_count(inputs["UPDATE"]), 1)
+    reverse = _bool(inputs["REVERSE"])
+
+    period_ns = update * 10_000_000
+    state.pid_elapsed_ns += dt_ns
+    if state.pid_ready and state.pid_elapsed_ns < period_ns:
+        return {"OUT": state.pid_output}
+    state.pid_elapsed_ns = 0
+
+    error = (sp - pv) if reverse else (pv - sp)
+    dt_minutes = period_ns / 60_000_000_000
+    gain = kc / 100.0
+    integral_term = 0.0
+    if ti > 0:
+        state.pid_integral += error * dt_minutes
+        integral_term = state.pid_integral / (ti / 100.0)
+    derivative_term = 0.0
+    if td > 0:
+        derivative_term = (td / 100.0) * (error - state.pid_last_error) / dt_minutes
+
+    output = gain * (error + integral_term + derivative_term)
+    clipped = max(0, min(16383, round(output)))
+    if ti > 0 and clipped != output:
+        # Do not keep winding the integral while the output is saturated.
+        state.pid_integral -= error * dt_minutes
+    state.pid_output = clipped
+    state.pid_last_error = error
+    state.pid_ready = True
+    return {"OUT": clipped}
+
+
 # ── Edge detection ──
 
 
@@ -229,6 +279,7 @@ IMPLEMENTATIONS: dict[
     "F_TRIG": _f_trig,
     "SR": _sr,
     "RS": _rs,
+    "PID": _pid,
 }
 
 

@@ -126,6 +126,7 @@ are read as attributes with a capitalised name:
 | `F_TRIG` | `INSTANCE()` | `CLK`, `Q` |
 | `SR` | `INSTANCE()` | `S1`, `R`, `Q` |
 | `RS` | `INSTANCE()` | `S`, `R1`, `Q` |
+| `PID` | `INSTANCE()` | `PV`, `SP`, `KC`, `TI`, `TD`, `UPDATE`, `REVERSE`, `OUT` |
 
 Every parameter is optional at the call — an omitted input takes the zero of its
 declared type on every scan, except `PT` and `PV`, which the declaration's preset
@@ -138,6 +139,15 @@ Read the semantics in
 `docs/simulator.md`, including two decisions worth knowing in advance: a
 `TON` reaches `PT` on the scan where `ET` equals it, and `F_TRIG` fires on the
 first scan if its input is already false.
+
+`PID` is an integer loop on the 0–16383 scaled range. `KC`, `TI` and `TD` are
+hundredths (`KC=100` is 1.00; `TI` is minutes per repeat and `TD` minutes),
+`UPDATE` is the loop period in hundredths of a second, and `REVERSE` selects
+E = SP − PV (heating) or E = PV − SP (cooling). `OUT` is the control variable
+0–16383. The simulator's positional model is described in
+`docs/simulator.md`; the ml1400 MicroLogix target maps the block to the SLC
+`PID` instruction's 23-word PD control block, and the ml1100 has no PID
+instruction and refuses it.
 
 ## Functions
 

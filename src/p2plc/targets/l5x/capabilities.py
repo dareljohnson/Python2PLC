@@ -170,6 +170,12 @@ REFUSALS: Mapping[str, str] = {
         "for a reset-dominant latch with an `S` input, an `R1` input and a `Q1` "
         "member, and nothing may be inferred in its place."
     ),
+    "PID": (
+        "The L5X pack has no PID mapping yet. The installed RSLogix Micro help "
+        "documents the integer 23-word PID control block, which the MicroLogix "
+        "target owns; this pack refuses the block rather than invent a PIDE/FBD "
+        "translation whose gains and modes would differ."
+    ),
     # ── Members ──
     #
     # A block can be expressible while one of its members is not. `ET` is the

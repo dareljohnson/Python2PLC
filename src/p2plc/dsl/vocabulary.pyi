@@ -85,6 +85,16 @@ class RS(_Block):
     R1: BOOL
     Q1: BOOL
 
+class PID(_Block):
+    PV: INT
+    SP: INT
+    KC: INT
+    TI: INT
+    TD: INT
+    UPDATE: INT
+    REVERSE: BOOL
+    OUT: INT
+
 def TO_INT(value: Any) -> INT: ...
 def TO_DINT(value: Any) -> Any: ...
 def TO_LINT(value: Any) -> Any: ...

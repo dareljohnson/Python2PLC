@@ -32,7 +32,13 @@ from .win import exclusive_open_ok, require_elevated, require_windows, wait_for
 
 TITLE = "RSLogix Micro Starter Lite"
 _PROCESSOR = "MicroLogix 1100"
-_CREATE_TYPES = {"B": "Binary", "N": "Integer", "T": "Timer", "C": "Counter"}
+_CREATE_TYPES = {
+    "B": "Binary",
+    "N": "Integer",
+    "T": "Timer",
+    "C": "Counter",
+    "PD": "PID",
+}
 
 
 def export_project(
@@ -187,8 +193,8 @@ def _ensure_data_file(
     rows: dict[tuple[str, int], tuple[int, int]],
     item: DataFile,
 ) -> None:
-    letter = item.address[:1].upper()
-    number_text = item.address[1:]
+    letter = "PD" if item.address.upper().startswith("PD") else item.address[:1].upper()
+    number_text = item.address[len(letter) :]
     if letter not in _CREATE_TYPES or not number_text.isdigit():
         raise StarterLiteError(f"Unsupported data file {item.address!r}.")
     number = int(number_text)

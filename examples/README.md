@@ -19,6 +19,7 @@ and paste `out/WaterTreatment.LAD.txt` into Starter Lite, or use the GUI's
 | `hvac.py` | HVAC | Fan seal-in branch, proof-of-flow delay, heat/cool staging, self-resetting filter `TON` + `CTU` periods, filter-service `if/else` |
 | `brewery.py` | Brewery | Four-step `if/elif` brew sequence (fill, heat, drain, count), fill/boil timers, tank-full branch, batch `CTU` |
 | `assembly_line.py` | Automotive line | Clamp seal-in branch, robot interlock, accept/reject edge counters, alarm branch, reject-count line stop `if/else` |
+| `water_treatment_pid.py` | Water treatment | `PID` wet-well level loop, VFD interlock, high/low level cutouts — **ml1400 only** |
 
 Every example uses only instructions the MicroLogix target claims: bit logic
 and branches, `TON`, `CTU`, `R_TRIG`, comparisons, integer arithmetic,
@@ -26,8 +27,8 @@ and branches, `TON`, `CTU`, `R_TRIG`, comparisons, integer arithmetic,
 tags, `%`, block calls inside branches and unrolled loops are deliberately
 absent; the target refuses those by name.
 
-PID is the next block on the roadmap. The installed RSLogix Micro help fixes
-its interface: an integer-only instruction with a 23-word control block, a
-PV word and a CV word (0–16383), reading the setpoint from word 2 and the
-gains from words 3–5. A water-treatment level loop is the target's first PID
-use case once that block lands.
+`water_treatment_pid.py` is the one **ml1400-only** example: the installed
+help lists `PID` for the 1200/1400/1500, not the 1100, so `ml1100` refuses it
+and Starter Lite (an 1100 edition) cannot verify its listing. Build it with
+`--target ml1400`; the text is pinned by the ml1400 unit tests. The other five
+examples are verified in Starter Lite.
