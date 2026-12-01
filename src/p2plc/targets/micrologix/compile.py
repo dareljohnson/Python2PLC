@@ -37,7 +37,7 @@ from ...ir.nodes import (
     Unary,
     UnaryOp,
 )
-from ...ir.program import CounterPreset, IoKind, Project, Tag, TimerPreset
+from ...ir.program import CounterPreset, IoKind, Project, Tag, TagKind, TimerPreset
 from ...ir.types import IEC_INT, BoolType, FbInstanceType, NumType, TimeType
 from ..base import quantize
 from .ladder import (
@@ -66,6 +66,7 @@ from .ladder import (
 
 TIME_BASE_NS = 10_000_000  # 0.01 s, the MicroLogix 1100/1400's finer base
 TIME_BASE_TEXT = "0.01"
+FIRST_SCAN = "S:1/15"
 SUPPORTED_BLOCKS = frozenset(
     {"TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "SR", "RS"}
 )
@@ -475,6 +476,8 @@ class _Compiler:
         self.pulses: dict[str, tuple[str, str]] = {}
         self.ctuds: dict[str, _CountUpDown] = {}
         self._returns: list[str] = []
+        self.seeds: list[str] = []
+        self._discard: str | None = None
         self.symbols: list[Symbol] = []
         self.rungs: list[str] = []
         self._temps = 0
@@ -487,6 +490,13 @@ class _Compiler:
         if self._never is None:
             self._never = self.book.bit("__never")
         return self._never
+
+    @property
+    def discard(self) -> str:
+        """A bit that exists only to give a one-shot rung an output instruction."""
+        if self._discard is None:
+            self._discard = self.book.bit("__discard")
+        return self._discard
 
     def _prepare(self) -> None:
         for tag in self.project.tags:
@@ -543,8 +553,19 @@ class _Compiler:
             return
         if isinstance(tag.type, BoolType):
             address = self.book.bit(path)
+            if tag.kind is not TagKind.RETAIN:
+                seed = otl(address) if tag.initial is True else otu(address)
+                self.seeds.append(rung(xic(FIRST_SCAN), seed))
         elif isinstance(tag.type, NumType) and not tag.type.is_real:
             address = self.book.integer(path)
+            if tag.kind is not TagKind.RETAIN:
+                initial = tag.initial
+                value = (
+                    initial
+                    if isinstance(initial, int) and not isinstance(initial, bool)
+                    else 0
+                )
+                self.seeds.append(rung(xic(FIRST_SCAN), mov(str(value), address)))
         else:
             return
         self.addresses[path] = address
@@ -600,6 +621,24 @@ class _Compiler:
             case _:
                 raise AssertionError(f"no address for {expression!r}")
 
+    def _or_terms(self, expression: Expr) -> list[Expr]:
+        """The operands of a chain of ORs, for one BST/NXB/BND branch."""
+        if isinstance(expression, Binary) and expression.op is BinaryOp.OR:
+            return [
+                *self._or_terms(expression.left),
+                *self._or_terms(expression.right),
+            ]
+        return [expression]
+
+    def _and_terms(self, expression: Expr) -> list[Expr]:
+        """The operands of a chain of ANDs, for one negated branch."""
+        if isinstance(expression, Binary) and expression.op is BinaryOp.AND:
+            return [
+                *self._and_terms(expression.left),
+                *self._and_terms(expression.right),
+            ]
+        return [expression]
+
     def condition(self, expression: Expr) -> list[str]:
         match expression:
             case Ref():
@@ -614,15 +653,14 @@ class _Compiler:
                 return self.condition_not(operand)
             case Binary(op=BinaryOp.AND, left=left, right=right):
                 return self.condition(left) + self.condition(right)
-            case Binary(op=BinaryOp.OR, left=left, right=right):
-                # One OTE per scan: two OTEs on one bit would leave the second
-                # operand's value, not the OR. Compute the NOR instead and
-                # invert the reference.
-                temp = self.temp("or")
-                self.rungs.append(
-                    rung(*self.condition_not(left), *self.condition_not(right), ote(temp))
-                )
-                return [xio(temp)]
+            case Binary(op=BinaryOp.OR):
+                parts: list[str] = ["BST"]
+                for index, term in enumerate(self._or_terms(expression)):
+                    if index:
+                        parts.append("NXB")
+                    parts.extend(self.condition(term))
+                parts.append("BND")
+                return parts
             case Binary(op=op, left=left, right=right):
                 return [f"{COMPARE[op]} {self.value(left)} {self.value(right)}"]
             case _:
@@ -640,14 +678,15 @@ class _Compiler:
                 return []
             case Unary(op=UnaryOp.NOT, operand=operand):
                 return self.condition(operand)
-            case Binary(op=BinaryOp.AND, left=left, right=right):
-                # NOT(left AND right) is one AND to a helper, read inverted.
-                # The previous two-OTE form kept only the second negation.
-                temp = self.temp("not_and")
-                self.rungs.append(
-                    rung(*self.condition(left), *self.condition(right), ote(temp))
-                )
-                return [xio(temp)]
+            case Binary(op=BinaryOp.AND):
+                # NOT(left AND right) is a branch of the two negations.
+                parts: list[str] = ["BST"]
+                for index, term in enumerate(self._and_terms(expression)):
+                    if index:
+                        parts.append("NXB")
+                    parts.extend(self.condition_not(term))
+                parts.append("BND")
+                return parts
             case Binary(op=BinaryOp.OR, left=left, right=right):
                 return self.condition_not(left) + self.condition_not(right)
             case Binary(op=op, left=left, right=right):
@@ -803,8 +842,20 @@ class _Compiler:
                 load = self.condition(passed["LD"]) if "LD" in passed else []
                 no_reset = self.condition_not(passed["R"]) if "R" in passed else []
                 no_load = self.condition_not(passed["LD"]) if "LD" in passed else []
-                self.rungs.append(rung(*self.condition(passed["CU"]), ons(state.up_edge)))
-                self.rungs.append(rung(*self.condition(passed["CD"]), ons(state.down_edge)))
+                self.rungs.append(
+                    rung(
+                        *self.condition(passed["CU"]),
+                        ons(state.up_edge),
+                        ote(self.discard),
+                    )
+                )
+                self.rungs.append(
+                    rung(
+                        *self.condition(passed["CD"]),
+                        ons(state.down_edge),
+                        ote(self.discard),
+                    )
+                )
                 self.rungs.append(
                     rung(
                         xic(state.up_edge),
@@ -954,7 +1005,8 @@ class _Compiler:
                 self._returns.clear()
                 with contextlib.suppress(_RoutineDoneError):
                     self.block(routine.body, ())
-        return Ladder(tuple(self.rungs), tuple(self.symbols), self.book.data_files())
+        rungs = (*self.seeds, *self.rungs)
+        return Ladder(rungs, tuple(self.symbols), self.book.data_files())
 
 
 def compile_project(project: Project) -> Ladder:

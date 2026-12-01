@@ -178,7 +178,8 @@ The build is deliberately narrow, and this list is what it does not do:
   plan, and a 13-field address/symbol CSV for RSLogix Micro's ASCII editor and
   documentation database. It covers
   `if`/`elif`/`else` over assignments (nested branches included), `for` over a
-  literal range (statically unrolled), a guarded `return`, BOOL logic,
+  literal range (statically unrolled), a guarded `return`, BOOL logic with
+  real `BST`/`NXB`/`BND` branch rungs, first-scan seeding of declared values,
   `TON`/`TOF`/`TP`, `CTU`/`CTD`/`CTUD`, `R_TRIG`, `F_TRIG`, `SR`/`RS`, integer
   arithmetic (`ADD`/`SUB`/`MUL`/`DIV`, including nested expressions and
   comparisons; temporaries are `N7` words), and the `INT` standard functions
@@ -186,12 +187,16 @@ The build is deliberately narrow, and this list is what it does not do:
   after a return, a for loop that is not statically unrollable, division by a
   literal zero, analog I/O, TIME tags, timer `.ET` reads, an explicit
   `PT=`/`PV=`, and the remaining functions (`SQRT`, conversions) are refused by
-  name. The 1100 can use the free Starter Lite edition; the
-  1400 needs the paid full edition. The optional Windows GUI buttons can enter the
+  name. The `examples/` directory has five plant programs — water treatment,
+  logistics hub, HVAC, brewery and an automotive station — that compile to
+  this target. The 1100 can use the free Starter Lite edition; the 1400 needs
+  the paid full edition. The optional Windows GUI buttons can enter the
   listing in Starter Lite, create or grow its data files, import its
   address/symbol database, and save a compiled `.RSS`; the target itself still
   writes text, and the `.RSS` writer through the full product remains future
-  work.
+  work. PID, file/sequencer, string and `MSG` instructions need DSL constructs
+  the dialect does not have yet; the coverage table in `docs/micrologix.md` is
+  the boundary.
 - **The GUI is an editor, not yet a simulator panel.** `p2plc gui` compiles and
   shows the artifact with its diagnostics, but it does not open or save `.py`
   files, jump to a diagnostic's line, or run the soft-PLC scan. On Windows the
@@ -206,3 +211,4 @@ The build is deliberately narrow, and this list is what it does not do:
 | `docs/dsl-reference.md` | Every type, tag, block, function and operator in the dialect, and the diagnostic families |
 | `docs/simulator.md` | What each instruction does, scan by scan, and where the simulator deliberately differs from Rockwell |
 | `tests/golden/` | Seven worked programs with their expected output — the shortest path to seeing what the DSL looks like in practice |
+| `examples/` | Five industrial programs — water treatment, logistics, HVAC, brewery, automotive — compiled for the MicroLogix target |

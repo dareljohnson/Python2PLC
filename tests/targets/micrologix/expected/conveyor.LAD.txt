@@ -4,17 +4,19 @@ The automation helper takes the whole SOR ... EOR line.
 The CSV section is the RSLogix 500 address/symbol database (13 fields per row).
 
 ASCII Edit Mode (paste one line per rung):
+XIC S:1/15 OTU B3:0/0
+XIC S:1/15 MOV 0 N7:0
 XIC I:0.0/0 ONS B3:0/1 OTE B3:0/2
-XIO B3:0/2 XIO B3:0/0 OTE B3:0/3
-XIO B3:0/3 XIC I:0.0/1 OTE B3:0/0
+BST XIC B3:0/2 NXB XIC B3:0/0 BND XIC I:0.0/1 OTE B3:0/0
 XIC B3:0/0 OTE O:0.0/0
 XIC B3:0/0 CTU C5:0 2 0
 MOV C5:0.ACC N7:0
 
 Automation helper, InsertRungAsAscii (keep SOR/EOR):
+SOR XIC S:1/15 OTU B3:0/0 EOR
+SOR XIC S:1/15 MOV 0 N7:0 EOR
 SOR XIC I:0.0/0 ONS B3:0/1 OTE B3:0/2 EOR
-SOR XIO B3:0/2 XIO B3:0/0 OTE B3:0/3 EOR
-SOR XIO B3:0/3 XIC I:0.0/1 OTE B3:0/0 EOR
+SOR BST XIC B3:0/2 NXB XIC B3:0/0 BND XIC I:0.0/1 OTE B3:0/0 EOR
 SOR XIC B3:0/0 OTE O:0.0/0 EOR
 SOR XIC B3:0/0 CTU C5:0 2 0 EOR
 SOR MOV C5:0.ACC N7:0 EOR

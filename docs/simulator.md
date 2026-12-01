@@ -51,6 +51,12 @@ the elapsed time. This is IEC 61131-3; some vendor timers hold it.
 
 ## Divergences from the Rockwell targets
 
-None recorded so far. When one is found, it goes here with the model, firmware
+**Retained tags.** The simulator seeds every tag at power-up, `RETAIN` or not.
+The MicroLogix target seeds scalar tags on the first scan except `RETAIN`
+tags, whose controller value is what survives the power cycle. A retained tag
+therefore starts at its last controller value, not its declared initial, on
+the ladder.
+
+When another divergence is found, it goes here with the model, firmware
 revision and the observed behaviour, and the simulator keeps the IEC behaviour
 unless the divergence is one the generators must reproduce.
