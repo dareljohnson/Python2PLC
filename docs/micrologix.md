@@ -182,6 +182,13 @@ RSLogix 500 address/symbol CSV section. The first slice covers
   and then uses `OTL`/`OTU` through the selection, which holds the tag when the
   branch is not taken; INT assignments use guarded `MOV`/arithmetic and hold
   for the same reason. A block call inside a branch is refused,
+- a `for` loop over literal bounds is unrolled, one copy of the body per
+  value. Each copy starts with `MOV <value> <counter>`, so the counter tag, a
+  body that writes it, and a later read all see the simulator's values. A loop
+  with a non-literal bound or more than 256 iterations is refused. A `return`
+  records the guard under which it ran in a `B3` bit and masks the rest of the
+  routine and the later loop copies; a return with no enclosing condition stops
+  the listing there. A block call inside a loop, or after a return, is refused,
 - BOOL assignments with `&`, `|`, `~` and comparisons,
 - integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`), including nested expressions
   and arithmetic in comparisons; nested values are computed in temporary `N7`
@@ -210,12 +217,13 @@ operand to the same helper; at runtime the second `OTE` overwrote the first, so
 the rung kept the second operand instead of the OR. The corrected listings were
 re-exported and Verify passed, and the `conveyor` golden was re-approved.
 
-It refuses `For`, `Return`, a block call inside a branch, a division by a
-literal zero, analog I/O points, TIME tags and assignments, an explicit `PT=`
-on a timer or `PV=` on `CTU`/`CTD` (their presets come from the declaration),
-timer `.ET` member reads, the `%` operator, and the remaining standard
-functions (`SQRT`, which returns `REAL`, and the conversions), by name. The
-corpus cases `timers`, `conveyor`, `edges` and `counters` produce listings;
+It refuses a block call inside a branch or loop or after a return, a for loop
+with a non-literal bound or more than 256 iterations, a division by a literal
+zero, analog I/O points, TIME tags and assignments, an explicit `PT=` on a
+timer or `PV=` on `CTU`/`CTD` (their presets come from the declaration), timer
+`.ET` member reads, the `%` operator, and the remaining standard functions
+(`SQRT`, which returns `REAL`, and the conversions), by name. The corpus cases
+`timers`, `conveyor`, `edges` and `counters` produce listings;
 `control_flow`, `fault_divide` and `functions` refuse.
 
 **Acceptance so far:** both original listings were pasted into Starter Lite's
@@ -235,7 +243,9 @@ reported no errors. A standard-functions program (`ABS`, `MIN`, `MAX`, `LIMIT`,
 to eleven words; Verify Project reported no errors. An `if`/`elif`/`else`
 program over INT and BOOL assignments, with a second `if` after the chain, was
 exported with `B3`/`N7` data files and verified as well. The functions listing
-was re-exported after `SEL` began latching its selector, and verified.
+was re-exported after `SEL` began latching its selector, and verified. A
+program with a four-iteration `for` loop and a guarded `return` was exported
+with `B3`/`N7` data files; Verify Project reported no errors.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
@@ -270,9 +280,9 @@ B3 and N7 grow to 256 elements before another B or N file is needed. A further
 file takes the next free number from 9 upward (`B9`, `N9`, …). The artifact lists
 the minimum element count per used file, including the temporary `N7` words for
 nested arithmetic and function composition, the `N7` count word of each
-`CTUD`, and the `B3` bits for branch selection, `SEL` selectors and
-conditional BOOL values. The GUI's Starter Lite export creates missing files
-and grows existing ones before entering any rung.
+`CTUD`, and the `B3` bits for branch selection, `SEL` selectors, conditional
+BOOL values and return masks. The GUI's Starter Lite export creates missing
+files and grows existing ones before entering any rung.
 
 ## Milestones
 
