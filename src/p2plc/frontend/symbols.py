@@ -64,7 +64,7 @@ IEC_RESERVED: frozenset[str] = frozenset(
         "AND", "OR", "XOR", "NOT", "MOD", "ARRAY", "OF", "BOOL", "SINT", "INT", "DINT",
         "LINT", "USINT", "UINT", "UDINT", "ULINT", "REAL", "LREAL", "TIME", "STRING",
         "BYTE", "WORD", "DWORD", "LWORD", "TON", "TOF", "TP", "CTU", "CTD", "CTUD",
-        "R_TRIG", "F_TRIG", "SR", "RS",
+        "R_TRIG", "F_TRIG", "SR", "RS", "PID",
     ]
 )
 
@@ -83,6 +83,7 @@ FB_DECLARATION: dict[str, tuple[str, str]] = {
     "F_TRIG": ("INSTANCE", "none"),
     "SR": ("INSTANCE", "none"),
     "RS": ("INSTANCE", "none"),
+    "PID": ("INSTANCE", "none"),
 }
 
 _TAG_CONSTRUCTORS = frozenset({"INPUT", "OUTPUT", "INTERNAL", "RETAIN"})

@@ -198,10 +198,14 @@ class CountUpDown:
 '''
 
 
-def build(source: str) -> CompileResult[BuildResult]:
+def build_for(source: str, target: str) -> CompileResult[BuildResult]:
     compiled = compile_source(source, project_name="Program")
     assert isinstance(compiled, Ok), compiled.diagnostics.items
-    return build_target(compiled.value, "ml1100")
+    return build_target(compiled.value, target)
+
+
+def build(source: str) -> CompileResult[BuildResult]:
+    return build_for(source, "ml1100")
 
 
 def test_timers_become_ton_and_tof_rungs_with_q_reads() -> None:
@@ -792,6 +796,63 @@ def test_a_ctud_without_both_edge_inputs_is_refused() -> None:
     result = build(source)
     assert isinstance(result, Err)
     assert any("CTUD with no CU or CD" in d.message for d in result.diagnostics.errors)
+
+
+PID = '''
+from p2plc import INT, PID, INSTANCE, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Level")
+class Level:
+    level: INT = INTERNAL(initial=0)
+    output: INT = INTERNAL(initial=0)
+    loop: PID = INSTANCE()
+
+    @routine(language=ST)
+    def run(self):
+        self.loop(
+            PV=self.level,
+            SP=8000,
+            KC=200,
+            TI=300,
+            TD=0,
+            UPDATE=100,
+            REVERSE=True,
+        )
+        self.output = self.loop.OUT
+'''
+
+
+def test_a_pid_becomes_a_control_block_and_a_pid_rung() -> None:
+    result = build_for(PID, "ml1400")
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR PID PD9:0 N7:0 N7:2 EOR" in text
+    assert "SOR MOV N7:2 N7:1 EOR" in text
+    assert "Data files (minimum element counts):\nN7 3\nPD9 23" in text
+    assert '"PD9:0","0","loop"' in text
+    assert (
+        "Level.loop (PD9:0): SP=8000, KC=2.00, TI=3.00, TD=0.00, "
+        "UPDATE=1.00 s, REVERSE=True"
+    ) in text
+    assert "PID setup (enter in the instruction's Setup Screen):" in text
+
+
+def test_a_pid_with_a_dynamic_gain_is_refused() -> None:
+    source = PID.replace("KC=200", "KC=self.level")
+    result = build_for(source, "ml1400")
+    assert isinstance(result, Err)
+    assert any("non-literal KC" in d.message for d in result.diagnostics.errors)
+
+
+def test_pid_is_refused_on_the_1100() -> None:
+    result = build(PID)
+    assert isinstance(result, Err)
+    assert any(
+        "PID" in d.message and "ml1100" in d.message
+        for d in result.diagnostics.errors
+    )
+    assert any("1400" in (d.help or "") for d in result.diagnostics.errors)
 
 
 FUNCTIONS = '''

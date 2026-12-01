@@ -23,6 +23,7 @@ deterministic and a test can walk a 5 s timer to its preset in five 1 s steps.
 | `F_TRIG` | `CLK` | `Q` | one scan of `Q` per falling edge |
 | `SR` | `S1`, `R` | `Q1` | set dominant: `Q1 = S1 OR (NOT R AND Q1)` |
 | `RS` | `S`, `R1` | `Q1` | reset dominant: `Q1 = NOT R1 AND (S OR Q1)` |
+| `PID` | `PV`, `SP`, `KC`, `TI`, `TD`, `UPDATE`, `REVERSE` | `OUT` | positional integer loop; gains in hundredths, `UPDATE` in 0.01 s |
 
 ## Decided behaviours
 
@@ -56,6 +57,13 @@ The MicroLogix target seeds scalar tags on the first scan except `RETAIN`
 tags, whose controller value is what survives the power cycle. A retained tag
 therefore starts at its last controller value, not its declared initial, on
 the ladder.
+
+**PID computation.** The simulator runs a positional PID with hundredth gains
+and a 0–16383 output clamp; the SLC `PID` instruction evaluates its own
+velocity algorithm over a 23-word integer control block. Both use the same
+scaled range, gain units and loop-update units, but the exact trajectory can
+differ; a value comparison against Emulate would need the control block's
+internal sums, which the target does not expose.
 
 When another divergence is found, it goes here with the model, firmware
 revision and the observed behaviour, and the simulator keeps the IEC behaviour

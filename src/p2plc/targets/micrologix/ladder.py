@@ -118,6 +118,11 @@ def ctd(counter: str, preset: int, accum: int = 0) -> str:
     return f"CTD {counter} {preset} {accum}"
 
 
+def pid(control_block: str, process_variable: str, control_variable: str) -> str:
+    """The SLC PID instruction: control block, PV address, CV address."""
+    return f"PID {control_block} {process_variable} {control_variable}"
+
+
 def ton(timer: str, time_base: str, preset: int, accum: int = 0) -> str:
     """Timer on-delay. ``time_base`` is ``1.0`` or ``0.01`` in Starter Lite."""
     return f"TON {timer} {time_base} {preset} {accum}"
@@ -178,6 +183,7 @@ class AddressBook:
     _counters: dict[str, str] = field(default_factory=dict)
     _bit_sizes: dict[int, int] = field(default_factory=dict)
     _int_sizes: dict[int, int] = field(default_factory=dict)
+    _pid_sizes: dict[int, int] = field(default_factory=dict)
 
     def bit(self, name: str) -> str:
         """A named BOOL address, allocated once and remembered."""
@@ -237,6 +243,12 @@ class AddressBook:
         self._counters[name] = address
         return address
 
+    def pid_block(self, size: int) -> str:
+        """A fresh PID (PD) file of ``size`` elements; returns its base address."""
+        number = self._next_file()
+        self._pid_sizes[number] = size
+        return f"PD{number}:0"
+
     def data_files(self) -> tuple[DataFile, ...]:
         """The data files these addresses need, and their minimum sizes.
 
@@ -251,6 +263,10 @@ class AddressBook:
         files.extend(
             DataFile(f"N{number}", size)
             for number, size in sorted(self._int_sizes.items())
+        )
+        files.extend(
+            DataFile(f"PD{number}", size)
+            for number, size in sorted(self._pid_sizes.items())
         )
         if self.timer_index:
             files.append(DataFile("T4", self.timer_index))

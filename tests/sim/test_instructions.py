@@ -209,6 +209,50 @@ def test_ctud_remembers_an_edge_that_arrives_during_a_reset() -> None:
     assert [r["CV"] for r in results] == [0, 0, 0]
 
 
+# ── PID ──
+
+PID_HOLD = {
+    "PV": 0,
+    "SP": 1000,
+    "KC": 100,
+    "TI": 0,
+    "TD": 0,
+    "UPDATE": 100,
+    "REVERSE": True,
+}
+
+
+def test_pid_proportional_output_is_gain_times_error() -> None:
+    assert drive("PID", [PID_HOLD])[-1]["OUT"] == 1000
+
+
+def test_pid_reverse_and_direct_error_signs_differ() -> None:
+    direct = dict(PID_HOLD, REVERSE=False)
+    assert drive("PID", [direct])[-1]["OUT"] == 0
+    assert drive("PID", [PID_HOLD])[-1]["OUT"] == 1000
+
+
+def test_pid_integral_accumulates_at_the_update_rate() -> None:
+    integral = dict(PID_HOLD, SP=600, TI=100)
+    results = drive("PID", [integral, integral, integral])
+    assert results[0]["OUT"] == 610
+    assert results[1]["OUT"] == 620
+
+
+def test_pid_output_is_clamped_to_the_scaled_range() -> None:
+    big = dict(PID_HOLD, SP=32767, KC=200)
+    assert drive("PID", [big])[-1]["OUT"] == 16383
+
+
+def test_pid_holds_between_loop_updates() -> None:
+    slow = dict(PID_HOLD, UPDATE=200)
+    later = dict(slow, SP=2000)
+    results = drive("PID", [slow, later, later], dt_ns=1_000_000_000)
+    assert results[0]["OUT"] == 1000
+    assert results[1]["OUT"] == 1000
+    assert results[2]["OUT"] == 2000
+
+
 # ── Edge detection ──
 
 

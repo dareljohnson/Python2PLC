@@ -55,6 +55,7 @@ from .ladder import (
     ote,
     otl,
     otu,
+    pid,
     res,
     rung,
     sub,
@@ -68,7 +69,7 @@ TIME_BASE_NS = 10_000_000  # 0.01 s, the MicroLogix 1100/1400's finer base
 TIME_BASE_TEXT = "0.01"
 FIRST_SCAN = "S:1/15"
 SUPPORTED_BLOCKS = frozenset(
-    {"TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "SR", "RS"}
+    {"TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "SR", "RS", "PID"}
 )
 SUPPORTED_FUNCTIONS = frozenset({"ABS", "MIN", "MAX", "LIMIT", "SEL"})
 MAX_UNROLL = 256
@@ -133,6 +134,7 @@ class Ladder:
     rungs: tuple[str, ...]
     symbols: tuple[Symbol, ...]
     data_files: tuple[DataFile, ...] = ()
+    notes: tuple[str, ...] = ()
 
     def text(self, project_name: str, target: str = "MicroLogix 1100") -> str:
         """The artifact text: paste-ready rungs, COM rungs, data files, and CSV."""
@@ -153,11 +155,16 @@ class Ladder:
         if self.data_files:
             lines = "\n".join(item.address + " " + str(item.size) for item in self.data_files)
             plan = f"Data files (minimum element counts):\n{lines}\n\n"
+        notes = ""
+        if self.notes:
+            lines = "\n".join(self.notes)
+            notes = f"PID setup (enter in the instruction's Setup Screen):\n{lines}\n\n"
         return (
             f"{header}\n"
             f"ASCII Edit Mode (paste one line per rung):\n{manual}\n\n"
             f"Automation helper, InsertRungAsAscii (keep SOR/EOR):\n{wrapped}\n\n"
             f"{plan}"
+            f"{notes}"
             f"{chr(10).join(rows)}\n"
         )
 
@@ -329,6 +336,8 @@ def _validate_statement(
                 problems.append(
                     _unsupported(statement, "an RS with no S or R1", span, "pass S= and R1=")
                 )
+            if name == "PID":
+                problems.extend(_validate_pid(statement, passed, span))
             for parameter, value in args:
                 if isinstance(value, TimeLit):
                     if name in ("TON", "TOF", "TP") and parameter == "PT":
@@ -430,6 +439,108 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
             assert_never(expression)
 
 
+PID_INPUTS = ("PV", "SP", "KC", "TI", "TD", "UPDATE", "REVERSE")
+
+
+def _validate_pid(
+    statement: FbInvoke, passed: dict[str, Expr], span: SourceSpan
+) -> list[Diagnostic]:
+    """A PID needs an addressable PV and literal tuning for its control block."""
+    problems: list[Diagnostic] = []
+    missing = [parameter for parameter in PID_INPUTS if parameter not in passed]
+    if missing:
+        problems.append(
+            _unsupported(
+                statement,
+                "a PID with no " + ", ".join(missing),
+                span,
+                "pass PV=, SP=, KC=, TI=, TD=, UPDATE= and REVERSE=",
+            )
+        )
+        return problems
+    if isinstance(passed["PV"], Lit):
+        problems.append(
+            _unsupported(
+                statement,
+                "a PID with a literal PV",
+                span,
+                "pass the process-variable tag, not a constant",
+            )
+        )
+    sp_value = passed["SP"]
+    if not (
+        isinstance(sp_value, Lit)
+        and isinstance(sp_value.value, int)
+        and not isinstance(sp_value.value, bool)
+    ):
+        problems.append(
+            _unsupported(
+                statement,
+                "a PID with a non-literal SP",
+                span,
+                "SP is a Setup Screen value; pass a literal from 1 to 16383",
+            )
+        )
+    elif not 1 <= int(sp_value.value) <= 16383:
+        problems.append(
+            _unsupported(
+                statement,
+                f"a PID with SP={sp_value.value}",
+                span,
+                "SP is the scaled setpoint, 1..16383",
+            )
+        )
+    for parameter, low, high in (
+        ("KC", 1, 32767),
+        ("TI", 0, 32767),
+        ("TD", 0, 32767),
+        ("UPDATE", 1, 32767),
+    ):
+        value = passed[parameter]
+        if not (
+            isinstance(value, Lit)
+            and isinstance(value.value, int)
+            and not isinstance(value.value, bool)
+        ):
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"a PID with a non-literal {parameter}",
+                    span,
+                    "the SLC PID reads its tuning from the control block; "
+                    "pass a literal",
+                )
+            )
+            continue
+        if not low <= int(value.value) <= high:
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"a PID with {parameter}={value.value}",
+                    span,
+                    f"{parameter} must be {low}..{high}; the gains are hundredths",
+                )
+            )
+    reverse = passed["REVERSE"]
+    if not (
+        isinstance(reverse, Lit) and isinstance(reverse.value, bool)
+    ):
+        problems.append(
+            _unsupported(
+                statement,
+                "a PID with a non-literal REVERSE",
+                span,
+                "pass REVERSE=True (E = SP - PV) or REVERSE=False (E = PV - SP)",
+            )
+        )
+    return problems
+
+
+def _pid_literal(expression: Expr) -> int:
+    assert isinstance(expression, Lit) and isinstance(expression.value, int)
+    return int(expression.value)
+
+
 def _validate_call(call: Call) -> list[Diagnostic]:
     """The pack spells ABS/MIN/MAX/LIMIT/SEL for INT values only.
 
@@ -456,6 +567,14 @@ class _RoutineDoneError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class _Pid:
+    """The control-block base and the CV word of one PID instruction."""
+
+    block: str
+    cv: str
+
+
+@dataclass(frozen=True, slots=True)
 class _CountUpDown:
     """The addresses a software CTUD is built from: one word and four bits."""
 
@@ -475,9 +594,11 @@ class _Compiler:
         self.bistables: dict[str, str] = {}
         self.pulses: dict[str, tuple[str, str]] = {}
         self.ctuds: dict[str, _CountUpDown] = {}
+        self.pids: dict[str, _Pid] = {}
         self._returns: list[str] = []
         self.seeds: list[str] = []
         self._discard: str | None = None
+        self.notes: list[str] = []
         self.symbols: list[Symbol] = []
         self.rungs: list[str] = []
         self._temps = 0
@@ -546,6 +667,12 @@ class _Compiler:
                 self.bistables[path] = address
                 self.symbols.append(Symbol(address, tag.name, tag.doc))
                 return
+            elif tag.type.fb_name == "PID":
+                address = self.book.pid_block(23)
+                self.pids[path] = _Pid(
+                    block=address,
+                    cv=self.book.integer(f"{path}.__cv"),
+                )
             else:
                 return
             self.addresses[path] = address
@@ -618,6 +745,8 @@ class _Compiler:
                 return f"{self.addresses[path]}/DN"
             case Member(base=Ref(path=path), name="Q1"):
                 return self.bistables[path]
+            case Member(base=Ref(path=path), name="OUT"):
+                return self.pids[path].cv
             case _:
                 raise AssertionError(f"no address for {expression!r}")
 
@@ -893,6 +1022,28 @@ class _Compiler:
                     else self.condition(passed["CLK"])
                 )
                 self.rungs.append(rung(*condition, ons(storage), ote(output)))
+            case FbInvoke(fb_name="PID", instance=instance, args=args):
+                loop = self.pids[instance.path]
+                passed = dict(args)
+                block = loop.block
+                pv = self.value(passed["PV"])
+                sp = _pid_literal(passed["SP"])
+                kc = _pid_literal(passed["KC"])
+                ti = _pid_literal(passed["TI"])
+                td = _pid_literal(passed["TD"])
+                update = _pid_literal(passed["UPDATE"])
+                reverse_value = passed["REVERSE"]
+                assert isinstance(reverse_value, Lit)
+                reverse = reverse_value.value is True
+                # The instruction owns its PD block; the help permits ladder
+                # writes only to SP and the status flags, so the tuning is a
+                # Setup Screen entry and is recorded in the artifact instead.
+                self.notes.append(
+                    f"{instance.path} ({block}): SP={sp}, KC={kc / 100:.2f}, "
+                    f"TI={ti / 100:.2f}, TD={td / 100:.2f}, "
+                    f"UPDATE={update / 100:.2f} s, REVERSE={reverse}"
+                )
+                self.rungs.append(rung(pid(block, pv, loop.cv)))
             case FbInvoke(fb_name="SR", instance=instance, args=args):
                 bit = self.bistables[instance.path]
                 passed = dict(args)
@@ -1006,7 +1157,12 @@ class _Compiler:
                 with contextlib.suppress(_RoutineDoneError):
                     self.block(routine.body, ())
         rungs = (*self.seeds, *self.rungs)
-        return Ladder(rungs, tuple(self.symbols), self.book.data_files())
+        return Ladder(
+            rungs,
+            tuple(self.symbols),
+            self.book.data_files(),
+            tuple(self.notes),
+        )
 
 
 def compile_project(project: Project) -> Ladder:

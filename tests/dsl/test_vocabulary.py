@@ -147,6 +147,7 @@ def test_every_fb_pins_its_parameter_list_in_iec_order() -> None:
         "F_TRIG": ("CLK", "Q"),
         "SR": ("S1", "R", "Q1"),
         "RS": ("S", "R1", "Q1"),
+        "PID": ("PV", "SP", "KC", "TI", "TD", "UPDATE", "REVERSE", "OUT"),
     }
 
 
@@ -170,6 +171,15 @@ def test_every_fb_input_pins_its_iec_type() -> None:
         "F_TRIG": {"CLK": "BOOL"},
         "SR": {"S1": "BOOL", "R": "BOOL"},
         "RS": {"S": "BOOL", "R1": "BOOL"},
+        "PID": {
+            "PV": "INT",
+            "SP": "INT",
+            "KC": "INT",
+            "TI": "INT",
+            "TD": "INT",
+            "UPDATE": "INT",
+            "REVERSE": "BOOL",
+        },
     }
     actual = {fb: {p: t.name for p, t in ps.items()} for fb, ps in FB_PARAM_TYPES.items()}
     assert actual == expected
@@ -188,6 +198,7 @@ def test_every_fb_member_pins_its_iec_type() -> None:
         "F_TRIG": {"Q": "BOOL"},
         "SR": {"Q1": "BOOL"},
         "RS": {"Q1": "BOOL"},
+        "PID": {"OUT": "INT"},
     }
     actual = {fb: {m: t.name for m, t in ms.items()} for fb, ms in FB_MEMBERS.items()}
     assert actual == expected

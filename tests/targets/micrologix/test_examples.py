@@ -13,19 +13,22 @@ from p2plc.frontend.compiler import compile_file
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
 
 CASES = (
-    "water_treatment.py",
-    "logistics_hub.py",
-    "hvac.py",
-    "brewery.py",
-    "assembly_line.py",
+    ("water_treatment.py", "ml1100"),
+    ("logistics_hub.py", "ml1100"),
+    ("hvac.py", "ml1100"),
+    ("brewery.py", "ml1100"),
+    ("assembly_line.py", "ml1100"),
+    ("water_treatment_pid.py", "ml1400"),
 )
 
 
-@pytest.mark.parametrize("name", CASES)
-def test_an_industrial_example_compiles_with_branch_rungs(name: str) -> None:
+@pytest.mark.parametrize(("name", "target"), CASES)
+def test_an_industrial_example_compiles_with_branch_rungs(
+    name: str, target: str
+) -> None:
     compiled = compile_file(EXAMPLES / name)
     assert isinstance(compiled, Ok), compiled.diagnostics.items
-    built = build_target(compiled.value, "ml1100")
+    built = build_target(compiled.value, target)
     assert isinstance(built, Ok), built.diagnostics.items
     text = built.value.artifact.text
     assert "BST " in text

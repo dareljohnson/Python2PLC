@@ -54,7 +54,32 @@ _REFUSALS.update(
     }
 )
 
+# The 1100 has no PID instruction; the installed RSLogix Micro help lists PID
+# for the 1200, 1400 and 1500, and Starter Lite's 1100 project rejects a PID
+# rung. The 1400 uses the 23-word PD control block, so PID is 1400-only here.
+_REFUSALS_1100: dict[str, str] = {
+    **_REFUSALS,
+    "PID": (
+        "the MicroLogix 1100 has no PID instruction; the 1400 implements it "
+        "with a 23-word PD control block"
+    ),
+}
+
 CAPABILITIES = Capabilities(
+    languages=frozenset({Language.ST, Language.LD}),
+    types=frozenset({IEC_BOOL, IEC_INT}),
+    time_base_ns=10_000_000,
+    io_model=IoModel.DATA_TABLE,
+    supports_retain=True,
+    vendor_packs=frozenset({"micrologix"}),
+    blocks=frozenset(SUPPORTED_BLOCKS - {"PID"}),
+    functions=SUPPORTED_FUNCTIONS,
+    refusals=_REFUSALS_1100,
+    unspellable_literals=frozenset({LiteralKind.TIME, LiteralKind.STRING, LiteralKind.REAL}),
+    time_limit_ns=32_767 * 10_000_000,
+)
+
+CAPABILITIES_1400 = Capabilities(
     languages=frozenset({Language.ST, Language.LD}),
     types=frozenset({IEC_BOOL, IEC_INT}),
     time_base_ns=10_000_000,
@@ -85,11 +110,11 @@ class MicroLogixTarget:
     slice can split capabilities by model without moving the compiler.
     """
 
-    capabilities: Capabilities = CAPABILITIES
     dialect: Dialect = IEC
 
     def __init__(self, name: str) -> None:
         self.name = name
+        self.capabilities = CAPABILITIES if name == "ml1100" else CAPABILITIES_1400
 
     def identifier(self, raw: str) -> str:
         return identifier(raw)
@@ -121,4 +146,11 @@ class MicroLogixTarget:
 ML1100 = MicroLogixTarget("ml1100")
 ML1400 = MicroLogixTarget("ml1400")
 
-__all__ = ["CAPABILITIES", "ML1100", "ML1400", "MicroLogixTarget", "identifier"]
+__all__ = [
+    "CAPABILITIES",
+    "CAPABILITIES_1400",
+    "ML1100",
+    "ML1400",
+    "MicroLogixTarget",
+    "identifier",
+]
