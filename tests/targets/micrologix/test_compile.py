@@ -152,6 +152,41 @@ class Latch:
         self.out = self.set_dom.Q1 & self.reset_dom.Q1
 '''
 
+PULSE = '''
+from p2plc import BOOL, TIME, TP, TIMER, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Pulse")
+class Pulse:
+    start: BOOL = INPUT(di=0)
+    out: BOOL = INTERNAL(initial=False)
+    pulse: TP = TIMER(preset=TIME(ms=10))
+
+    @routine(language=ST)
+    def run(self):
+        self.pulse(IN=self.start)
+        self.out = self.pulse.Q
+'''
+
+COUNT_UP_DOWN = '''
+from p2plc import BOOL, INT, CTUD, COUNTER, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="CountUpDown")
+class CountUpDown:
+    up: BOOL = INPUT(di=0)
+    down: BOOL = INPUT(di=1)
+    reset: BOOL = INPUT(di=2)
+    load: BOOL = INPUT(di=3)
+    value: INT = INTERNAL(initial=0)
+    counter: CTUD = COUNTER(preset=5)
+
+    @routine(language=ST)
+    def run(self):
+        self.counter(CU=self.up, CD=self.down, R=self.reset, LD=self.load)
+        self.value = self.counter.CV
+'''
+
 
 def build(source: str) -> CompileResult[BuildResult]:
     compiled = compile_source(source, project_name="Program")
@@ -233,16 +268,19 @@ def test_integer_arithmetic_becomes_math_rungs() -> None:
     assert "Data files (minimum element counts):\nN7 6\nC5 1" in text
 
 
-def test_nested_arithmetic_is_refused_with_a_help_line() -> None:
+def test_nested_arithmetic_uses_a_temp_word() -> None:
     source = MATH.replace(
         "self.total = self.a + self.b", "self.total = (self.a + self.b) * 2"
     )
     result = build(source)
-    assert isinstance(result, Err)
-    assert any("nested expression" in d.message for d in result.diagnostics.errors)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR ADD N7:0 N7:1 N7:6 EOR" in text
+    assert "SOR MUL N7:6 2 N7:2 EOR" in text
+    assert "Data files (minimum element counts):\nN7 7\nC5 1" in text
 
 
-def test_arithmetic_inside_a_condition_is_refused() -> None:
+def test_arithmetic_inside_a_condition_uses_a_temp_word() -> None:
     source = MATH.replace(
         "self.total = self.a + self.b",
         "self.flag = self.a + 1 > 2",
@@ -254,8 +292,11 @@ def test_arithmetic_inside_a_condition_is_refused() -> None:
         "from p2plc import BOOL, INT, CTU, COUNTER, INTERNAL, plc_program, routine, ST",
     )
     result = build(source)
-    assert isinstance(result, Err)
-    assert any("arithmetic (ADD) here" in d.message for d in result.diagnostics.errors)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR ADD N7:0 1 N7:6 EOR" in text
+    assert "SOR GRT N7:6 2 OTE B3:0/0 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 7\nC5 1" in text
 
 
 def test_division_by_a_literal_zero_is_refused() -> None:
@@ -294,17 +335,21 @@ def test_set_and_reset_dominant_bistables_become_otl_and_otu() -> None:
     assert "SOR XIC B3:0/0 XIC B3:0/1 OTE O:0.0/0 EOR" in text
 
 
+def test_a_pulse_timer_uses_ton_and_a_run_latch() -> None:
+    result = build(PULSE)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC I:0.0/0 ONS B3:0/1 OTL B3:0/2 EOR" in text
+    assert "SOR XIC B3:0/2 TON T4:0 0.01 1 0 EOR" in text
+    assert "SOR XIC T4:0/DN OTU B3:0/2 EOR" in text
+    assert "SOR XIC B3:0/2 OTE B3:0/0 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nT4 1" in text
+
+
 def test_an_unclaimed_block_is_refused_with_the_packs_reason() -> None:
-    source = TIMERS.replace(
-        "from p2plc import BOOL, TIME, TON, TOF, TIMER, INPUT, INTERNAL, plc_program, routine, ST",
-        "from p2plc import BOOL, TIME, TOF, TP, TIMER, INPUT, INTERNAL, plc_program, routine, ST",
-    ).replace(
-        "on_delay: TON = TIMER(preset=TIME(ms=30))",
-        "on_delay: TP = TIMER(preset=TIME(ms=30))",
-    )
-    result = build(source)
+    result = build(COUNT_UP_DOWN)
     assert isinstance(result, Err)
-    assert any("TP" in d.message for d in result.diagnostics.errors)
+    assert any("CTUD" in d.message for d in result.diagnostics.errors)
 
 
 def test_reading_et_is_refused_by_member_name() -> None:
