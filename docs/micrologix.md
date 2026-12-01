@@ -177,17 +177,19 @@ RSLogix 500 address/symbol CSV section. The first slice covers
 
 - straight-line routines,
 - BOOL assignments with `&`, `|`, `~` and comparisons,
-- integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`) for a whole assignment such as
-  `total = a + b`; nested arithmetic and arithmetic inside conditions are refused,
-- `TON`, `TOF`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
+- integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`), including nested expressions
+  and arithmetic in comparisons; nested values are computed in temporary `N7`
+  words, which the data-file plan includes,
+- `TON`, `TOF`, `TP`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
 - `CTD` loads its preset with `MOV <preset> C5:n.ACC` on `LD`; `SR`/`RS` become
   `OTL`/`OTU` with the IEC set/reset priority encoded in the rung order,
+- `TP` is a rising-edge `ONS`/`OTL` latch around a `TON`; its `Q` is the latch,
 - `Q`, `CV` member reads (`T4:0/DN`, `C5:0/DN`, `C5:0.ACC`), and `Q1` for `SR`/`RS`,
 - `I:0.0/n`, `O:0.0/n`, `B3`, `N7`, `T4`, `C5` address allocation.
 
-It refuses `If`, `For`, `Return`, nested arithmetic, arithmetic inside conditions,
-`TP`, `CTUD` and all standard functions, by name. The corpus cases `timers`,
-`conveyor` and `edges` produce listings; `counters`, `control_flow`,
+It refuses `If`, `For`, `Return`, a division by a literal zero, `CTUD`, timer
+`.ET` member reads, and all standard functions, by name. The corpus cases
+`timers`, `conveyor` and `edges` produce listings; `counters`, `control_flow`,
 `fault_divide` and `functions` refuse.
 
 **Acceptance so far:** both original listings were pasted into Starter Lite's
@@ -197,7 +199,10 @@ GUI export with `N7` grown to six words, and Verify Project reported no errors.
 The same export imported the 13-field address/symbol CSV; Starter Lite's
 database export then listed the symbols (`C5:0 PARTS`, `N7:0 A`, ...). A combined
 `F_TRIG`/`CTD`/`SR`/`RS` program was also exported with its data files and
-database, and Verify Project reported no errors.
+database, and Verify Project reported no errors. A nested arithmetic and
+comparison program (`(a + b) * c` and `a + 1 > b`) was exported as well; its
+temporary `ADD`/`MUL` rungs and `GRT` comparison verified with no errors. A
+pulse-timer (`TP`) program was exported and verified too.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
@@ -229,8 +234,9 @@ IR one.
 A new ML1100 project has files 0–8 in use (O, I, S, B3, T4, C5, R6, N7, F8), so
 B3 and N7 grow to 256 elements before another B or N file is needed. A further
 file takes the next free number from 9 upward (`B9`, `N9`, …). The artifact lists
-the minimum element count per used file, and the GUI's Starter Lite export
-creates missing files and grows existing ones before entering any rung.
+the minimum element count per used file, including the temporary `N7` words for
+nested arithmetic, and the GUI's Starter Lite export creates missing files and
+grows existing ones before entering any rung.
 
 ## Milestones
 

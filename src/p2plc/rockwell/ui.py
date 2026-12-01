@@ -56,12 +56,22 @@ def is_running(executable: Path) -> bool:
     return bool(process_ids(executable))
 
 
+def _app_windows(app: Any) -> list[Any]:
+    """Top-level windows, retrying when a handle dies during enumeration."""
+    for _ in range(3):
+        try:
+            return list(app.windows())
+        except Exception:
+            time.sleep(0.1)
+    return []
+
+
 def _main_window(app: Any, title_re: str) -> Any | None:
     """The program's main frame, not a dialog that happens to share its title."""
     pattern = re.compile(title_re)
     best: Any | None = None
     best_length = -1
-    for candidate in app.windows():
+    for candidate in _app_windows(app):
         try:
             title = candidate.window_text()
             klass = candidate.element_info.class_name
@@ -97,7 +107,7 @@ def _window_by_title(title_re: str) -> Any | None:
         desktop = module.Desktop(backend="win32")
     except Exception:
         return None
-    for candidate in desktop.windows():
+    for candidate in _app_windows(desktop):
         try:
             title = candidate.window_text()
             klass = candidate.element_info.class_name
@@ -155,7 +165,7 @@ def connect_or_start(
 def visible_dialogs(app: Any) -> list[Any]:
     """The program's top-level dialogs, in the order Windows returned them."""
     found: list[Any] = []
-    for candidate in app.windows():
+    for candidate in _app_windows(app):
         try:
             if candidate.element_info.class_name != "#32770":
                 continue

@@ -64,7 +64,7 @@ from .ladder import (
 TIME_BASE_NS = 10_000_000  # 0.01 s, the MicroLogix 1100/1400's finer base
 TIME_BASE_TEXT = "0.01"
 SUPPORTED_BLOCKS = frozenset(
-    {"TON", "TOF", "CTU", "CTD", "R_TRIG", "F_TRIG", "SR", "RS"}
+    {"TON", "TOF", "TP", "CTU", "CTD", "R_TRIG", "F_TRIG", "SR", "RS"}
 )
 COMPARE = {
     BinaryOp.EQ: "EQU",
@@ -179,34 +179,7 @@ def validate_project(project: Project) -> DiagnosticSet:
 
 def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> list[Diagnostic]:
     match statement:
-        case Assign(target=target, value=value):
-            if isinstance(value, Binary) and value.op in _ARITHMETIC:
-                if isinstance(target.type, BoolType):
-                    return [
-                        _unsupported(
-                            value,
-                            "arithmetic in a BOOL assignment",
-                            value.span,
-                            "assign the result to an INT tag",
-                        )
-                    ]
-                issues: list[Diagnostic] = []
-                if (
-                    value.op is BinaryOp.DIV
-                    and isinstance(value.right, Lit)
-                    and value.right.value == 0
-                ):
-                    issues.append(
-                        _unsupported(
-                            value,
-                            "a division by a literal zero",
-                            value.span,
-                            "a SLC/MicroLogix divide-by-zero faults the processor",
-                        )
-                    )
-                issues.extend(_validate_arithmetic_operand(value.left, value))
-                issues.extend(_validate_arithmetic_operand(value.right, value))
-                return issues
+        case Assign(value=value):
             return _validate_expression(value)
         case FbInvoke(fb_name=name, args=args, span=span):
             # An unsupported block is `negotiate`'s error, with the pack's own
@@ -215,7 +188,7 @@ def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> lis
                 return []
             problems: list[Diagnostic] = []
             passed = {arg: value for arg, value in args}
-            if name in ("TON", "TOF") and "IN" not in passed:
+            if name in ("TON", "TOF", "TP") and "IN" not in passed:
                 problems.append(_unsupported(statement, f"a {name} with no IN", span, "pass IN="))
             if name == "CTU" and "CU" not in passed:
                 problems.append(_unsupported(statement, "a CTU with no CU", span, "pass CU="))
@@ -237,7 +210,7 @@ def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> lis
                 )
             for parameter, value in args:
                 if isinstance(value, TimeLit):
-                    if name in ("TON", "TOF") and parameter == "PT":
+                    if name in ("TON", "TOF", "TP") and parameter == "PT":
                         continue
                     problems.append(_unsupported(value, "a TIME literal here", span))
                 else:
@@ -257,27 +230,13 @@ def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> lis
             assert_never(statement)
 
 
-def _validate_arithmetic_operand(expression: Expr, owner: Expr) -> list[Diagnostic]:
-    match expression:
-        case Ref() | Lit() | Member():
-            return []
-        case _:
-            return [
-                _unsupported(
-                    owner,
-                    "a nested expression as an arithmetic operand",
-                    expression.span,
-                    "compute the intermediate value into an INT tag first",
-                )
-            ]
-
-
 def _validate_expression(expression: Expr) -> list[Diagnostic]:
     """Only the expression *shapes* ladder cannot take.
 
     Literals, members and functions are capability facts `negotiate` already
     reports; this checks what a capability table cannot see — an operator or a
-    statement form with no rung.
+    statement form with no rung. Arithmetic is emitted through temporary N7
+    words when it is nested or used as a comparison operand.
     """
     match expression:
         case Ref(type=FbInstanceType()):
@@ -296,15 +255,19 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
             if op in COMPARE:
                 return [*_validate_expression(left), *_validate_expression(right)]
             if op in _ARITHMETIC:
-                return [
-                    _unsupported(
-                        expression,
-                        f"arithmetic ({op.value}) here",
-                        span,
-                        "ladder arithmetic is emitted only for a whole assignment, "
-                        "for example `total = a + b`",
+                problems: list[Diagnostic] = []
+                if op is BinaryOp.DIV and isinstance(right, Lit) and right.value == 0:
+                    problems.append(
+                        _unsupported(
+                            expression,
+                            "a division by a literal zero",
+                            span,
+                            "a SLC/MicroLogix divide-by-zero faults the processor",
+                        )
                     )
-                ]
+                problems.extend(_validate_expression(left))
+                problems.extend(_validate_expression(right))
+                return problems
             return [_unsupported(expression, f"operator {op.value}", span)]
         case _:
             assert_never(expression)
@@ -317,6 +280,7 @@ class _Compiler:
         self.addresses: dict[str, str] = {}
         self.triggers: dict[str, tuple[str, str, bool]] = {}
         self.bistables: dict[str, str] = {}
+        self.pulses: dict[str, tuple[str, str]] = {}
         self.symbols: list[Symbol] = []
         self.rungs: list[str] = []
         self._temps = 0
@@ -346,8 +310,13 @@ class _Compiler:
             self.symbols.append(Symbol(address, tag.name, tag.doc))
             return
         if isinstance(tag.type, FbInstanceType):
-            if tag.type.fb_name in ("TON", "TOF"):
+            if tag.type.fb_name in ("TON", "TOF", "TP"):
                 address = self.book.timer(path)
+                if tag.type.fb_name == "TP":
+                    self.pulses[path] = (
+                        self.book.bit(f"{path}.__edge"),
+                        self.book.bit(f"{path}.__run"),
+                    )
             elif tag.type.fb_name in ("CTU", "CTD"):
                 address = self.book.counter(path)
             elif tag.type.fb_name in ("R_TRIG", "F_TRIG"):
@@ -382,6 +351,22 @@ class _Compiler:
         self._temps += 1
         return self.book.bit(f"__{label}_{self._temps}")
 
+    def temp_int(self) -> str:
+        self._temps += 1
+        return self.book.integer(f"__temp_{self._temps}")
+
+    def value(self, expression: Expr) -> str:
+        """An operand address, compiling nested arithmetic into a temp word."""
+        match expression:
+            case Binary(op=op, left=left, right=right) if op in MATH:
+                left_value = self.value(left)
+                right_value = self.value(right)
+                temp = self.temp_int()
+                self.rungs.append(rung(MATH[op](left_value, right_value, temp)))
+                return temp
+            case _:
+                return self.address(expression)
+
     def address(self, expression: Expr) -> str:
         match expression:
             case Ref(path=path):
@@ -393,6 +378,8 @@ class _Compiler:
             case Member(base=Ref(path=path), name="Q"):
                 if path in self.triggers:
                     return self.triggers[path][1]
+                if path in self.pulses:
+                    return self.pulses[path][1]
                 return f"{self.addresses[path]}/DN"
             case Member(base=Ref(path=path), name="Q1"):
                 return self.bistables[path]
@@ -419,7 +406,7 @@ class _Compiler:
                 self.rungs.append(rung(*self.condition(right), ote(temp)))
                 return [xic(temp)]
             case Binary(op=op, left=left, right=right):
-                return [f"{COMPARE[op]} {self.address(left)} {self.address(right)}"]
+                return [f"{COMPARE[op]} {self.value(left)} {self.value(right)}"]
             case _:
                 raise AssertionError(f"no condition for {expression!r}")
 
@@ -444,7 +431,7 @@ class _Compiler:
                 return self.condition_not(left) + self.condition_not(right)
             case Binary(op=op, left=left, right=right):
                 mnemonic = COMPARE[NEGATED_COMPARE[op]]
-                return [f"{mnemonic} {self.address(left)} {self.address(right)}"]
+                return [f"{mnemonic} {self.value(left)} {self.value(right)}"]
             case _:
                 raise AssertionError(f"no negated condition for {expression!r}")
 
@@ -455,17 +442,13 @@ class _Compiler:
                 if isinstance(target.type, BoolType):
                     self.rungs.append(rung(*self.condition(value), ote(destination)))
                 elif isinstance(value, Binary) and value.op in MATH:
+                    left_value = self.value(value.left)
+                    right_value = self.value(value.right)
                     self.rungs.append(
-                        rung(
-                            MATH[value.op](
-                                self.address(value.left),
-                                self.address(value.right),
-                                destination,
-                            )
-                        )
+                        rung(MATH[value.op](left_value, right_value, destination))
                     )
                 else:
-                    self.rungs.append(rung(mov(self.address(value), destination)))
+                    self.rungs.append(rung(mov(self.value(value), destination)))
             case FbInvoke(fb_name="TON", instance=instance, args=args):
                 address = self.addresses[instance.path]
                 base, preset = self.preset(instance.path)
@@ -476,6 +459,14 @@ class _Compiler:
                 base, preset = self.preset(instance.path)
                 passed = dict(args)
                 self.rungs.append(rung(*self.condition(passed["IN"]), tof(address, base, preset)))
+            case FbInvoke(fb_name="TP", instance=instance, args=args):
+                address = self.addresses[instance.path]
+                base, preset = self.preset(instance.path)
+                edge, run = self.pulses[instance.path]
+                passed = dict(args)
+                self.rungs.append(rung(*self.condition(passed["IN"]), ons(edge), otl(run)))
+                self.rungs.append(rung(xic(run), ton(address, base, preset)))
+                self.rungs.append(rung(xic(f"{address}/DN"), otu(run)))
             case FbInvoke(fb_name="CTU", instance=instance, args=args):
                 address = self.addresses[instance.path]
                 preset = self._counter_preset(instance.path)

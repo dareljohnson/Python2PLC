@@ -28,10 +28,10 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9_]")
 # Every block and function the ladder backend does not emit. The reasons are
 # user-facing: `negotiate` puts them in `E-CAP-003`'s help line.
 _REFUSALS: dict[str, str] = {
-    "TP": "the MicroLogix ladder backend emits no pulse timer",
     "CTUD": "the ladder backend emits no count-up/down block",
     "TON.ET": "a timer's elapsed value is read as `.ACC` in milliseconds, not an IEC TIME",
     "TOF.ET": "a timer's elapsed value is read as `.ACC` in milliseconds, not an IEC TIME",
+    "TP.ET": "a timer's elapsed value is read as `.ACC` in milliseconds, not an IEC TIME",
 }
 _REFUSALS.update(
     {
@@ -45,7 +45,7 @@ _REFUSALS.update(
     {
         name: "the MicroLogix ladder backend emits no such block"
         for name in FB_PARAMS
-        if name not in {"TON", "TOF", "CTU", "CTD", "R_TRIG", "F_TRIG", "SR", "RS"}
+        if name not in {"TON", "TOF", "TP", "CTU", "CTD", "R_TRIG", "F_TRIG", "SR", "RS"}
         and name not in _REFUSALS
     }
 )
@@ -57,7 +57,9 @@ CAPABILITIES = Capabilities(
     io_model=IoModel.DATA_TABLE,
     supports_retain=True,
     vendor_packs=frozenset({"micrologix"}),
-    blocks=frozenset({"TON", "TOF", "CTU", "CTD", "R_TRIG", "F_TRIG", "SR", "RS"}),
+    blocks=frozenset(
+        {"TON", "TOF", "TP", "CTU", "CTD", "R_TRIG", "F_TRIG", "SR", "RS"}
+    ),
     functions=frozenset(),
     refusals=_REFUSALS,
     unspellable_literals=frozenset({LiteralKind.TIME, LiteralKind.STRING, LiteralKind.REAL}),
