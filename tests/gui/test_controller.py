@@ -64,7 +64,8 @@ def test_the_sample_translates_to_a_micrologix_rung_listing() -> None:
     text = result.value.preview
     assert "SOR " in text and " EOR" in text
     assert "CTU C5:0" in text
-    assert "Address,Symbol,Description" in text
+    assert "Address/Symbol database (RSLogix 500 CSV import; 13 fields per row)" in text
+    assert '"N7:0","0","part_count"' in text
 
 
 def test_the_window_can_bind_a_chassis_channel() -> None:

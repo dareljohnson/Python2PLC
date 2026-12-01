@@ -56,6 +56,57 @@ def wait_for(predicate: Callable[[], bool], *, timeout: float, interval: float =
     return predicate()
 
 
+def process_ids(executable: Path) -> list[int]:
+    """The PIDs whose image is ``executable`` (case-insensitive)."""
+    require_windows()
+    from ctypes import wintypes
+
+    kernel32 = ctypes.windll.kernel32
+    psapi = ctypes.windll.psapi
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    psapi.EnumProcesses.argtypes = [
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+
+    capacity = 4096
+    processes = (wintypes.DWORD * capacity)()
+    needed = wintypes.DWORD()
+    if not psapi.EnumProcesses(processes, ctypes.sizeof(processes), ctypes.byref(needed)):
+        return []
+    count = needed.value // ctypes.sizeof(wintypes.DWORD)
+    target = str(executable).lower()
+    found: list[int] = []
+    for index in range(count):
+        pid = processes[index]
+        if not pid:
+            continue
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+        if not handle:
+            continue
+        try:
+            size = wintypes.DWORD(1024)
+            buffer = ctypes.create_unicode_buffer(size.value)
+            if (
+                kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size))
+                and buffer.value.lower() == target
+            ):
+                found.append(int(pid))
+        finally:
+            kernel32.CloseHandle(handle)
+    return found
+
+
 def exclusive_open_ok(path: Path) -> bool:
     """Whether no other process holds ``path`` without sharing.
 

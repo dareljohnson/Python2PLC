@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import ctypes
+import importlib
 import importlib.util
+import re
 import time
 from pathlib import Path
 from typing import Any
 
 from .errors import RockwellError
-from .win import launch
+from .win import launch, process_ids
 
 
 def require_pywinauto() -> None:
@@ -35,42 +37,117 @@ def _keyboard() -> Any:
     return _pywinauto().keyboard
 
 
+def list_view(handle: int) -> Any:
+    """A pywinauto ListView wrapper for a control handle."""
+    require_pywinauto()
+    module: Any = importlib.import_module("pywinauto.controls.common_controls")
+    return module.ListViewWrapper(handle)
+
+
+def combo(handle: int) -> Any:
+    """A pywinauto ComboBox wrapper for a control handle."""
+    require_pywinauto()
+    module: Any = importlib.import_module("pywinauto.controls.win32_controls")
+    return module.ComboBoxWrapper(handle)
+
+
 def is_running(executable: Path) -> bool:
     """Whether a process started from ``executable`` is already running."""
+    return bool(process_ids(executable))
+
+
+def _main_window(app: Any, title_re: str) -> Any | None:
+    """The program's main frame, not a dialog that happens to share its title."""
+    pattern = re.compile(title_re)
+    best: Any | None = None
+    best_length = -1
+    for candidate in app.windows():
+        try:
+            title = candidate.window_text()
+            klass = candidate.element_info.class_name
+        except Exception:
+            continue
+        if not title or klass == "#32770" or not pattern.match(title):
+            continue
+        if len(title) > best_length:
+            best = candidate
+            best_length = len(title)
+    return best
+
+
+def _attach(
+    application_class: Any, pids: list[int], title_re: str
+) -> tuple[Any, Any] | None:
+    for pid in pids:
+        try:
+            app = application_class(backend="win32").connect(process=pid, timeout=1)
+        except Exception:
+            continue
+        window = _main_window(app, title_re)
+        if window is not None:
+            return app, window
+    return None
+
+
+def _window_by_title(title_re: str) -> Any | None:
+    """A main-frame window with this title, even if its PID was not enumerated."""
+    module: Any = _pywinauto()
+    pattern = re.compile(title_re)
     try:
-        _application().connect(path=str(executable), timeout=1)
-        return True
-    except Exception:  # pywinauto raises several types for "not found"
-        return False
+        desktop = module.Desktop(backend="win32")
+    except Exception:
+        return None
+    for candidate in desktop.windows():
+        try:
+            title = candidate.window_text()
+            klass = candidate.element_info.class_name
+        except Exception:
+            continue
+        if title and klass != "#32770" and pattern.match(title):
+            return candidate
+    return None
 
 
 def connect_or_start(
     executable: Path, title_re: str, *, timeout: float = 30.0
 ) -> tuple[Any, Any]:
-    """Return ``(application, window)``, starting the program when needed."""
-    application_class = _application()
-    app: Any = None
-    try:
-        app = application_class(backend="win32").connect(path=str(executable), timeout=1)
-    except Exception:
-        launch(executable)
+    """Return ``(application, window)``, starting the program only when none is running.
 
+    A running process is attached to by PID, never duplicated: RSLogix Emulate
+    cannot have two instances at once, and a second one starts without a window.
+    """
+    application_class = _application()
+    pids = process_ids(executable)
+    if pids:
+        deadline = time.monotonic() + min(timeout, 10.0)
+        while time.monotonic() < deadline:
+            attached = _attach(application_class, process_ids(executable), title_re)
+            if attached is not None:
+                return attached
+            time.sleep(0.5)
+        raise RockwellError(
+            f"{executable.name} is running but has no matching window. "
+            "Close it (or its error dialog) and try again."
+        )
+
+    existing = _window_by_title(title_re)
+    if existing is not None:
+        try:
+            app = application_class(backend="win32").connect(
+                handle=existing.handle, timeout=1
+            )
+            window = _main_window(app, title_re)
+            if window is not None:
+                return app, window
+        except Exception:
+            pass
+
+    launch(executable)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if app is None:
-            try:
-                app = application_class(backend="win32").connect(
-                    path=str(executable), timeout=1
-                )
-            except Exception:
-                app = None
-        if app is not None:
-            try:
-                window = app.window(title_re=title_re)
-                if window.exists(timeout=0.5):
-                    return app, window
-            except Exception:
-                pass
+        attached = _attach(application_class, process_ids(executable), title_re)
+        if attached is not None:
+            return attached
         time.sleep(0.5)
     raise RockwellError(f"{executable.name} did not open a window within {timeout:.0f} s.")
 
@@ -224,6 +301,9 @@ def mdi_child(window: Any, title: str, *, timeout: float = 10.0) -> Any | None:
 def main_edit(window: Any) -> Any:
     """The ladder editor's instruction edit control."""
     try:
-        return window.child_window(class_name="Edit", found_index=0)
+        edits = window.descendants(class_name="Edit")
     except Exception as exc:
         raise RockwellError("The ladder editor's edit control was not found.") from exc
+    if not edits:
+        raise RockwellError("The ladder editor's edit control was not found.")
+    return edits[0]

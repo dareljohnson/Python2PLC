@@ -10,6 +10,7 @@ import pytest
 from p2plc.ir.program import IoKind
 from p2plc.targets.micrologix.ladder import (
     AddressBook,
+    DataFile,
     ctu,
     equ,
     io_address,
@@ -60,6 +61,36 @@ def test_embedded_digital_addresses() -> None:
         io_address(IoKind.AI, 0)
 
 
+def test_the_data_file_plan_follows_the_addresses() -> None:
+    book = AddressBook()
+    for index in range(17):
+        book.bit(f"b{index}")
+    book.integer("count")
+    book.integer("total")
+    book.timer("delay")
+    book.counter("parts")
+    assert book.data_files() == (
+        DataFile("B3", 2),
+        DataFile("N7", 2),
+        DataFile("T4", 1),
+        DataFile("C5", 1),
+    )
+
+
+def test_integer_files_hold_256_words_each() -> None:
+    book = AddressBook()
+    for index in range(257):
+        book.integer(f"n{index}")
+    assert book.data_files() == (DataFile("N7", 256), DataFile("N9", 1))
+
+
+def test_bit_files_hold_256_words_each() -> None:
+    book = AddressBook()
+    for index in range(4097):
+        book.bit(f"b{index}")
+    assert book.data_files() == (DataFile("B3", 256), DataFile("B9", 1))
+
+
 def test_the_address_book_is_stable_and_sequential() -> None:
     book = AddressBook()
     assert book.bit("sealed") == "B3:0/0"
@@ -71,8 +102,15 @@ def test_the_address_book_is_stable_and_sequential() -> None:
     assert book.counter("parts") == "C5:0"
 
 
-def test_the_bit_file_advances_at_sixteen_bits() -> None:
+def test_the_bit_element_advances_at_sixteen_bits() -> None:
     book = AddressBook()
     for index in range(16):
         assert book.bit(f"b{index}") == f"B3:0/{index}"
-    assert book.bit("seventeenth") == "B4:0/0"
+    assert book.bit("seventeenth") == "B3:1/0"
+
+
+def test_a_new_bit_file_starts_after_256_elements() -> None:
+    book = AddressBook()
+    for index in range(4096):
+        book.bit(f"b{index}")
+    assert book.bit("next") == "B9:0/0"

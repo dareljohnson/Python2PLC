@@ -1,0 +1,31 @@
+MicroLogix 1100 ladder for Program
+ASCII Edit Mode takes the text between SOR and EOR, one line per rung.
+The automation helper takes the whole SOR ... EOR line.
+The CSV section is the RSLogix 500 address/symbol database (13 fields per row).
+
+ASCII Edit Mode (paste one line per rung):
+ADD N7:0 N7:1 N7:2
+SUB N7:0 N7:1 N7:3
+MUL N7:0 N7:1 N7:4
+DIV N7:0 N7:1 N7:5
+ADD C5:0.ACC 5 N7:2
+
+Automation helper, InsertRungAsAscii (keep SOR/EOR):
+SOR ADD N7:0 N7:1 N7:2 EOR
+SOR SUB N7:0 N7:1 N7:3 EOR
+SOR MUL N7:0 N7:1 N7:4 EOR
+SOR DIV N7:0 N7:1 N7:5 EOR
+SOR ADD C5:0.ACC 5 N7:2 EOR
+
+Data files (minimum element counts):
+N7 6
+C5 1
+
+Address/Symbol database (RSLogix 500 CSV import; 13 fields per row):
+"N7:0","0","a","","","","","","0","","","0",""
+"N7:1","0","b","","","","","","0","","","0",""
+"N7:2","0","total","","","","","","0","","","0",""
+"N7:3","0","diff","","","","","","0","","","0",""
+"N7:4","0","product","","","","","","0","","","0",""
+"N7:5","0","quotient","","","","","","0","","","0",""
+"C5:0","0","parts","","","","","","0","","","0",""

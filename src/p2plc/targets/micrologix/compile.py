@@ -40,13 +40,18 @@ from ...ir.types import BoolType, FbInstanceType, NumType
 from ..base import quantize
 from .ladder import (
     AddressBook,
+    DataFile,
+    add,
     ctu,
+    div,
     io_address,
     mov,
+    mul,
     ons,
     ote,
     res,
     rung,
+    sub,
     tof,
     ton,
     xic,
@@ -72,6 +77,13 @@ NEGATED_COMPARE = {
     BinaryOp.GT: BinaryOp.LE,
     BinaryOp.GE: BinaryOp.LT,
 }
+_ARITHMETIC = frozenset({BinaryOp.ADD, BinaryOp.SUB, BinaryOp.MUL, BinaryOp.DIV})
+MATH = {
+    BinaryOp.ADD: add,
+    BinaryOp.SUB: sub,
+    BinaryOp.MUL: mul,
+    BinaryOp.DIV: div,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,31 +95,58 @@ class Symbol:
     doc: str | None
 
 
+def _csv_field(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _description_lines(doc: str | None) -> tuple[str, str, str, str, str]:
+    """The five 20-character description fields RSLogix 500 stores."""
+    text = " ".join((doc or "").split())
+    chunks = [text[index : index + 20] for index in range(0, min(len(text), 100), 20)]
+    while len(chunks) < 5:
+        chunks.append("")
+    return chunks[0], chunks[1], chunks[2], chunks[3], chunks[4]
+
+
+def _database_row(symbol: Symbol) -> str:
+    """One RSLogix 500 address/symbol CSV record (13 quoted fields)."""
+    desc = _description_lines(symbol.doc)
+    fields = [symbol.address, "0", symbol.name, *desc, "0", "", "", "0", ""]
+    return ",".join(_csv_field(field) for field in fields)
+
+
 @dataclass(frozen=True, slots=True)
 class Ladder:
-    """A compiled program: the rungs, and the symbols they use."""
+    """A compiled program: the rungs, the symbols they use, and the data files."""
 
     rungs: tuple[str, ...]
     symbols: tuple[Symbol, ...]
+    data_files: tuple[DataFile, ...] = ()
 
     def text(self, project_name: str, target: str = "MicroLogix 1100") -> str:
-        """The artifact text: paste-ready rungs, COM rungs, and the symbol CSV."""
+        """The artifact text: paste-ready rungs, COM rungs, data files, and CSV."""
         header = (
             f"{target} ladder for {project_name}\n"
             "ASCII Edit Mode takes the text between SOR and EOR, one line per rung.\n"
             "The automation helper takes the whole SOR ... EOR line.\n"
-            "The CSV section is the address/symbol database.\n"
+            "The CSV section is the RSLogix 500 address/symbol database "
+            "(13 fields per row).\n"
         )
         manual = "\n".join(rung[4:-4] for rung in self.rungs)
         wrapped = "\n".join(self.rungs)
-        rows = ["Address,Symbol,Description"]
-        for symbol in self.symbols:
-            doc = symbol.doc or ""
-            rows.append(f"{symbol.address},{symbol.name},{doc}")
+        rows = [
+            "Address/Symbol database (RSLogix 500 CSV import; 13 fields per row):"
+        ]
+        rows.extend(_database_row(symbol) for symbol in self.symbols)
+        plan = ""
+        if self.data_files:
+            lines = "\n".join(item.address + " " + str(item.size) for item in self.data_files)
+            plan = f"Data files (minimum element counts):\n{lines}\n\n"
         return (
             f"{header}\n"
             f"ASCII Edit Mode (paste one line per rung):\n{manual}\n\n"
             f"Automation helper, InsertRungAsAscii (keep SOR/EOR):\n{wrapped}\n\n"
+            f"{plan}"
             f"{chr(10).join(rows)}\n"
         )
 
@@ -135,7 +174,34 @@ def validate_project(project: Project) -> DiagnosticSet:
 
 def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> list[Diagnostic]:
     match statement:
-        case Assign(value=value):
+        case Assign(target=target, value=value):
+            if isinstance(value, Binary) and value.op in _ARITHMETIC:
+                if isinstance(target.type, BoolType):
+                    return [
+                        _unsupported(
+                            value,
+                            "arithmetic in a BOOL assignment",
+                            value.span,
+                            "assign the result to an INT tag",
+                        )
+                    ]
+                issues: list[Diagnostic] = []
+                if (
+                    value.op is BinaryOp.DIV
+                    and isinstance(value.right, Lit)
+                    and value.right.value == 0
+                ):
+                    issues.append(
+                        _unsupported(
+                            value,
+                            "a division by a literal zero",
+                            value.span,
+                            "a SLC/MicroLogix divide-by-zero faults the processor",
+                        )
+                    )
+                issues.extend(_validate_arithmetic_operand(value.left, value))
+                issues.extend(_validate_arithmetic_operand(value.right, value))
+                return issues
             return _validate_expression(value)
         case FbInvoke(fb_name=name, args=args, span=span):
             # An unsupported block is `negotiate`'s error, with the pack's own
@@ -172,6 +238,21 @@ def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> lis
             assert_never(statement)
 
 
+def _validate_arithmetic_operand(expression: Expr, owner: Expr) -> list[Diagnostic]:
+    match expression:
+        case Ref() | Lit() | Member():
+            return []
+        case _:
+            return [
+                _unsupported(
+                    owner,
+                    "a nested expression as an arithmetic operand",
+                    expression.span,
+                    "compute the intermediate value into an INT tag first",
+                )
+            ]
+
+
 def _validate_expression(expression: Expr) -> list[Diagnostic]:
     """Only the expression *shapes* ladder cannot take.
 
@@ -195,6 +276,16 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
                 return [*_validate_expression(left), *_validate_expression(right)]
             if op in COMPARE:
                 return [*_validate_expression(left), *_validate_expression(right)]
+            if op in _ARITHMETIC:
+                return [
+                    _unsupported(
+                        expression,
+                        f"arithmetic ({op.value}) here",
+                        span,
+                        "ladder arithmetic is emitted only for a whole assignment, "
+                        "for example `total = a + b`",
+                    )
+                ]
             return [_unsupported(expression, f"operator {op.value}", span)]
         case _:
             assert_never(expression)
@@ -332,6 +423,16 @@ class _Compiler:
                 destination = self.addresses[target.path]
                 if isinstance(target.type, BoolType):
                     self.rungs.append(rung(*self.condition(value), ote(destination)))
+                elif isinstance(value, Binary) and value.op in MATH:
+                    self.rungs.append(
+                        rung(
+                            MATH[value.op](
+                                self.address(value.left),
+                                self.address(value.right),
+                                destination,
+                            )
+                        )
+                    )
                 else:
                     self.rungs.append(rung(mov(self.address(value), destination)))
             case FbInvoke(fb_name="TON", instance=instance, args=args):
@@ -385,7 +486,7 @@ class _Compiler:
                             f"validated but uncompiled statement: {statement!r}"
                         )
                     self.statement(statement)
-        return Ladder(tuple(self.rungs), tuple(self.symbols))
+        return Ladder(tuple(self.rungs), tuple(self.symbols), self.book.data_files())
 
 
 def compile_project(project: Project) -> Ladder:

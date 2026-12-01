@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from .emulate import open_in_emulate
 from .errors import EmulateError, RockwellError, StarterLiteError
-from .ladder import artifact_rungs
+from .ladder import artifact_data_files, artifact_database_csv, artifact_rungs
 from .starter_lite import export_project
 
 __all__ = [
     "EmulateError",
     "RockwellError",
     "StarterLiteError",
+    "artifact_data_files",
+    "artifact_database_csv",
     "artifact_rungs",
     "export_project",
     "open_in_emulate",
