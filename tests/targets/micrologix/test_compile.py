@@ -98,6 +98,60 @@ class Math:
         self.total = self.parts.CV + 5
 '''
 
+FALLING = '''
+from p2plc import BOOL, F_TRIG, INSTANCE, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Falling")
+class Falling:
+    start: BOOL = INPUT(di=0)
+    out: BOOL = INTERNAL(initial=False)
+    edge: F_TRIG = INSTANCE()
+
+    @routine(language=ST)
+    def run(self):
+        self.edge(CLK=self.start)
+        self.out = self.edge.Q
+'''
+
+COUNT_DOWN = '''
+from p2plc import BOOL, INT, CTD, COUNTER, INPUT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="CountDown")
+class CountDown:
+    pulse: BOOL = INPUT(di=0)
+    load: BOOL = INPUT(di=1)
+    value: INT = INTERNAL(initial=0)
+    done: BOOL = INTERNAL(initial=False)
+    count: CTD = COUNTER(preset=3)
+
+    @routine(language=ST)
+    def run(self):
+        self.count(CD=self.pulse, LD=self.load)
+        self.value = self.count.CV
+        self.done = self.count.Q
+'''
+
+BISTABLE = '''
+from p2plc import BOOL, SR, RS, INPUT, OUTPUT, INSTANCE, plc_program, routine, ST
+
+
+@plc_program(name="Latch")
+class Latch:
+    set_it: BOOL = INPUT(di=0)
+    reset_it: BOOL = INPUT(di=1)
+    out: BOOL = OUTPUT(do=0)
+    set_dom: SR = INSTANCE()
+    reset_dom: RS = INSTANCE()
+
+    @routine(language=ST)
+    def run(self):
+        self.set_dom(S1=self.set_it, R=self.reset_it)
+        self.reset_dom(S=self.set_it, R1=self.reset_it)
+        self.out = self.set_dom.Q1 & self.reset_dom.Q1
+'''
+
 
 def build(source: str) -> CompileResult[BuildResult]:
     compiled = compile_source(source, project_name="Program")
@@ -211,13 +265,46 @@ def test_division_by_a_literal_zero_is_refused() -> None:
     assert any("literal zero" in d.message for d in result.diagnostics.errors)
 
 
+def test_a_falling_edge_becomes_xio_ons_ote() -> None:
+    result = build(FALLING)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIO I:0.0/0 ONS B3:0/1 OTE B3:0/2 EOR" in text
+
+
+def test_a_count_down_block_becomes_ctd_and_a_load_move() -> None:
+    result = build(COUNT_DOWN)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC I:0.0/0 XIO I:0.0/1 CTD C5:0 3 0 EOR" in text
+    assert "SOR XIC I:0.0/1 MOV 3 C5:0.ACC EOR" in text
+    assert "SOR MOV C5:0.ACC N7:0 EOR" in text
+    assert "SOR XIC C5:0/DN OTE B3:0/0 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 1\nC5 1" in text
+
+
+def test_set_and_reset_dominant_bistables_become_otl_and_otu() -> None:
+    result = build(BISTABLE)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC I:0.0/0 OTL B3:0/0 EOR" in text
+    assert "SOR XIC I:0.0/1 XIO I:0.0/0 OTU B3:0/0 EOR" in text
+    assert "SOR XIC I:0.0/1 OTU B3:0/1 EOR" in text
+    assert "SOR XIC I:0.0/0 XIO I:0.0/1 OTL B3:0/1 EOR" in text
+    assert "SOR XIC B3:0/0 XIC B3:0/1 OTE O:0.0/0 EOR" in text
+
+
 def test_an_unclaimed_block_is_refused_with_the_packs_reason() -> None:
-    source = CONVEYOR.replace("COUNTER, INSTANCE", "COUNTER, INSTANCE, CTD")
-    source = source.replace("parts: CTU = COUNTER(preset=2)", "parts: CTD = COUNTER(preset=2)")
-    source = source.replace("self.parts(CU=self.sealed)", "self.parts(CD=self.sealed)")
+    source = TIMERS.replace(
+        "from p2plc import BOOL, TIME, TON, TOF, TIMER, INPUT, INTERNAL, plc_program, routine, ST",
+        "from p2plc import BOOL, TIME, TOF, TP, TIMER, INPUT, INTERNAL, plc_program, routine, ST",
+    ).replace(
+        "on_delay: TON = TIMER(preset=TIME(ms=30))",
+        "on_delay: TP = TIMER(preset=TIME(ms=30))",
+    )
     result = build(source)
     assert isinstance(result, Err)
-    assert any("CTD" in d.message for d in result.diagnostics.errors)
+    assert any("TP" in d.message for d in result.diagnostics.errors)
 
 
 def test_reading_et_is_refused_by_member_name() -> None:

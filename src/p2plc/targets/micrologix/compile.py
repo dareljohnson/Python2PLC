@@ -42,6 +42,7 @@ from .ladder import (
     AddressBook,
     DataFile,
     add,
+    ctd,
     ctu,
     div,
     io_address,
@@ -49,6 +50,8 @@ from .ladder import (
     mul,
     ons,
     ote,
+    otl,
+    otu,
     res,
     rung,
     sub,
@@ -60,7 +63,9 @@ from .ladder import (
 
 TIME_BASE_NS = 10_000_000  # 0.01 s, the MicroLogix 1100/1400's finer base
 TIME_BASE_TEXT = "0.01"
-SUPPORTED_BLOCKS = frozenset({"TON", "TOF", "CTU", "R_TRIG"})
+SUPPORTED_BLOCKS = frozenset(
+    {"TON", "TOF", "CTU", "CTD", "R_TRIG", "F_TRIG", "SR", "RS"}
+)
 COMPARE = {
     BinaryOp.EQ: "EQU",
     BinaryOp.NE: "NEQ",
@@ -214,8 +219,22 @@ def _validate_statement(statement: Assign | FbInvoke | If | For | Return) -> lis
                 problems.append(_unsupported(statement, f"a {name} with no IN", span, "pass IN="))
             if name == "CTU" and "CU" not in passed:
                 problems.append(_unsupported(statement, "a CTU with no CU", span, "pass CU="))
-            if name == "R_TRIG" and "CLK" not in passed:
-                problems.append(_unsupported(statement, "an R_TRIG with no CLK", span, "pass CLK="))
+            if name == "CTD" and ("CD" not in passed or "LD" not in passed):
+                problems.append(
+                    _unsupported(statement, "a CTD with no CD or LD", span, "pass CD= and LD=")
+                )
+            if name in ("R_TRIG", "F_TRIG") and "CLK" not in passed:
+                problems.append(
+                    _unsupported(statement, f"an {name} with no CLK", span, "pass CLK=")
+                )
+            if name == "SR" and ("S1" not in passed or "R" not in passed):
+                problems.append(
+                    _unsupported(statement, "an SR with no S1 or R", span, "pass S1= and R=")
+                )
+            if name == "RS" and ("S" not in passed or "R1" not in passed):
+                problems.append(
+                    _unsupported(statement, "an RS with no S or R1", span, "pass S= and R1=")
+                )
             for parameter, value in args:
                 if isinstance(value, TimeLit):
                     if name in ("TON", "TOF") and parameter == "PT":
@@ -296,7 +315,8 @@ class _Compiler:
         self.project = project
         self.book = AddressBook()
         self.addresses: dict[str, str] = {}
-        self.triggers: dict[str, tuple[str, str]] = {}
+        self.triggers: dict[str, tuple[str, str, bool]] = {}
+        self.bistables: dict[str, str] = {}
         self.symbols: list[Symbol] = []
         self.rungs: list[str] = []
         self._temps = 0
@@ -328,12 +348,21 @@ class _Compiler:
         if isinstance(tag.type, FbInstanceType):
             if tag.type.fb_name in ("TON", "TOF"):
                 address = self.book.timer(path)
-            elif tag.type.fb_name == "CTU":
+            elif tag.type.fb_name in ("CTU", "CTD"):
                 address = self.book.counter(path)
-            elif tag.type.fb_name == "R_TRIG":
+            elif tag.type.fb_name in ("R_TRIG", "F_TRIG"):
                 storage = self.book.bit(f"{path}.__storage")
                 output = self.book.bit(f"{path}.Q")
-                self.triggers[path] = (storage, output)
+                self.triggers[path] = (
+                    storage,
+                    output,
+                    tag.type.fb_name == "F_TRIG",
+                )
+                return
+            elif tag.type.fb_name in ("SR", "RS"):
+                address = self.book.bit(f"{path}.Q1")
+                self.bistables[path] = address
+                self.symbols.append(Symbol(address, tag.name, tag.doc))
                 return
             else:
                 return
@@ -365,6 +394,8 @@ class _Compiler:
                 if path in self.triggers:
                     return self.triggers[path][1]
                 return f"{self.addresses[path]}/DN"
+            case Member(base=Ref(path=path), name="Q1"):
+                return self.bistables[path]
             case _:
                 raise AssertionError(f"no address for {expression!r}")
 
@@ -452,11 +483,52 @@ class _Compiler:
                 self.rungs.append(rung(*self.condition(passed["CU"]), ctu(address, preset)))
                 if "R" in passed:
                     self.rungs.append(rung(*self.condition(passed["R"]), res(address)))
-            case FbInvoke(fb_name="R_TRIG", instance=instance, args=args):
-                storage, output = self.triggers[instance.path]
+            case FbInvoke(fb_name="CTD", instance=instance, args=args):
+                address = self.addresses[instance.path]
+                preset = self._counter_preset(instance.path)
                 passed = dict(args)
                 self.rungs.append(
-                    rung(*self.condition(passed["CLK"]), ons(storage), ote(output))
+                    rung(
+                        *self.condition(passed["CD"]),
+                        *self.condition_not(passed["LD"]),
+                        ctd(address, preset),
+                    )
+                )
+                self.rungs.append(
+                    rung(*self.condition(passed["LD"]), mov(str(preset), f"{address}.ACC"))
+                )
+            case FbInvoke(
+                fb_name=name, instance=instance, args=args
+            ) if name in ("R_TRIG", "F_TRIG"):
+                storage, output, falling = self.triggers[instance.path]
+                passed = dict(args)
+                condition = (
+                    self.condition_not(passed["CLK"])
+                    if falling
+                    else self.condition(passed["CLK"])
+                )
+                self.rungs.append(rung(*condition, ons(storage), ote(output)))
+            case FbInvoke(fb_name="SR", instance=instance, args=args):
+                bit = self.bistables[instance.path]
+                passed = dict(args)
+                self.rungs.append(rung(*self.condition(passed["S1"]), otl(bit)))
+                self.rungs.append(
+                    rung(
+                        *self.condition(passed["R"]),
+                        *self.condition_not(passed["S1"]),
+                        otu(bit),
+                    )
+                )
+            case FbInvoke(fb_name="RS", instance=instance, args=args):
+                bit = self.bistables[instance.path]
+                passed = dict(args)
+                self.rungs.append(rung(*self.condition(passed["R1"]), otu(bit)))
+                self.rungs.append(
+                    rung(
+                        *self.condition(passed["S"]),
+                        *self.condition_not(passed["R1"]),
+                        otl(bit),
+                    )
                 )
             case _:
                 raise AssertionError(f"validated but uncompiled: {statement!r}")

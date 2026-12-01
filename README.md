@@ -177,15 +177,15 @@ The build is deliberately narrow, and this list is what it does not do:
   `--target ml1400` writes a rung listing (`SOR … EOR`), a minimum data-file size
   plan, and a 13-field address/symbol CSV for RSLogix Micro's ASCII editor and
   documentation database. It covers
-  straight-line routines, BOOL logic, `TON`/`TOF`, `CTU`, `R_TRIG` and integer
-  arithmetic (`ADD`/`SUB`/`MUL`/`DIV` for a whole assignment); `if`/`for`/`return`,
-  nested arithmetic, arithmetic inside conditions, `CTD`/`CTUD`, `F_TRIG`,
-  `SR`/`RS` and functions are refused by name. The 1100 can use the free Starter
-  Lite edition; the 1400 needs the paid full edition. The optional Windows GUI
-  buttons can enter the listing in Starter Lite, create or grow its data files,
-  import its address/symbol database, and save a compiled `.RSS`; the target
-  itself still writes text, and the `.RSS` writer through the full product
-  remains future work.
+  straight-line routines, BOOL logic, `TON`/`TOF`, `CTU`, `CTD`, `R_TRIG`,
+  `F_TRIG`, `SR`/`RS` and integer arithmetic (`ADD`/`SUB`/`MUL`/`DIV` for a whole
+  assignment); `if`/`for`/`return`, nested arithmetic, arithmetic inside
+  conditions, `TP`, `CTUD` and functions are refused by name. The 1100 can use
+  the free Starter Lite edition; the 1400 needs the paid full edition. The
+  optional Windows GUI buttons can enter the listing in Starter Lite, create or
+  grow its data files, import its address/symbol database, and save a compiled
+  `.RSS`; the target itself still writes text, and the `.RSS` writer through the
+  full product remains future work.
 - **The GUI is an editor, not yet a simulator panel.** `p2plc gui` compiles and
   shows the artifact with its diagnostics, but it does not open or save `.py`
   files, jump to a diagnostic's line, or run the soft-PLC scan. On Windows the
