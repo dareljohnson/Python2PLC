@@ -175,7 +175,13 @@ stop at load-and-scan.
 wrapped for the automation API, a minimum data-file size plan, and a 13-field
 RSLogix 500 address/symbol CSV section. The first slice covers
 
-- straight-line routines,
+- routines, `if`/`elif`/`else` over assignments, and nested branches. Each
+  branch's selection is latched into its own `B3` bit before any body runs, so
+  a body that writes a tag named in a later condition cannot change the
+  selection. A BOOL assignment inside a branch computes its value into a bit
+  and then uses `OTL`/`OTU` through the selection, which holds the tag when the
+  branch is not taken; INT assignments use guarded `MOV`/arithmetic and hold
+  for the same reason. A block call inside a branch is refused,
 - BOOL assignments with `&`, `|`, `~` and comparisons,
 - integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`), including nested expressions
   and arithmetic in comparisons; nested values are computed in temporary `N7`
@@ -204,11 +210,11 @@ operand to the same helper; at runtime the second `OTE` overwrote the first, so
 the rung kept the second operand instead of the OR. The corrected listings were
 re-exported and Verify passed, and the `conveyor` golden was re-approved.
 
-It refuses `If`, `For`, `Return`, a division by a literal zero, analog I/O
-points, an explicit `PV=` on `CTU`/`CTD` (their preset comes from
-`COUNTER(preset=...)`), timer `.ET` member reads, the `%` operator, and the
-remaining standard functions (`SQRT`, which returns `REAL`, and the
-conversions), by name. The
+It refuses `For`, `Return`, a block call inside a branch, a division by a
+literal zero, analog I/O points, TIME tags and assignments, an explicit `PT=`
+on a timer or `PV=` on `CTU`/`CTD` (their presets come from the declaration),
+timer `.ET` member reads, the `%` operator, and the remaining standard
+functions (`SQRT`, which returns `REAL`, and the conversions), by name. The
 corpus cases `timers`, `conveyor`, `edges` and `counters` produce listings;
 `control_flow`, `fault_divide` and `functions` refuse.
 
@@ -226,7 +232,10 @@ pulse-timer (`TP`) program was exported and verified too. A count-up/down
 (`CTUD`) program was exported with its `N7`/`B3` data files; Verify Project
 reported no errors. A standard-functions program (`ABS`, `MIN`, `MAX`, `LIMIT`,
 `SEL`, with two of the results feeding an `ADD`) was exported with `N7` grown
-to eleven words; Verify Project reported no errors.
+to eleven words; Verify Project reported no errors. An `if`/`elif`/`else`
+program over INT and BOOL assignments, with a second `if` after the chain, was
+exported with `B3`/`N7` data files and verified as well. The functions listing
+was re-exported after `SEL` began latching its selector, and verified.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
@@ -243,7 +252,7 @@ database, Verify, and Save As a compiled `.RSS`.
 | `INT` tag | `N7:<word>` |
 | `DINT` tag | `L9:<word>` where the processor has L files |
 | `REAL` tag | `F8:<word>` where the processor has F files |
-| `TIME` tag | `N7:<word>` in the target's time base, with `W-CAP-012` |
+| `TIME` tag | refused: no TIME representation is chosen yet |
 | `TON`/`TOF`/`TP` | `T4:<n>` |
 | `CTU`/`CTD` | `C5:<n>` |
 | `CTUD` | software counter: `N7:<n>` for `CV`, `B3` bits for edges and `QU`/`QD` |
@@ -260,10 +269,10 @@ A new ML1100 project has files 0–8 in use (O, I, S, B3, T4, C5, R6, N7, F8), s
 B3 and N7 grow to 256 elements before another B or N file is needed. A further
 file takes the next free number from 9 upward (`B9`, `N9`, …). The artifact lists
 the minimum element count per used file, including the temporary `N7` words for
-nested arithmetic and function composition and the `N7` count word of each
-`CTUD`, and the GUI's Starter
-Lite export creates missing files and grows existing ones before entering any
-rung.
+nested arithmetic and function composition, the `N7` count word of each
+`CTUD`, and the `B3` bits for branch selection, `SEL` selectors and
+conditional BOOL values. The GUI's Starter Lite export creates missing files
+and grows existing ones before entering any rung.
 
 ## Milestones
 
