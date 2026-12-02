@@ -32,11 +32,7 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9_]")
 
 # Every block and function the ladder backend does not emit. The reasons are
 # user-facing: `negotiate` puts them in `E-CAP-003`'s help line.
-_REFUSALS: dict[str, str] = {
-    "TON.ET": "a timer's elapsed value is read as `.ACC` in milliseconds, not an IEC TIME",
-    "TOF.ET": "a timer's elapsed value is read as `.ACC` in milliseconds, not an IEC TIME",
-    "TP.ET": "a timer's elapsed value is read as `.ACC` in milliseconds, not an IEC TIME",
-}
+_REFUSALS: dict[str, str] = {}
 _REFUSALS.update(
     {
         name: "the MicroLogix ladder backend emits no standard function calls"

@@ -50,6 +50,10 @@ same reason.
 **Timer reset.** `TON` clears `ET` to 0 when `IN` goes false, rather than holding
 the elapsed time. This is IEC 61131-3; some vendor timers hold it.
 
+**Time to integer.** `TO_INT` of a `TIME` is whole milliseconds, truncating
+toward zero. The MicroLogix target scales a timer's 10 ms `.ACC` ticks by 10
+to match. `TO_INT(SQRT(x))` truncates the square root.
+
 ## Divergences from the Rockwell targets
 
 **Retained tags.** The simulator seeds every tag at power-up, `RETAIN` or not.
@@ -64,6 +68,12 @@ velocity algorithm over a 23-word integer control block. Both use the same
 scaled range, gain units and loop-update units, but the exact trajectory can
 differ; a value comparison against Emulate would need the control block's
 internal sums, which the target does not expose.
+
+**SQR of a negative.** The simulator faults `E-RUN-002` (`math domain error`)
+when `SQRT` sees a negative value. The SLC `SQR` instruction computes the
+root of the absolute value and rounds it; the MicroLogix target refuses a
+literal negative but cannot fault a runtime one. A negative source is a
+recorded divergence.
 
 When another divergence is found, it goes here with the model, firmware
 revision and the observed behaviour, and the simulator keeps the IEC behaviour

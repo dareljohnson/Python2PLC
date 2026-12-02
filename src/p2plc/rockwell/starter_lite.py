@@ -106,8 +106,16 @@ def _require_blank_workspace(window: Any) -> None:
 
 
 def _new_project(app: Any, window: Any, project_name: str) -> None:
-    press(window.handle, "^n")
-    dialog = find_dialog(app, "Select Processor Type", timeout=10)
+    dialog = None
+    for _attempt in range(2):
+        try:
+            window.menu_select("File->&New...")
+        except Exception:
+            press(window.handle, "^n")
+        dialog = find_dialog(app, "Select Processor Type", timeout=5)
+        if dialog is not None:
+            break
+        time.sleep(1)
     if dialog is None:
         raise StarterLiteError("Starter Lite did not show the Select Processor Type dialog.")
     name_edit = first_edit(dialog)

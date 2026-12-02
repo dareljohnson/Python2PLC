@@ -59,6 +59,24 @@ def evaluated(expr: Expr, access: FakeAccess | None = None) -> object:
     return Evaluator(access or FakeAccess()).evaluate(expr)
 
 
+def call(func: str, *args: Expr, iec: IecType = IEC_INT) -> Call:
+    return Call(func, tuple(args), iec, SPAN)
+
+
+def time(ns: int) -> TimeLit:
+    return TimeLit(ns, IEC_TIME, SPAN)
+
+
+def test_to_int_of_time_is_whole_milliseconds() -> None:
+    assert evaluated(call("TO_INT", time(5_000_000))) == 5
+    assert evaluated(call("TO_INT", time(5_500_000))) == 5
+    assert evaluated(call("TO_INT", time(-5_500_000))) == -5
+
+
+def test_to_int_of_an_int_is_the_value() -> None:
+    assert evaluated(call("TO_INT", lit(7))) == 7
+
+
 # ── Leaves ──
 
 

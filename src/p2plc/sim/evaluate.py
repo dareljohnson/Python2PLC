@@ -26,7 +26,7 @@ from ..ir.nodes import (
     Unary,
     UnaryOp,
 )
-from ..ir.types import IecType, NumType
+from ..ir.types import IEC_INT, IEC_TIME, IecType, NumType
 from .values import convert, imod, trunc_div, wrap
 
 
@@ -70,6 +70,12 @@ def _real(value: object) -> float:
     raise TypeError(f"expected a numeric value, got {value!r}")
 
 
+def _milliseconds(ns: int) -> int:
+    """Whole milliseconds, truncating toward zero; TIME is nanoseconds here."""
+    sign = -1 if ns < 0 else 1
+    return sign * (abs(ns) // 1_000_000)
+
+
 class Evaluator:
     """Evaluates one expression. Stateless apart from the tag image it reads."""
 
@@ -93,7 +99,15 @@ class Evaluator:
             case Binary(op=op, left=left, right=right, type=iec):
                 return self._binary(op, self.evaluate(left), self.evaluate(right), iec)
             case Call(func=func, args=args, type=iec):
-                return self._call(func, [self.evaluate(arg) for arg in args], iec)
+                values = [self.evaluate(arg) for arg in args]
+                if (
+                    func in _CONVERSIONS
+                    and args
+                    and args[0].type is IEC_TIME
+                    and iec is IEC_INT
+                ):
+                    return wrap(_milliseconds(as_int(values[0])), iec)
+                return self._call(func, values, iec)
         raise UnsupportedExpression(f"no rule for {type(expr).__name__}")
 
     def _unary(self, op: UnaryOp, value: object, iec: IecType) -> object:

@@ -59,6 +59,7 @@ from .ladder import (
     pid,
     res,
     rung,
+    square_root,
     sub,
     tof,
     ton,
@@ -72,7 +73,10 @@ FIRST_SCAN = "S:1/15"
 SUPPORTED_BLOCKS = frozenset(
     {"TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "SR", "RS", "PID"}
 )
-SUPPORTED_FUNCTIONS = frozenset({"ABS", "MIN", "MAX", "LIMIT", "SEL"})
+SUPPORTED_FUNCTIONS = frozenset(
+    {"ABS", "MIN", "MAX", "LIMIT", "SEL", "SQRT", "TO_INT"}
+)
+DIRECT_FUNCTIONS = frozenset({"ABS", "MIN", "MAX", "LIMIT", "SEL"})
 MAX_UNROLL = 256
 COMPARE = {
     BinaryOp.EQ: "EQU",
@@ -549,12 +553,23 @@ def _pid_literal(expression: Expr) -> int:
 
 
 def _validate_call(call: Call) -> list[Diagnostic]:
-    """The pack spells ABS/MIN/MAX/LIMIT/SEL for INT values only.
+    """The pack spells the INT functions, plus TO_INT(SQRT(x)) and TO_INT(ET).
 
     An unsupported function is `negotiate`'s error, with the pack's own reason,
     so it is not reported twice here.
     """
-    if call.func not in SUPPORTED_FUNCTIONS:
+    if call.func == "SQRT":
+        return [
+            _unsupported(
+                call,
+                "SQRT outside TO_INT",
+                call.span,
+                "write TO_INT(SQRT(x)) for the integer square root",
+            )
+        ]
+    if call.func == "TO_INT":
+        return _validate_to_int(call)
+    if call.func not in DIRECT_FUNCTIONS:
         return []
     values = call.args[1:] if call.func == "SEL" else call.args
     if all(argument.type is IEC_INT for argument in values):
@@ -565,6 +580,41 @@ def _validate_call(call: Call) -> list[Diagnostic]:
             f"a non-INT argument to {call.func}",
             call.span,
             "this pack spells ABS, MIN, MAX, LIMIT and SEL for INT values only",
+        )
+    ]
+
+
+def _validate_to_int(call: Call) -> list[Diagnostic]:
+    """TO_INT of INT is an identity; the two ladder conversions are SQR and ET."""
+    argument = call.args[0]
+    if isinstance(argument, Member) and argument.name == "ET":
+        return []
+    if isinstance(argument, Call) and argument.func == "SQRT":
+        operand = argument.args[0]
+        problems = _validate_expression(operand)
+        if (
+            isinstance(operand, Lit)
+            and isinstance(operand.value, int)
+            and not isinstance(operand.value, bool)
+            and operand.value < 0
+        ):
+            problems.append(
+                _unsupported(
+                    argument,
+                    "SQRT of a literal negative",
+                    argument.span,
+                    "a square root needs a non-negative value",
+                )
+            )
+        return problems
+    if argument.type is IEC_INT:
+        return _validate_expression(argument)
+    return [
+        _unsupported(
+            call,
+            "TO_INT of a non-INT value",
+            call.span,
+            "TO_INT takes an INT, a timer's ET (milliseconds), or SQRT(x)",
         )
     ]
 
@@ -733,7 +783,31 @@ class _Compiler:
                 temp = self.temp_int()
                 self.rungs.append(rung(negate(source, temp)))
                 return temp
-            case Call(func=func, args=args) if func in SUPPORTED_FUNCTIONS:
+            case Call(func="TO_INT", args=(Member(base=Ref(path=path), name="ET"),)):
+                source = f"{self.addresses[path]}.ACC"
+                temp = self.temp_int()
+                # .ACC is in 10 ms ticks; TO_INT(time) is whole milliseconds.
+                self.rungs.append(rung(mul(source, "10", temp)))
+                return temp
+            case Call(func="TO_INT", args=(Call(func="SQRT", args=(operand,)),)):
+                source = self.value(operand)
+                root = self.temp_int()
+                square = self.temp_int()
+                result = self.temp_int()
+                self.rungs.append(rung(square_root(source, root)))
+                self.rungs.append(rung(mul(root, root, square)))
+                # SQR rounds to nearest; the DSL truncates, so a rounded-up
+                # root loses one.
+                self.rungs.append(
+                    rung(f"GRT {square} {source}", sub(root, "1", result))
+                )
+                self.rungs.append(
+                    rung(f"LEQ {square} {source}", mov(root, result))
+                )
+                return result
+            case Call(func="TO_INT", args=(argument,)) if argument.type is IEC_INT:
+                return self.value(argument)
+            case Call(func=func, args=args) if func in DIRECT_FUNCTIONS:
                 temp = self.temp_int()
                 self.function(func, args, temp)
                 return temp
@@ -761,6 +835,8 @@ class _Compiler:
                 if path in self.pulses:
                     return self.pulses[path][1]
                 return f"{self.addresses[path]}/DN"
+            case Member(base=Ref(path=path), name="ET"):
+                return f"{self.addresses[path]}.ACC"
             case Member(base=Ref(path=path), name="Q1"):
                 return self.bistables[path]
             case Member(base=Ref(path=path), name="OUT"):
@@ -942,7 +1018,7 @@ class _Compiler:
                     self.rungs.append(
                         rung(*guard, MATH[value.op](left_value, right_value, destination))
                     )
-                elif isinstance(value, Call) and value.func in SUPPORTED_FUNCTIONS:
+                elif isinstance(value, Call) and value.func in DIRECT_FUNCTIONS:
                     self.function(value.func, value.args, destination, guard)
                 else:
                     self.rungs.append(rung(*guard, mov(self.value(value), destination)))

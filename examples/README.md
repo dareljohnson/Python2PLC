@@ -1,6 +1,6 @@
 # Industrial examples
 
-Six 1100 controller programs written in the Python2PLC dialect (plus the
+Seven 1100 controller programs written in the Python2PLC dialect (plus the
 ml1400-only PID example), each chosen for a different plant and each
 exercising its own mix of the supported instruction set. They are ordinary Python files: build one for a MicroLogix 1100 with
 
@@ -20,6 +20,7 @@ and paste `out/WaterTreatment.LAD.txt` into Starter Lite, or use the GUI's
 | `brewery.py` | Brewery | Four-step `if/elif` brew sequence (fill, heat, drain, count), fill/boil timers, tank-full branch, batch `CTU` |
 | `assembly_line.py` | Automotive line | Clamp seal-in branch, robot interlock, accept/reject edge counters, alarm branch, reject-count line stop `if/else` |
 | `bottling_line.py` | Bottling | Two-head alternation with `%` (DIV/MUL/SUB), signed `NEG` offset, manual/vision reject branch |
+| `flow_meter.py` | Flow meter | DP-to-flow with `TO_INT(SQRT(x))` (`SQR`), timer ET in milliseconds, high-flow branch alarm |
 | `water_treatment_pid.py` | Water treatment | `PID` wet-well level loop, VFD interlock, high/low level cutouts — **ml1400 only** |
 
 Every example uses only instructions the MicroLogix target claims: bit logic

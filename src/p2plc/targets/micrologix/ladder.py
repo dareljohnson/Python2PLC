@@ -88,6 +88,11 @@ def negate(source: str, destination: str) -> str:
     return f"NEG {source} {destination}"
 
 
+def square_root(source: str, destination: str) -> str:
+    """Integer square root of one word into a destination."""
+    return f"SQR {source} {destination}"
+
+
 def add(source_a: str, source_b: str, destination: str) -> str:
     """Add two words into a destination."""
     return f"ADD {source_a} {source_b} {destination}"
