@@ -127,16 +127,19 @@ uv run p2plc gui
 The window is a thin layer over the same compiler and targets the command line
 uses:
 
-- write or paste a program in the left pane, or use **Open…** / **Save program**
-  with a native file dialog and a persisted list of recent programs;
+- write or paste a program in Flet's `CodeEditor` — line numbers, Python
+  highlighting, folding, DSL word completion and gutter error markers — or use
+  **Open…** / **Save program** with a native file dialog and a persisted list of
+  recent programs;
 - choose **IEC 61131-3 (Structured Text)** or **Studio 5000 (.L5X)**;
 - press **Translate** to see the emitted file and every diagnostic the frontend
-  and the target produced; clicking a diagnostic selects its span in the editor;
+  and the target produced; clicking a diagnostic selects its span in the editor,
+  and the same diagnostics mark the gutter;
 - press **Write files** to write the artifact atomically into the directory in
   the window;
 - open **Simulate** to compile the same source into the built-in soft PLC, drive
-  its `INPUT` tags, step or run scans, and watch every tag — including timer and
-  counter members such as `parts.CV`.
+  its `INPUT` tags, read its `OUTPUT` tags, step or run scans, and watch every
+  tag — including timer and counter members such as `parts.CV`.
 
 It opens with the quick-start conveyor program, whose `R_TRIG` and `CTU` the L5X
 target now maps, so both targets produce output on the first press. Programs using
@@ -206,12 +209,12 @@ The build is deliberately narrow, and this list is what it does not do:
   constructs the dialect does not have yet; the coverage table in
   `docs/micrologix.md` is the boundary.
 - **The GUI is an editor and a snapshot.** `p2plc gui` opens and saves `.py`
-  programs, compiles, shows the artifact with clickable diagnostics, and runs the
-  soft-PLC scan in its Simulate tab, but it records no trace and its editor is a
-  plain `TextField` without line numbers or highlighting. On Windows the optional
-  Rockwell buttons can load and run the generated `.RSS` in Emulate 500, but they
-  do not read or write its I/O. `docs/gui.md` lists the next slices, including
-  the `flet-code-editor` upgrade.
+  programs, compiles, shows the artifact with clickable diagnostics and gutter
+  markers, and runs the soft-PLC scan in its Simulate tab, but it records no trace.
+  The editor highlights the DSL as Python because there is no IEC grammar for it,
+  and its issue markers are line-granular. On Windows the optional Rockwell
+  buttons can load and run the generated `.RSS` in Emulate 500, but they do not
+  read or write its I/O. `docs/gui.md` lists the next slices.
 
 ## Where to look next
 

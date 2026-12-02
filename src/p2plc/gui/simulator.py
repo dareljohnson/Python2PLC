@@ -26,6 +26,7 @@ class SimTag:
     type_name: str
     doc: str | None
     is_input: bool
+    is_output: bool
     is_bool: bool
 
 
@@ -36,6 +37,7 @@ class Simulation:
     project: Project
     runtime: ScanRuntime
     inputs: tuple[SimTag, ...]
+    outputs: tuple[SimTag, ...]
     watches: tuple[SimTag, ...]
 
     def drive(self, path: str, value: object) -> None:
@@ -56,12 +58,14 @@ class Simulation:
 
 
 def _sim_tag(path: str, tag: Tag) -> SimTag:
+    kind = tag.io.kind if tag.io is not None else None
     return SimTag(
         path=path,
         name=tag.name,
         type_name=tag.type.name,
         doc=tag.doc,
-        is_input=tag.io is not None and tag.io.kind in (IoKind.DI, IoKind.AI),
+        is_input=kind in (IoKind.DI, IoKind.AI),
+        is_output=kind in (IoKind.DO, IoKind.AO),
         is_bool=isinstance(tag.type, BoolType),
     )
 
@@ -84,6 +88,7 @@ def _tags_of(project: Project) -> tuple[SimTag, ...]:
                         type_name=iec.name,
                         doc=None,
                         is_input=False,
+                        is_output=False,
                         is_bool=isinstance(iec, BoolType),
                     )
                 )
@@ -109,6 +114,7 @@ def start(
             project=project,
             runtime=runtime,
             inputs=tuple(tag for tag in tags if tag.is_input),
+            outputs=tuple(tag for tag in tags if tag.is_output),
             watches=tags,
         )
     )

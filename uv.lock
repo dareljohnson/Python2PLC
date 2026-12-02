@@ -210,6 +210,18 @@ desktop = [
 ]
 
 [[package]]
+name = "flet-code-editor"
+version = "1.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "flet" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/35/72/15d37000a5605a0c49cddd73bfa4994389631158c3f8034a3d7111561174/flet_code_editor-1.0.1.tar.gz", hash = "sha256:66beb3de95e6251094d0118a2dd4f087de82ac44b67ba6e56f715440aa7033de", size = 14525, upload-time = "2026-09-22T20:25:22.399Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/66/054640934bd9bb913dc9d26fcb4f0bcfb5f775f7aa4937f3f861f78a43b6/flet_code_editor-1.0.1-py3-none-any.whl", hash = "sha256:d9fcc88dad51b72b6537e6e5107ee94fb33db5bc3f5d57605da8d34e5ca0e297", size = 16508, upload-time = "2026-09-22T20:25:21.395Z" },
+]
+
+[[package]]
 name = "flet-desktop"
 version = "1.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -678,6 +690,7 @@ dependencies = [
 [package.optional-dependencies]
 gui = [
     { name = "flet", extra = ["desktop"] },
+    { name = "flet-code-editor" },
 ]
 rockwell = [
     { name = "pywinauto" },
@@ -697,6 +710,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "flet", extras = ["desktop"], marker = "extra == 'gui'", specifier = ">=1.0" },
+    { name = "flet-code-editor", marker = "extra == 'gui'", specifier = "==1.0.1" },
     { name = "pywinauto", marker = "extra == 'rockwell'", specifier = ">=0.6.9" },
     { name = "rich", specifier = ">=13.9" },
     { name = "typer", specifier = ">=0.15" },

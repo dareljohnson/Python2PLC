@@ -16,8 +16,13 @@ dependencies = [
 [project.optional-dependencies]
 # `flet` alone is the core package; the desktop client lives in the `desktop`
 # extra. Without it, `p2plc gui` fails before a window exists. (Flet 1.0 split
-# the client into `flet-desktop`, `flet-web` and `flet-cli`.)
-gui = ["flet[desktop]>=1.0"]
+# the client into `flet-desktop`, `flet-web` and `flet-cli`.) The editor is
+# Flet's own `flet-code-editor`, which pins flet==1.0.1 and whose Flutter widget
+# is already compiled into that desktop client.
+gui = [
+    "flet-code-editor==1.0.1",
+    "flet[desktop]>=1.0",
+]
 # The optional Starter Lite / Emulate 500 buttons drive the installed Windows
 # programs with pywinauto. It is imported only when one of those buttons is used.
 rockwell = ["pywinauto>=0.6.9"]
