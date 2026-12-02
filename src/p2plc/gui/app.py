@@ -47,8 +47,15 @@ from .controller import (
     translate,
     write_program,
 )
-from .simulator import Simulation
-from .simulator import start as start_simulation
+from .simulator import (
+    TRACE_DISPLAY,
+    Simulation,
+    format_value,
+    trace_text,
+)
+from .simulator import (
+    start as start_simulation,
+)
 
 MONO = ft.TextStyle(font_family="Consolas", size=12)
 
@@ -90,15 +97,6 @@ _ISSUE_TYPES = {
     Severity.WARNING: fce.IssueType.WARNING,
     Severity.INFO: fce.IssueType.INFO,
 }
-
-
-def format_value(value: object) -> str:
-    """A tag value the way the watch table shows it."""
-    if isinstance(value, bool):
-        return "True" if value else "False"
-    if isinstance(value, float):
-        return f"{value:g}"
-    return str(value)
 
 
 def main(page: ft.Page) -> None:
@@ -183,6 +181,18 @@ def main(page: ft.Page) -> None:
     sim_step_button = ft.OutlinedButton(content=ft.Text("Step"), disabled=True)
     sim_run_button = ft.OutlinedButton(content=ft.Text("Run"), disabled=True)
     sim_reset_button = ft.OutlinedButton(content=ft.Text("Reset"), disabled=True)
+    trace_check = ft.Checkbox(label="Record trace", value=True)
+    trace_status = ft.Text(
+        "Records inputs and outputs.", color=ft.Colors.GREY_600, size=12
+    )
+    clear_trace_button = ft.TextButton(content=ft.Text("Clear trace"))
+    trace_view = ft.TextField(
+        multiline=True,
+        read_only=True,
+        text_style=MONO,
+        min_lines=6,
+        expand=2,
+    )
     sim_status = ft.Text(
         "Start the simulation to compile the Program source, then drive its inputs.",
         selectable=True,
@@ -501,6 +511,9 @@ def main(page: ft.Page) -> None:
                 value.value = ""
             for value in output_values.values():
                 value.value = ""
+            trace_view.value = ""
+            trace_status.value = "Records inputs and outputs."
+            trace_status.color = ft.Colors.GREY_600
         else:
             snapshot = sim.snapshot()
             for tag in sim.watches:
@@ -511,6 +524,30 @@ def main(page: ft.Page) -> None:
                 cell.value = format_value(raw)
                 if tag.is_bool:
                     cell.color = ft.Colors.GREEN_400 if raw else ft.Colors.GREY_500
+            trace = sim.trace
+            trace_view.value = trace_text(
+                trace,
+                labels=sim.trace_labels,
+                limit=TRACE_DISPLAY,
+                newest_first=True,
+            )
+            if sim.trace_full:
+                trace_status.value = (
+                    f"Trace full at {sim.trace_limit} frames; Clear to record again."
+                )
+                trace_status.color = ft.Colors.ORANGE_400
+            elif trace:
+                hidden = (
+                    f", showing last {TRACE_DISPLAY}"
+                    if len(trace) > TRACE_DISPLAY
+                    else ""
+                )
+                state = "" if sim.recording else ", recording off"
+                trace_status.value = f"{len(trace)} frames{hidden}{state}."
+                trace_status.color = ft.Colors.GREY_600
+            else:
+                trace_status.value = "0 frames." if sim.recording else "Recording off."
+                trace_status.color = ft.Colors.GREY_600
         page.update()
 
     def drive_bool(path: str, value: bool) -> None:
@@ -585,6 +622,20 @@ def main(page: ft.Page) -> None:
         sim_set_status(
             f"Fault {fault.code}: {fault.message}{where}", ft.Colors.RED_400
         )
+
+    def on_trace_toggle(_: object) -> None:
+        sim = simulation["value"]
+        if sim is None:
+            return
+        sim.set_trace(bool(trace_check.value))
+        refresh_sim()
+
+    def on_clear_trace(_: object) -> None:
+        sim = simulation["value"]
+        if sim is None:
+            return
+        sim.clear_trace()
+        refresh_sim()
 
     def on_sim_step(_: object) -> None:
         sim = simulation["value"]
@@ -682,6 +733,7 @@ def main(page: ft.Page) -> None:
             editor.value or "",
             project_name=project.value or "Program",
             scan_ms=scan_ms,
+            trace=bool(trace_check.value),
         )
         if isinstance(result, Err):
             simulation["value"] = None
@@ -690,6 +742,7 @@ def main(page: ft.Page) -> None:
             output_values.clear()
             watch_values.clear()
             sim_watch.rows.clear()
+            refresh_sim()
             sim_step_button.disabled = True
             sim_run_button.disabled = True
             sim_reset_button.disabled = True
@@ -877,6 +930,8 @@ def main(page: ft.Page) -> None:
     sim_step_button.on_click = on_sim_step
     sim_run_button.on_click = on_sim_run
     sim_reset_button.on_click = on_sim_reset
+    trace_check.on_change = on_trace_toggle
+    clear_trace_button.on_click = on_clear_trace
     page.on_disconnect = lambda _: running.clear()
 
     translate_view = ft.Column(
@@ -999,10 +1054,21 @@ def main(page: ft.Page) -> None:
                         expand=2,
                     ),
                 ],
-                expand=True,
+                expand=3,
                 spacing=24,
                 vertical_alignment=ft.CrossAxisAlignment.START,
             ),
+            ft.Row(
+                [
+                    ft.Text("Trace", weight=ft.FontWeight.BOLD),
+                    trace_check,
+                    trace_status,
+                    clear_trace_button,
+                ],
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            trace_view,
         ],
         expand=True,
         spacing=14,
