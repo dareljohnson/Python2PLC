@@ -143,6 +143,11 @@ def tof(timer: str, time_base: str, preset: int, accum: int = 0) -> str:
     return f"TOF {timer} {time_base} {preset} {accum}"
 
 
+def rto(timer: str, time_base: str, preset: int, accum: int = 0) -> str:
+    """Retentive timer on-delay, same operand order as TON; RES clears it."""
+    return f"RTO {timer} {time_base} {preset} {accum}"
+
+
 def io_address(kind: IoKind, channel: int) -> str:
     """An embedded I/O point for the 1100/1400.
 

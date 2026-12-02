@@ -74,6 +74,31 @@ def test_ton_restarts_from_zero_after_a_reset() -> None:
     assert results[-1]["Q"] is False
 
 
+# ── RTO ──
+
+
+def test_rto_retains_elapsed_time_between_runs() -> None:
+    running = {"IN": True, "R": False, "PT": 5 * S}
+    stopped = {"IN": False, "R": False, "PT": 5 * S}
+    results = drive("RTO", [running] * 3 + [stopped] * 2 + [running] * 2)
+    assert results[2]["ET"] == 3 * S
+    assert results[3]["ET"] == 3 * S
+    assert results[4]["ET"] == 3 * S
+    assert results[6]["ET"] == 5 * S
+    assert results[6]["Q"] is True
+    done = drive("RTO", [running] * 5 + [stopped])
+    assert done[-1]["ET"] == 5 * S
+    assert done[-1]["Q"] is True
+
+
+def test_rto_reset_clears_the_accumulator() -> None:
+    running = {"IN": True, "R": False, "PT": 5 * S}
+    reset = {"IN": True, "R": True, "PT": 5 * S}
+    results = drive("RTO", [running] * 3 + [reset])
+    assert results[-1]["ET"] == 0
+    assert results[-1]["Q"] is False
+
+
 # ── TOF ──
 
 

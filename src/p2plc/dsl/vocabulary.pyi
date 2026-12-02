@@ -43,6 +43,13 @@ class TP(_Block):
     Q: BOOL
     ET: TIME
 
+class RTO(_Block):
+    IN: BOOL
+    R: BOOL
+    PT: TIME
+    Q: BOOL
+    ET: TIME
+
 class CTU(_Block):
     CU: BOOL
     R: BOOL

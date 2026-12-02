@@ -16,6 +16,7 @@ deterministic and a test can walk a 5 s timer to its preset in five 1 s steps.
 | `TON` | `IN`, `PT` | `Q`, `ET` | `ET` accumulates while `IN`; `Q` when `ET >= PT`; `IN` false clears both |
 | `TOF` | `IN`, `PT` | `Q`, `ET` | `Q` true while `IN`; after `IN` drops, `Q` holds for `PT` |
 | `TP` | `IN`, `PT` | `Q`, `ET` | one `PT`-long pulse per rising edge; a held input is one pulse |
+| `RTO` | `IN`, `R`, `PT` | `Q`, `ET` | retentive on-delay: `R` clears, `IN` accumulates, a false `IN` holds the count |
 | `CTU` | `CU`, `R`, `PV` | `Q`, `CV` | `CU` rising edges increment `CV`; `R` clears; `Q` when `CV >= PV` |
 | `CTD` | `CD`, `LD`, `PV` | `Q`, `CV` | `LD` loads `PV`; `CD` rising edges decrement; `Q` when `CV <= 0` |
 | `CTUD` | `CU`, `CD`, `R`, `LD`, `PV` | `QU`, `QD`, `CV` | both directions; `R` clears; `LD` loads; `QU` at `PV`, `QD` at 0 |
@@ -48,7 +49,9 @@ edges cancel. The ladder generator samples both `ONS` pulses every scan for the
 same reason.
 
 **Timer reset.** `TON` clears `ET` to 0 when `IN` goes false, rather than holding
-the elapsed time. This is IEC 61131-3; some vendor timers hold it.
+the elapsed time. This is IEC 61131-3; some vendor timers hold it. `RTO` is
+that vendor form: it holds `ET` while `IN` is false, and only `R` clears it
+and `Q`.
 
 **Time to integer.** `TO_INT` of a `TIME` is whole milliseconds, truncating
 toward zero. The MicroLogix target scales a timer's 10 ms `.ACC` ticks by 10

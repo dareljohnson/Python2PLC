@@ -30,6 +30,7 @@ FB_PARAMS: dict[str, tuple[str, ...]] = {
     "TON": ("IN", "PT", "Q", "ET"),
     "TOF": ("IN", "PT", "Q", "ET"),
     "TP": ("IN", "PT", "Q", "ET"),
+    "RTO": ("IN", "R", "PT", "Q", "ET"),
     "CTU": ("CU", "R", "PV", "Q", "CV"),
     "CTD": ("CD", "LD", "PV", "Q", "CV"),
     "CTUD": ("CU", "CD", "R", "LD", "PV", "QU", "QD", "CV"),
@@ -46,6 +47,7 @@ FB_PARAM_TYPES: dict[str, dict[str, IecType]] = {
     "TON": {"IN": IEC_BOOL, "PT": IEC_TIME},
     "TOF": {"IN": IEC_BOOL, "PT": IEC_TIME},
     "TP": {"IN": IEC_BOOL, "PT": IEC_TIME},
+    "RTO": {"IN": IEC_BOOL, "R": IEC_BOOL, "PT": IEC_TIME},
     "CTU": {"CU": IEC_BOOL, "R": IEC_BOOL, "PV": IEC_INT},
     "CTD": {"CD": IEC_BOOL, "LD": IEC_BOOL, "PV": IEC_INT},
     "CTUD": {
@@ -76,6 +78,7 @@ FB_MEMBERS: dict[str, dict[str, IecType]] = {
     "TON": {"Q": IEC_BOOL, "ET": IEC_TIME},
     "TOF": {"Q": IEC_BOOL, "ET": IEC_TIME},
     "TP": {"Q": IEC_BOOL, "ET": IEC_TIME},
+    "RTO": {"Q": IEC_BOOL, "ET": IEC_TIME},
     "CTU": {"Q": IEC_BOOL, "CV": IEC_INT},
     "CTD": {"Q": IEC_BOOL, "CV": IEC_INT},
     "CTUD": {"QU": IEC_BOOL, "QD": IEC_BOOL, "CV": IEC_INT},

@@ -63,7 +63,7 @@ IEC_RESERVED: frozenset[str] = frozenset(
         "END_WHILE", "REPEAT", "UNTIL", "END_REPEAT", "EXIT", "RETURN", "TRUE", "FALSE",
         "AND", "OR", "XOR", "NOT", "MOD", "ARRAY", "OF", "BOOL", "SINT", "INT", "DINT",
         "LINT", "USINT", "UINT", "UDINT", "ULINT", "REAL", "LREAL", "TIME", "STRING",
-        "BYTE", "WORD", "DWORD", "LWORD", "TON", "TOF", "TP", "CTU", "CTD", "CTUD",
+        "BYTE", "WORD", "DWORD", "LWORD", "TON", "TOF", "TP", "RTO", "CTU", "CTD", "CTUD",
         "R_TRIG", "F_TRIG", "SR", "RS", "PID",
     ]
 )
@@ -76,6 +76,7 @@ FB_DECLARATION: dict[str, tuple[str, str]] = {
     "TON": ("TIMER", "time"),
     "TOF": ("TIMER", "time"),
     "TP": ("TIMER", "time"),
+    "RTO": ("TIMER", "time"),
     "CTU": ("COUNTER", "int"),
     "CTD": ("COUNTER", "int"),
     "CTUD": ("COUNTER", "int"),

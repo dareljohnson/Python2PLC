@@ -114,6 +114,20 @@ def _ton(state: FbState, inputs: Mapping[str, object], dt_ns: int) -> dict[str, 
     return {"Q": state.latched, "ET": state.elapsed_ns}
 
 
+def _rto(state: FbState, inputs: Mapping[str, object], dt_ns: int) -> dict[str, object]:
+    """Retentive on-delay: R clears, IN accumulates, a false IN holds the count."""
+    in_ = _bool(inputs["IN"])
+    reset = _bool(inputs["R"])
+    preset = _time(inputs["PT"])
+    if reset:
+        state.elapsed_ns = 0
+        state.latched = False
+    elif in_:
+        state.elapsed_ns = min(state.elapsed_ns + dt_ns, preset)
+        state.latched = state.elapsed_ns >= preset
+    return {"Q": state.latched, "ET": state.elapsed_ns}
+
+
 def _tof(state: FbState, inputs: Mapping[str, object], dt_ns: int) -> dict[str, object]:
     """Delay off: Q follows IN, and holds true for PT after IN drops."""
     in_ = _bool(inputs["IN"])
@@ -272,6 +286,7 @@ IMPLEMENTATIONS: dict[
     "TON": _ton,
     "TOF": _tof,
     "TP": _tp,
+    "RTO": _rto,
     "CTU": _ctu,
     "CTD": _ctd,
     "CTUD": _ctud,

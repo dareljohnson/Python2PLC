@@ -140,6 +140,7 @@ def test_every_fb_pins_its_parameter_list_in_iec_order() -> None:
         "TON": ("IN", "PT", "Q", "ET"),
         "TOF": ("IN", "PT", "Q", "ET"),
         "TP": ("IN", "PT", "Q", "ET"),
+        "RTO": ("IN", "R", "PT", "Q", "ET"),
         "CTU": ("CU", "R", "PV", "Q", "CV"),
         "CTD": ("CD", "LD", "PV", "Q", "CV"),
         "CTUD": ("CU", "CD", "R", "LD", "PV", "QU", "QD", "CV"),
@@ -158,6 +159,7 @@ def test_every_fb_input_pins_its_iec_type() -> None:
         "TON": {"IN": "BOOL", "PT": "TIME"},
         "TOF": {"IN": "BOOL", "PT": "TIME"},
         "TP": {"IN": "BOOL", "PT": "TIME"},
+        "RTO": {"IN": "BOOL", "R": "BOOL", "PT": "TIME"},
         "CTU": {"CU": "BOOL", "R": "BOOL", "PV": "INT"},
         "CTD": {"CD": "BOOL", "LD": "BOOL", "PV": "INT"},
         "CTUD": {
@@ -191,6 +193,7 @@ def test_every_fb_member_pins_its_iec_type() -> None:
         "TON": {"Q": "BOOL", "ET": "TIME"},
         "TOF": {"Q": "BOOL", "ET": "TIME"},
         "TP": {"Q": "BOOL", "ET": "TIME"},
+        "RTO": {"Q": "BOOL", "ET": "TIME"},
         "CTU": {"Q": "BOOL", "CV": "INT"},
         "CTD": {"Q": "BOOL", "CV": "INT"},
         "CTUD": {"QU": "BOOL", "QD": "BOOL", "CV": "INT"},
