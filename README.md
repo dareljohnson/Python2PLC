@@ -127,12 +127,13 @@ uv run p2plc gui
 The window is a thin layer over the same compiler and targets the command line
 uses:
 
-- write or paste a program in the left pane;
+- write or paste a program in the left pane, or use **Open…** / **Save program**
+  with a native file dialog and a persisted list of recent programs;
 - choose **IEC 61131-3 (Structured Text)** or **Studio 5000 (.L5X)**;
 - press **Translate** to see the emitted file and every diagnostic the frontend
-  and the target produced;
-- press **Save** to write the artifact atomically into the directory in the
-  window;
+  and the target produced; clicking a diagnostic selects its span in the editor;
+- press **Write files** to write the artifact atomically into the directory in
+  the window;
 - open **Simulate** to compile the same source into the built-in soft PLC, drive
   its `INPUT` tags, step or run scans, and watch every tag — including timer and
   counter members such as `parts.CV`.
@@ -204,12 +205,13 @@ The build is deliberately narrow, and this list is what it does not do:
   refuses it. File/sequencer, string and `MSG` instructions need DSL
   constructs the dialect does not have yet; the coverage table in
   `docs/micrologix.md` is the boundary.
-- **The GUI is still an editor plus a snapshot.** `p2plc gui` compiles, shows the
-  artifact with its diagnostics, and runs the soft-PLC scan in its Simulate tab,
-  but it does not open or save `.py` files, jump to a diagnostic's line, or
-  record a trace. On Windows the optional Rockwell buttons can load and run the
-  generated `.RSS` in Emulate 500, but they do not read or write its I/O.
-  `docs/gui.md` lists the next slices, including the `flet-code-editor` upgrade.
+- **The GUI is an editor and a snapshot.** `p2plc gui` opens and saves `.py`
+  programs, compiles, shows the artifact with clickable diagnostics, and runs the
+  soft-PLC scan in its Simulate tab, but it records no trace and its editor is a
+  plain `TextField` without line numbers or highlighting. On Windows the optional
+  Rockwell buttons can load and run the generated `.RSS` in Emulate 500, but they
+  do not read or write its I/O. `docs/gui.md` lists the next slices, including
+  the `flet-code-editor` upgrade.
 
 ## Where to look next
 

@@ -9,6 +9,13 @@ cycle 6; the window is deliberately thin over the pieces that already exist.
 
 - **Write or paste** a program in a multiline editor. It opens with the README's
   conveyor program, which exercises `R_TRIG` and `CTU`.
+- **Open…**, **Save program** and **Save as…** use the native file dialog with a
+  `.py` filter. A program is read as UTF-8 and written atomically with LF line
+  endings; a name without `.py` gets the suffix. The title bar shows the file
+  name and a `*` while the editor differs from what was last saved. Opening a
+  file over unsaved changes asks first.
+- **Recent programs** is the last five opened or saved paths; the list survives
+  a restart in Flet's shared preferences. Choosing one opens it.
 - **Choose a target**: IEC 61131-3 Structured Text, Studio 5000 `.L5X`, or the
   MicroLogix 1100/1400 rung listing for RSLogix Micro.
 - **Translate** runs `compile_source`, then `emit_project` for IEC or
@@ -16,9 +23,11 @@ cycle 6; the window is deliberately thin over the pieces that already exist.
   save would write.
 - **Diagnostics** lists every error and warning from the frontend and the
   target, with the source span and the help line. A refusal is a diagnostic, never
-  a traceback.
-- **Save** writes the artifact into the directory shown in the window, through
-  the same atomic `write_artifact` the command line uses.
+  a traceback. Clicking a diagnostic selects its span in the editor and focuses
+  it; the span positions are converted to the UTF-16 offsets Flet's
+  `TextSelection` counts.
+- **Write files** writes the artifact into the directory shown in the window,
+  through the same atomic `write_artifact` the command line uses.
 - **Controller name** and **processor type** are optional inputs; the processor
   is used only by the L5X target, and leaving it blank omits `ProcessorType`
   rather than inventing hardware.
@@ -106,18 +115,14 @@ Ordered by value, and each is a separate decision rather than a promise:
    recommends `flet-code-editor`'s `CodeEditor`, which adds a line-number gutter,
    Python highlighting and an `Issue` model that maps onto this project's
    diagnostic codes. The first slice uses `ft.TextField` so it needs no package
-   beyond Flet itself. The editor is a drop-in replacement behind `app.py`.
-2. **Click a diagnostic to jump to its line.** The diagnostics already carry
-   `SourceSpan` (line and column); this is the interaction the editor's gutter is
-   for.
-3. **Open and save `.py` programs**, with a recent-files list. The window currently
-   takes text, not a path.
-4. **A trace, not just a snapshot.** The Simulate tab shows the current image;
+   beyond Flet itself. The editor is a drop-in replacement behind `app.py`; the
+   diagnostic selection logic already exists in `selection_for_span`.
+2. **A trace, not just a snapshot.** The Simulate tab shows the current image;
    `TraceRecorder` could record a run and draw it beside the table.
-5. **The target's capability report in the window.** `p2plc targets` already lists
+3. **The target's capability report in the window.** `p2plc targets` already lists
    what each pack refuses; showing it beside the target selector would explain a
    refusal before the user writes the construct.
-6. **Packaging.** The spike (`docs/spikes/2026-09-22-flet-packaging.md`) found
+4. **Packaging.** The spike (`docs/spikes/2026-09-22-flet-packaging.md`) found
    `flet pack -D` works and starts faster than one-file. Packaging follows the
    GUI being useful from source.
 
@@ -132,3 +137,6 @@ Ordered by value, and each is a separate decision rather than a promise:
   path between the window and Emulate 500.
 - It does not replace RSLogix Micro or RSLogix Emulate: the buttons drive the
   installed programs' own windows, and those programs must already be installed.
+- It is not a full code editor: one program is open at a time in a plain
+  `TextField`, without a line-number gutter or syntax highlighting. The next
+  slice in the list above is the `flet-code-editor` upgrade.
