@@ -955,17 +955,91 @@ def test_a_standard_function_on_non_int_values_is_refused() -> None:
     assert any("non-INT argument to MIN" in d.message for d in result.diagnostics.errors)
 
 
-def test_reading_et_is_refused_by_member_name() -> None:
+def test_timer_elapsed_is_read_as_milliseconds_through_to_int() -> None:
     source = TIMERS.replace(
+        "from p2plc import BOOL, TIME, TON, TOF, TIMER, INPUT, INTERNAL, "
+        "plc_program, routine, ST",
+        "from p2plc import BOOL, TIME, TON, TOF, TIMER, INPUT, INTERNAL, TO_INT, "
+        "plc_program, routine, ST",
+    ).replace(
         "self.delayed = self.on_delay.Q",
-        "self.elapsed = self.on_delay.ET",
+        "self.elapsed = TO_INT(self.on_delay.ET)",
     ).replace(
         "    delayed: BOOL = INTERNAL(initial=False)",
-        "    delayed: BOOL = INTERNAL(initial=False)\n    elapsed: TIME = INTERNAL(initial=0)",
+        "    delayed: BOOL = INTERNAL(initial=False)\n    elapsed: INT = INTERNAL(initial=0)",
     )
     result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR MUL T4:0.ACC 10 N7:1 EOR" in text
+    assert "SOR MOV N7:1 N7:0 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 2\nT4 2" in text
+
+
+def test_sqrt_of_an_int_is_sqr_through_to_int() -> None:
+    source = '''
+from p2plc import INT, INTERNAL, SQRT, TO_INT, plc_program, routine, ST
+
+
+@plc_program(name="Root")
+class Root:
+    value: INT = INTERNAL(initial=100)
+    root: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.root = TO_INT(SQRT(self.value))
+'''
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR SQR N7:0 N7:2 EOR" in text
+    assert "SOR MUL N7:2 N7:2 N7:3 EOR" in text
+    assert "SOR GRT N7:3 N7:0 SUB N7:2 1 N7:4 EOR" in text
+    assert "SOR LEQ N7:3 N7:0 MOV N7:2 N7:4 EOR" in text
+    assert "SOR MOV N7:4 N7:1 EOR" in text
+    assert "Data files (minimum element counts):\nN7 5" in text
+
+
+def test_to_int_and_sqrt_reject_the_shapes_ladder_cannot_take() -> None:
+    bool_source = '''
+from p2plc import BOOL, INT, INTERNAL, TO_INT, plc_program, routine, ST
+
+
+@plc_program(name="Cast")
+class Cast:
+    flag: BOOL = INTERNAL(initial=False)
+    value: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.value = TO_INT(self.flag)
+'''
+    result = build(bool_source)
     assert isinstance(result, Err)
-    assert any("TON.ET" in d.message for d in result.diagnostics.errors)
+    assert any(
+        "TO_INT of a non-INT value" in d.message for d in result.diagnostics.errors
+    )
+
+    root_source = '''
+from p2plc import INT, INTERNAL, SQRT, TO_INT, plc_program, routine, ST
+
+
+@plc_program(name="Root")
+class Root:
+    value: INT = INTERNAL(initial=0)
+    root: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.root = TO_INT(SQRT(-9))
+'''
+    result = build(root_source)
+    assert isinstance(result, Err)
+    assert any(
+        "SQRT of a literal negative" in d.message
+        for d in result.diagnostics.errors
+    )
 
 
 @pytest.mark.parametrize(

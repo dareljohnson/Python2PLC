@@ -153,7 +153,7 @@ instruction and refuses it.
 
 | Function | Arguments | Result |
 |---|---|---|
-| `TO_SINT` `TO_INT` `TO_DINT` `TO_LINT` | 1 | An integer conversion, truncating toward zero |
+| `TO_SINT` `TO_INT` `TO_DINT` `TO_LINT` | 1 | An integer conversion, truncating toward zero; `TO_INT` of a `TIME` is whole milliseconds, and `TO_INT(SQRT(x))` is the integer square root |
 | `TO_REAL` `TO_LREAL` | 1 | A real conversion, exact |
 | `ABS` `SQRT` | 1 | Magnitude, square root |
 | `MIN` `MAX` | 2 | The smaller, the larger |

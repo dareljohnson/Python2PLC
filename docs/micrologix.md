@@ -203,6 +203,13 @@ RSLogix 500 address/symbol CSV section. The first slice covers
   instruction, `MIN`/`MAX` are a comparison and a move, `SEL` is two
   conditioned moves, and `LIMIT` composes `MIN` then `MAX` through one `N7`
   temporary. A call whose values are not `INT` is refused by name,
+- `TO_INT(SQRT(x))` emits `SQR` plus a square/compare correction: SQR rounds
+  to nearest while IEC truncates, so a rounded-up root loses one. A literal
+  negative source is refused; at runtime the simulator faults `E-RUN-002`
+  while SQR takes the absolute value, a recorded divergence.
+  `TO_INT(timer.ET)` emits `MUL <timer>.ACC 10` — whole milliseconds, because
+  `.ACC` counts 10 ms ticks. A bare `SQRT` and `TO_INT` of any other non-`INT`
+  value are refused,
 - `CTUD` is a software counter: `CV` is an `N7` word, the `CU`/`CD` edge pulses
   and the `QU`/`QD` outputs are `B3` bits. `R` wins over `LD`; the count
   saturates at the `INT` bounds; `QU` is `CV >= PV` and `QD` is `CV <= 0`, both
@@ -230,8 +237,7 @@ It refuses a block call inside a branch or loop or after a return, a for loop
 with a non-literal bound or more than 256 iterations, a division or modulo by a
 literal zero, analog I/O points, TIME tags and assignments, an explicit `PT=`
 on a timer or `PV=` on `CTU`/`CTD` (their presets come from the declaration),
-timer `.ET` member reads, and the remaining standard functions (`SQRT`, which
-returns `REAL`, and the conversions), by name. The corpus cases
+a bare `SQRT`, and the other conversions, by name. The corpus cases
 `timers`, `conveyor`, `edges` and `counters` produce listings;
 `control_flow`, `fault_divide` and `functions` refuse.
 
@@ -244,8 +250,9 @@ actually present, Starter Lite verified `timers`, `conveyor` (including its
 `BST/NXB/BND` branch), `math`, nested arithmetic, `TP`,
 `F_TRIG`/`CTD`/`SR`/`RS`, `CTUD`, the standard functions, `if`/`elif`/`else`,
 the unrolled `for` + `return`, the 17-BOOL data-file case and the
-documentation database case. The six 1100 programs in `examples/` were verified
-the same way, including the bottling line's software `%` and `NEG` rungs. The empty runs had hidden two real defects that are now fixed:
+documentation database case. The seven 1100 programs in `examples/` were
+verified the same way, including the bottling line's software `%` and `NEG`
+rungs, and the flow meter's `SQR` and ET-to-milliseconds conversion. The empty runs had hidden two real defects that are now fixed:
 CTUD's output-less `ONS` rungs, and the Save As dialog's wrong file-name field.
 The PID listing is not in that list: it is an ml1400 feature, Starter Lite is
 the 1100 edition, and the 1100 project rejects the instruction. Its text is
@@ -268,7 +275,8 @@ this table is the honest boundary.
 | Timer | `TON`, `TOF` | emitted; `TP` is software; `TONR`/`TOFR` need a DSL block |
 | Counter | `CTU`, `CTD`, `RES` | emitted; `CTUD` is software |
 | Compare | `EQU`, `NEQ`, `LES`, `LEQ`, `GRT`, `GEQ` | emitted; `LIM` is covered by `LIMIT` |
-| Math | `ADD`, `SUB`, `MUL`, `DIV`, `ABS`, `NEG` | emitted; `%` is software (DIV/MUL/SUB); `SQR` awaits `REAL` |
+| Math | `ADD`, `SUB`, `MUL`, `DIV`, `ABS`, `NEG`, `SQR` | emitted; `%` is software (DIV/MUL/SUB); `SQR` only through `TO_INT(SQRT(x))` |
+| Convert | `TO_INT` | identity for `INT`, milliseconds for `TIME`, `SQR` for `SQRT`; the other conversions are refused |
 | Move | `MOV` | emitted; `MVM`, `COP`, `FLL` have no DSL operation |
 | Program | `JSR`, `JMP`, `LBL`, `FOR`, `NEXT` | `if`/`for`/`return` compile structurally; subroutine files are future work |
 | PID | `PID` | 1400 only; the 1100 has no PID instruction |
@@ -277,9 +285,9 @@ this table is the honest boundary.
 | Comms | `MSG` | no DSL construct |
 | Real | `F8` arithmetic | refused: the pack has no `REAL` type |
 
-The six 1100 programs in `examples/` show the discrete-control half of this
-table in use: branches, timers, counters, comparisons, `%`, `NEG` and the
-integer standard functions.
+The seven 1100 programs in `examples/` show the discrete-control half of this
+table in use: branches, timers, counters, comparisons, `%`, `NEG`, `SQR`,
+timer elapsed milliseconds and the integer standard functions.
 
 ### PID (1400 only)
 
@@ -330,9 +338,10 @@ A new ML1100 project has files 0–8 in use (O, I, S, B3, T4, C5, R6, N7, F8), s
 B3 and N7 grow to 256 elements before another B or N file is needed. A further
 file takes the next free number from 9 upward (`B9`, `N9`, …). The artifact lists
 the minimum element count per used file, including the temporary `N7` words for
-nested arithmetic, function composition and the two intermediate words of each
-`%`, the `N7` count word of each `CTUD`, and the `B3` bits for branch
-selection, `SEL` selectors, conditional BOOL values and return masks. The GUI's Starter Lite export creates missing
+nested arithmetic, function composition, the two intermediate words of each
+`%` and the `SQR`/elapsed-time conversions, the `N7` count word of each
+`CTUD`, and the `B3` bits for branch selection, `SEL` selectors, conditional
+BOOL values and return masks. The GUI's Starter Lite export creates missing
 files and grows existing ones before entering any rung.
 
 ## Milestones
