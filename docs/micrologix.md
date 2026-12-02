@@ -195,10 +195,13 @@ RSLogix 500 address/symbol CSV section. The first slice covers
   `DIV`/`MUL`/`SUB` sequence because the instruction set has no MOD, unary
   minus is the `NEG` instruction, and nested/modulo values are computed in
   temporary `N7` words, which the data-file plan includes,
-- `TON`, `TOF`, `TP`, `CTU`, `CTD`, `CTUD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
+- `TON`, `TOF`, `TP`, `RTO`, `CTU`, `CTD`, `CTUD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
 - `CTD` loads its preset with `MOV <preset> C5:n.ACC` on `LD`; `SR`/`RS` become
   `OTL`/`OTU` with the IEC set/reset priority encoded in the rung order,
 - `TP` is a rising-edge `ONS`/`OTL` latch around a `TON`; its `Q` is the latch,
+- `RTO` is Rockwell's retentive on-delay: `IN` accumulates `ET`, a false `IN`
+  holds it, and `R` emits `RES <timer>`; `Q` is `.DN`, and `TO_INT(ET)` reads
+  milliseconds,
 - `ABS`, `MIN`, `MAX`, `LIMIT` and `SEL` for `INT` values: `ABS` is the SLC
   instruction, `MIN`/`MAX` are a comparison and a move, `SEL` is two
   conditioned moves, and `LIMIT` composes `MIN` then `MAX` through one `N7`
@@ -250,9 +253,10 @@ actually present, Starter Lite verified `timers`, `conveyor` (including its
 `BST/NXB/BND` branch), `math`, nested arithmetic, `TP`,
 `F_TRIG`/`CTD`/`SR`/`RS`, `CTUD`, the standard functions, `if`/`elif`/`else`,
 the unrolled `for` + `return`, the 17-BOOL data-file case and the
-documentation database case. The seven 1100 programs in `examples/` were
+documentation database case. The eight 1100 programs in `examples/` were
 verified the same way, including the bottling line's software `%` and `NEG`
-rungs, and the flow meter's `SQR` and ET-to-milliseconds conversion. The empty runs had hidden two real defects that are now fixed:
+rungs, the flow meter's `SQR` and ET-to-milliseconds conversion, and the
+compressor's `RTO`/`RES` pair. The empty runs had hidden two real defects that are now fixed:
 CTUD's output-less `ONS` rungs, and the Save As dialog's wrong file-name field.
 The PID listing is not in that list: it is an ml1400 feature, Starter Lite is
 the 1100 edition, and the 1100 project rejects the instruction. Its text is
@@ -272,7 +276,7 @@ this table is the honest boundary.
 |---|---|---|
 | Bit | `XIC`, `XIO`, `OTE`, `OTL`, `OTU`, `ONS` | emitted |
 | Branch | `BST`, `NXB`, `BND` | emitted for `\|`, `~(a & b)` and selection rungs |
-| Timer | `TON`, `TOF` | emitted; `TP` is software; `TONR`/`TOFR` need a DSL block |
+| Timer | `TON`, `TOF`, `RTO` | emitted; `TP` is software; there is no retentive off-delay on the 1100 |
 | Counter | `CTU`, `CTD`, `RES` | emitted; `CTUD` is software |
 | Compare | `EQU`, `NEQ`, `LES`, `LEQ`, `GRT`, `GEQ` | emitted; `LIM` is covered by `LIMIT` |
 | Math | `ADD`, `SUB`, `MUL`, `DIV`, `ABS`, `NEG`, `SQR` | emitted; `%` is software (DIV/MUL/SUB); `SQR` only through `TO_INT(SQRT(x))` |
@@ -285,9 +289,9 @@ this table is the honest boundary.
 | Comms | `MSG` | no DSL construct |
 | Real | `F8` arithmetic | refused: the pack has no `REAL` type |
 
-The seven 1100 programs in `examples/` show the discrete-control half of this
-table in use: branches, timers, counters, comparisons, `%`, `NEG`, `SQR`,
-timer elapsed milliseconds and the integer standard functions.
+The eight 1100 programs in `examples/` show the discrete-control half of this
+table in use: branches, timers including `RTO`, counters, comparisons, `%`,
+`NEG`, `SQR`, timer elapsed milliseconds and the integer standard functions.
 
 ### PID (1400 only)
 
@@ -321,7 +325,7 @@ needed to Verify it.
 | `DINT` tag | `L9:<word>` where the processor has L files |
 | `REAL` tag | `F8:<word>` where the processor has F files |
 | `TIME` tag | refused: no TIME representation is chosen yet |
-| `TON`/`TOF`/`TP` | `T4:<n>` |
+| `TON`/`TOF`/`TP`/`RTO` | `T4:<n>` |
 | `CTU`/`CTD` | `C5:<n>` |
 | `CTUD` | software counter: `N7:<n>` for `CV`, `B3` bits for edges and `QU`/`QD` |
 | `PID` | `PD<n>:0`, 23 elements, ml1400 only |

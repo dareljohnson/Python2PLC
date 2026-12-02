@@ -180,7 +180,7 @@ The build is deliberately narrow, and this list is what it does not do:
   `if`/`elif`/`else` over assignments (nested branches included), `for` over a
   literal range (statically unrolled), a guarded `return`, BOOL logic with
   real `BST`/`NXB`/`BND` branch rungs, first-scan seeding of declared values,
-  `TON`/`TOF`/`TP`, `CTU`/`CTD`/`CTUD`, `R_TRIG`, `F_TRIG`, `SR`/`RS`, integer
+  `TON`/`TOF`/`TP`/`RTO`, `CTU`/`CTD`/`CTUD`, `R_TRIG`, `F_TRIG`, `SR`/`RS`, integer
   arithmetic (`ADD`/`SUB`/`MUL`/`DIV`, `%` and unary minus, including nested
   expressions and comparisons; temporaries are `N7` words), and the `INT`
   standard functions `ABS`/`MIN`/`MAX`/`LIMIT`/`SEL`, plus `TO_INT(SQRT(x))`
@@ -188,10 +188,11 @@ The build is deliberately narrow, and this list is what it does not do:
   inside a branch or loop or after a return, a for loop that is not
   statically unrollable, division or modulo by a literal zero, analog I/O,
   TIME tags, an explicit `PT=`/`PV=`, a bare `SQRT` and the other conversions
-  are refused by name. The `examples/` directory has seven plant programs —
+  are refused by name. The `examples/` directory has eight plant programs —
   water treatment, logistics hub, HVAC, brewery, an automotive station, a
-  bottling line and a flow meter — that compile to this target. The 1100 can
-  use the free Starter Lite edition; the 1400 needs the paid full edition. The optional Windows GUI buttons can enter the
+  bottling line, a flow meter and a compressor — that compile to this target.
+  The 1100 can use the free Starter Lite edition; the 1400 needs the paid full
+  edition. The optional Windows GUI buttons can enter the
   listing in Starter Lite, create or grow its data files, import its
   address/symbol database, and save a compiled `.RSS`; the target itself still
   writes text, and the `.RSS` writer through the full product remains future

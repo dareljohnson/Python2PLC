@@ -58,6 +58,7 @@ from .ladder import (
     otu,
     pid,
     res,
+    rto,
     rung,
     square_root,
     sub,
@@ -71,7 +72,20 @@ TIME_BASE_NS = 10_000_000  # 0.01 s, the MicroLogix 1100/1400's finer base
 TIME_BASE_TEXT = "0.01"
 FIRST_SCAN = "S:1/15"
 SUPPORTED_BLOCKS = frozenset(
-    {"TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "SR", "RS", "PID"}
+    {
+        "TON",
+        "TOF",
+        "TP",
+        "RTO",
+        "CTU",
+        "CTD",
+        "CTUD",
+        "R_TRIG",
+        "F_TRIG",
+        "SR",
+        "RS",
+        "PID",
+    }
 )
 SUPPORTED_FUNCTIONS = frozenset(
     {"ABS", "MIN", "MAX", "LIMIT", "SEL", "SQRT", "TO_INT"}
@@ -297,7 +311,7 @@ def _validate_statement(
                 ]
             problems = []
             passed = {arg: value for arg, value in args}
-            if name in ("TON", "TOF", "TP") and "IN" not in passed:
+            if name in ("TON", "TOF", "TP", "RTO") and "IN" not in passed:
                 problems.append(_unsupported(statement, f"a {name} with no IN", span, "pass IN="))
             if name == "CTU" and "CU" not in passed:
                 problems.append(_unsupported(statement, "a CTU with no CU", span, "pass CU="))
@@ -305,7 +319,7 @@ def _validate_statement(
                 problems.append(
                     _unsupported(statement, "a CTD with no CD or LD", span, "pass CD= and LD=")
                 )
-            if name in ("TON", "TOF", "TP") and "PT" in passed:
+            if name in ("TON", "TOF", "TP", "RTO") and "PT" in passed:
                 problems.append(
                     _unsupported(
                         statement,
@@ -347,7 +361,7 @@ def _validate_statement(
                 problems.extend(_validate_pid(statement, passed, span))
             for parameter, value in args:
                 if isinstance(value, TimeLit):
-                    if name in ("TON", "TOF", "TP") and parameter == "PT":
+                    if name in ("TON", "TOF", "TP", "RTO") and parameter == "PT":
                         continue
                     problems.append(_unsupported(value, "a TIME literal here", span))
                 else:
@@ -692,7 +706,7 @@ class _Compiler:
             self.symbols.append(Symbol(address, tag.name, tag.doc))
             return
         if isinstance(tag.type, FbInstanceType):
-            if tag.type.fb_name in ("TON", "TOF", "TP"):
+            if tag.type.fb_name in ("TON", "TOF", "TP", "RTO"):
                 address = self.book.timer(path)
                 if tag.type.fb_name == "TP":
                     self.pulses[path] = (
@@ -1032,6 +1046,15 @@ class _Compiler:
                 base, preset = self.preset(instance.path)
                 passed = dict(args)
                 self.rungs.append(rung(*self.condition(passed["IN"]), tof(address, base, preset)))
+            case FbInvoke(fb_name="RTO", instance=instance, args=args):
+                address = self.addresses[instance.path]
+                base, preset = self.preset(instance.path)
+                passed = dict(args)
+                self.rungs.append(
+                    rung(*self.condition(passed["IN"]), rto(address, base, preset))
+                )
+                if "R" in passed:
+                    self.rungs.append(rung(*self.condition(passed["R"]), res(address)))
             case FbInvoke(fb_name="TP", instance=instance, args=args):
                 address = self.addresses[instance.path]
                 base, preset = self.preset(instance.path)

@@ -822,6 +822,41 @@ def test_a_ctud_without_both_edge_inputs_is_refused() -> None:
     assert any("CTUD with no CU or CD" in d.message for d in result.diagnostics.errors)
 
 
+RTO_PROGRAM = '''
+from p2plc import (
+    BOOL, INT, TIME, RTO, TIMER, INPUT, INTERNAL, TO_INT,
+    plc_program, routine, ST,
+)
+
+
+@plc_program(name="RunTime")
+class RunTime:
+    run_it: BOOL = INPUT(di=0)
+    reset_it: BOOL = INPUT(di=1)
+    done: BOOL = INTERNAL(initial=False)
+    ms: INT = INTERNAL(initial=0)
+    runtime: RTO = TIMER(preset=TIME(s=5))
+
+    @routine(language=ST)
+    def run(self):
+        self.runtime(IN=self.run_it, R=self.reset_it)
+        self.done = self.runtime.Q
+        self.ms = TO_INT(self.runtime.ET)
+'''
+
+
+def test_a_retentive_timer_emits_rto_and_res() -> None:
+    result = build(RTO_PROGRAM)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR XIC I:0.0/0 RTO T4:0 0.01 500 0 EOR" in text
+    assert "SOR XIC I:0.0/1 RES T4:0 EOR" in text
+    assert "SOR XIC T4:0/DN OTE B3:0/0 EOR" in text
+    assert "SOR MUL T4:0.ACC 10 N7:1 EOR" in text
+    assert "SOR MOV N7:1 N7:0 EOR" in text
+    assert "Data files (minimum element counts):\nB3 1\nN7 2\nT4 1" in text
+
+
 PID = '''
 from p2plc import INT, PID, INSTANCE, INTERNAL, plc_program, routine, ST
 

@@ -119,6 +119,7 @@ are read as attributes with a capitalised name:
 | `TON` | `TIMER(preset=TIME(...))` | `IN`, `PT`, `Q`, `ET` |
 | `TOF` | `TIMER(preset=TIME(...))` | `IN`, `PT`, `Q`, `ET` |
 | `TP` | `TIMER(preset=TIME(...))` | `IN`, `PT`, `Q`, `ET` |
+| `RTO` | `TIMER(preset=TIME(...))` | `IN`, `R`, `PT`, `Q`, `ET` |
 | `CTU` | `COUNTER(preset=n)` | `CU`, `R`, `PV`, `Q`, `CV` |
 | `CTD` | `COUNTER(preset=n)` | `CD`, `LD`, `PV`, `Q`, `CV` |
 | `CTUD` | `COUNTER(preset=n)` | `CU`, `CD`, `R`, `LD`, `PV`, `QU`, `QD`, `CV` |
@@ -138,7 +139,9 @@ deliberately, so a call's behaviour never depends on what an earlier scan did.
 Read the semantics in
 `docs/simulator.md`, including two decisions worth knowing in advance: a
 `TON` reaches `PT` on the scan where `ET` equals it, and `F_TRIG` fires on the
-first scan if its input is already false.
+first scan if its input is already false. `RTO` is Rockwell's retentive
+on-delay: `R` clears the accumulator, `IN` accumulates it, and a false `IN`
+holds it; the target emits the `RTO` instruction and a `RES` on `R`.
 
 `PID` is an integer loop on the 0–16383 scaled range. `KC`, `TI` and `TD` are
 hundredths (`KC=100` is 1.00; `TI` is minutes per repeat and `TD` minutes),
