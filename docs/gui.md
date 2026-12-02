@@ -68,6 +68,10 @@ window). It is a soft PLC in the window, not a connection to RSLogix Emulate.
   green and other tags in amber; BOOL lanes step at their transitions and
   numeric lanes are scaled to their own min..max, so mixed units stay readable.
   The waveform runs oldest on the left to newest on the right.
+- **Save trace…** writes the whole recording — every frame kept, not just the
+  100 on screen — as CSV through the native file dialog. The header uses
+  qualified tag paths (`Conveyor.start_btn`) so two POUs with the same tag name
+  stay distinct, and the file is written atomically with LF line endings.
 - **Step** runs one scan. **Run** scans continuously on the page's event loop
   and shows the scan count; **Pause** stops after the current scan. **Reset**
   power-cycles the program but keeps the inputs an operator is holding, which is
@@ -134,12 +138,10 @@ simulation work without either extra.
 
 Ordered by value, and each is a separate decision rather than a promise:
 
-1. **Save the trace.** The panel shows it but cannot export it; a CSV through
-   the same file picker would let a run be compared or archived.
-2. **The target's capability report in the window.** `p2plc targets` already lists
+1. **The target's capability report in the window.** `p2plc targets` already lists
    what each pack refuses; showing it beside the target selector would explain a
    refusal before the user writes the construct.
-3. **Packaging.** The spike (`docs/spikes/2026-09-22-flet-packaging.md`) found
+2. **Packaging.** The spike (`docs/spikes/2026-09-22-flet-packaging.md`) found
    `flet pack -D` works and starts faster than one-file. Packaging follows the
    GUI being useful from source.
 

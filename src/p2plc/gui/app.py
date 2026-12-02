@@ -55,6 +55,7 @@ from .simulator import (
     format_value,
     trace_text,
     waveform_lanes,
+    write_trace,
 )
 from .simulator import (
     start as start_simulation,
@@ -192,6 +193,7 @@ def main(page: ft.Page) -> None:
         "Records inputs and outputs.", color=ft.Colors.GREY_600, size=12
     )
     clear_trace_button = ft.TextButton(content=ft.Text("Clear trace"))
+    save_trace_button = ft.OutlinedButton(content=ft.Text("Save trace…"))
     trace_view = ft.TextField(
         multiline=True,
         read_only=True,
@@ -775,6 +777,44 @@ def main(page: ft.Page) -> None:
         sim.clear_trace()
         refresh_sim()
 
+    async def on_save_trace(_: object) -> None:
+        sim = simulation["value"]
+        if sim is None or not sim.trace:
+            trace_status.value = "No frames to save."
+            trace_status.color = ft.Colors.ORANGE_400
+            page.update()
+            return
+        stem = (
+            program_file["value"].stem
+            if program_file["value"] is not None
+            else (project.value or "Program")
+        )
+        try:
+            chosen = await picker.save_file(
+                dialog_title="Save the trace",
+                file_name=f"{stem}.trace.csv",
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["csv"],
+            )
+        except Exception as exc:
+            trace_status.value = f"Could not open the file picker: {exc}"
+            trace_status.color = ft.Colors.RED_400
+            page.update()
+            return
+        if not chosen:
+            return
+        try:
+            written = write_trace(Path(chosen), sim.trace)
+        except OSError as exc:
+            trace_status.value = f"Could not save the trace: {exc}"
+            trace_status.color = ft.Colors.RED_400
+        else:
+            trace_status.value = (
+                f"Saved {len(sim.trace)} frames to {written.name}."
+            )
+            trace_status.color = ft.Colors.GREEN_400
+        page.update()
+
     def on_sim_step(_: object) -> None:
         sim = simulation["value"]
         if sim is None:
@@ -1070,6 +1110,7 @@ def main(page: ft.Page) -> None:
     sim_reset_button.on_click = on_sim_reset
     trace_check.on_change = on_trace_toggle
     clear_trace_button.on_click = on_clear_trace
+    save_trace_button.on_click = on_save_trace
     trace_mode.on_change = on_trace_mode
     wave_canvas.on_resize = on_wave_resize
     page.on_disconnect = lambda _: running.clear()
@@ -1204,6 +1245,7 @@ def main(page: ft.Page) -> None:
                     trace_check,
                     trace_status,
                     clear_trace_button,
+                    save_trace_button,
                     trace_mode,
                 ],
                 spacing=12,
