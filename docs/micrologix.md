@@ -190,9 +190,11 @@ RSLogix 500 address/symbol CSV section. The first slice covers
   routine and the later loop copies; a return with no enclosing condition stops
   the listing there. A block call inside a loop, or after a return, is refused,
 - BOOL assignments with `&`, `|`, `~` and comparisons,
-- integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`), including nested expressions
-  and arithmetic in comparisons; nested values are computed in temporary `N7`
-  words, which the data-file plan includes,
+- integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`, `%` and unary minus),
+  including nested expressions and arithmetic in comparisons. `%` is a software
+  `DIV`/`MUL`/`SUB` sequence because the instruction set has no MOD, unary
+  minus is the `NEG` instruction, and nested/modulo values are computed in
+  temporary `N7` words, which the data-file plan includes,
 - `TON`, `TOF`, `TP`, `CTU`, `CTD`, `CTUD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
 - `CTD` loads its preset with `MOV <preset> C5:n.ACC` on `LD`; `SR`/`RS` become
   `OTL`/`OTU` with the IEC set/reset priority encoded in the rung order,
@@ -225,11 +227,11 @@ The `conveyor` listing with `BST XIC B3:0/2 NXB XIC B3:0/0 BND …` was verified
 in Starter Lite.
 
 It refuses a block call inside a branch or loop or after a return, a for loop
-with a non-literal bound or more than 256 iterations, a division by a literal
-zero, analog I/O points, TIME tags and assignments, an explicit `PT=` on a
-timer or `PV=` on `CTU`/`CTD` (their presets come from the declaration), timer
-`.ET` member reads, the `%` operator, and the remaining standard functions
-(`SQRT`, which returns `REAL`, and the conversions), by name. The corpus cases
+with a non-literal bound or more than 256 iterations, a division or modulo by a
+literal zero, analog I/O points, TIME tags and assignments, an explicit `PT=`
+on a timer or `PV=` on `CTU`/`CTD` (their presets come from the declaration),
+timer `.ET` member reads, and the remaining standard functions (`SQRT`, which
+returns `REAL`, and the conversions), by name. The corpus cases
 `timers`, `conveyor`, `edges` and `counters` produce listings;
 `control_flow`, `fault_divide` and `functions` refuse.
 
@@ -242,8 +244,8 @@ actually present, Starter Lite verified `timers`, `conveyor` (including its
 `BST/NXB/BND` branch), `math`, nested arithmetic, `TP`,
 `F_TRIG`/`CTD`/`SR`/`RS`, `CTUD`, the standard functions, `if`/`elif`/`else`,
 the unrolled `for` + `return`, the 17-BOOL data-file case and the
-documentation database case. The five programs in `examples/` were verified the
-same way. The empty runs had hidden two real defects that are now fixed:
+documentation database case. The six 1100 programs in `examples/` were verified
+the same way, including the bottling line's software `%` and `NEG` rungs. The empty runs had hidden two real defects that are now fixed:
 CTUD's output-less `ONS` rungs, and the Save As dialog's wrong file-name field.
 The PID listing is not in that list: it is an ml1400 feature, Starter Lite is
 the 1100 edition, and the 1100 project rejects the instruction. Its text is
@@ -266,7 +268,7 @@ this table is the honest boundary.
 | Timer | `TON`, `TOF` | emitted; `TP` is software; `TONR`/`TOFR` need a DSL block |
 | Counter | `CTU`, `CTD`, `RES` | emitted; `CTUD` is software |
 | Compare | `EQU`, `NEQ`, `LES`, `LEQ`, `GRT`, `GEQ` | emitted; `LIM` is covered by `LIMIT` |
-| Math | `ADD`, `SUB`, `MUL`, `DIV`, `ABS` | emitted; `%`/`MOD` and `SQR` are next |
+| Math | `ADD`, `SUB`, `MUL`, `DIV`, `ABS`, `NEG` | emitted; `%` is software (DIV/MUL/SUB); `SQR` awaits `REAL` |
 | Move | `MOV` | emitted; `MVM`, `COP`, `FLL` have no DSL operation |
 | Program | `JSR`, `JMP`, `LBL`, `FOR`, `NEXT` | `if`/`for`/`return` compile structurally; subroutine files are future work |
 | PID | `PID` | 1400 only; the 1100 has no PID instruction |
@@ -275,9 +277,9 @@ this table is the honest boundary.
 | Comms | `MSG` | no DSL construct |
 | Real | `F8` arithmetic | refused: the pack has no `REAL` type |
 
-The five programs in `examples/` show the discrete-control half of this table
-in use: branches, timers, counters, comparisons and the integer standard
-functions.
+The six 1100 programs in `examples/` show the discrete-control half of this
+table in use: branches, timers, counters, comparisons, `%`, `NEG` and the
+integer standard functions.
 
 ### PID (1400 only)
 
@@ -328,9 +330,9 @@ A new ML1100 project has files 0–8 in use (O, I, S, B3, T4, C5, R6, N7, F8), s
 B3 and N7 grow to 256 elements before another B or N file is needed. A further
 file takes the next free number from 9 upward (`B9`, `N9`, …). The artifact lists
 the minimum element count per used file, including the temporary `N7` words for
-nested arithmetic and function composition, the `N7` count word of each
-`CTUD`, and the `B3` bits for branch selection, `SEL` selectors, conditional
-BOOL values and return masks. The GUI's Starter Lite export creates missing
+nested arithmetic, function composition and the two intermediate words of each
+`%`, the `N7` count word of each `CTUD`, and the `B3` bits for branch
+selection, `SEL` selectors, conditional BOOL values and return masks. The GUI's Starter Lite export creates missing
 files and grows existing ones before entering any rung.
 
 ## Milestones
