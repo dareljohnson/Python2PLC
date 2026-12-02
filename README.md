@@ -132,7 +132,10 @@ uses:
 - press **Translate** to see the emitted file and every diagnostic the frontend
   and the target produced;
 - press **Save** to write the artifact atomically into the directory in the
-  window.
+  window;
+- open **Simulate** to compile the same source into the built-in soft PLC, drive
+  its `INPUT` tags, step or run scans, and watch every tag — including timer and
+  counter members such as `parts.CV`.
 
 It opens with the quick-start conveyor program, whose `R_TRIG` and `CTU` the L5X
 target now maps, so both targets produce output on the first press. Programs using
@@ -144,7 +147,8 @@ On Windows, the optional `rockwell` extra adds **Send to Starter Lite** and
 the ML1100 project from the rungs, runs Verify Project, and saves a compiled
 `.RSS`; the second loads that `.RSS` into RSLogix Emulate 500 and starts the
 scan. Both drive the installed Rockwell applications through their own windows
-and need an elevated terminal; they do not simulate I/O or read tags.
+and need an elevated terminal. They do not read or write Emulate's I/O; the
+**Simulate** tab is Python2PLC's own `ScanRuntime`, not a connection to Emulate.
 
 ## The five rules that surprise Python programmers
 
@@ -200,12 +204,12 @@ The build is deliberately narrow, and this list is what it does not do:
   refuses it. File/sequencer, string and `MSG` instructions need DSL
   constructs the dialect does not have yet; the coverage table in
   `docs/micrologix.md` is the boundary.
-- **The GUI is an editor, not yet a simulator panel.** `p2plc gui` compiles and
-  shows the artifact with its diagnostics, but it does not open or save `.py`
-  files, jump to a diagnostic's line, or run the soft-PLC scan. On Windows the
-  optional Rockwell buttons can load and run the generated `.RSS` in Emulate 500,
-  but they do not simulate I/O or show tag values. `docs/gui.md` lists the next
-  slices, including the `flet-code-editor` upgrade and the simulator panel.
+- **The GUI is still an editor plus a snapshot.** `p2plc gui` compiles, shows the
+  artifact with its diagnostics, and runs the soft-PLC scan in its Simulate tab,
+  but it does not open or save `.py` files, jump to a diagnostic's line, or
+  record a trace. On Windows the optional Rockwell buttons can load and run the
+  generated `.RSS` in Emulate 500, but they do not read or write its I/O.
+  `docs/gui.md` lists the next slices, including the `flet-code-editor` upgrade.
 
 ## Where to look next
 
