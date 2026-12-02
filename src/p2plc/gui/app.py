@@ -18,6 +18,7 @@ import flet as ft
 
 from ..cli.main import parse_io_map
 from ..diagnostics import DiagnosticSet, Err
+from ..ir.nodes import SourceSpan
 from ..rockwell import (
     RockwellError,
     artifact_data_files,
@@ -38,8 +39,12 @@ from .controller import (
     default_rss_path,
     diagnostics_text,
     first_error_message,
+    read_program,
+    remember_recent,
     save,
+    selection_for_span,
     translate,
+    write_program,
 )
 from .simulator import Simulation
 from .simulator import start as start_simulation
@@ -81,6 +86,23 @@ def main(page: ft.Page) -> None:
     )
     diagnostics = ft.ListView(expand=True, spacing=4, auto_scroll=True)
     status = ft.Text("Press Translate to compile the program.", selectable=True)
+
+    # ── The program file ──
+    program_name = ft.Text("Untitled", color=ft.Colors.GREY_600, size=13, selectable=True)
+    open_button = ft.OutlinedButton(content=ft.Text("Open…"))
+    save_program_button = ft.OutlinedButton(content=ft.Text("Save program"))
+    save_program_as_button = ft.OutlinedButton(content=ft.Text("Save as…"))
+    recent_programs = ft.Dropdown(label="Recent programs", width=460, options=[])
+    picker = ft.FilePicker()
+    preferences = ft.SharedPreferences()
+    page.services.append(picker)
+    page.services.append(preferences)
+    program_file: dict[str, Path | None] = {"value": None}
+    pending_open: dict[str, Path | None] = {"value": None}
+    saved_program: dict[str, str] = {"value": SAMPLE_PROGRAM}
+    dirty = {"value": False}
+    recent: list[str] = []
+    recent_key = "recent_programs"
 
     target = ft.Dropdown(
         label="Target",
@@ -157,6 +179,173 @@ def main(page: ft.Page) -> None:
         emulate_button.disabled = busy
         page.update()
 
+    def program_title(name: str, changed: bool) -> str:
+        return f"{'*' if changed else ''}{name} - Python2PLC"
+
+    def show_recents() -> None:
+        recent_programs.options = [
+            ft.DropdownOption(
+                key=path,
+                text=f"{Path(path).name}  -  {Path(path).parent}",
+            )
+            for path in recent
+        ]
+        page.update()
+
+    async def load_recents() -> None:
+        """Read the persisted list once the client has mounted the service."""
+        try:
+            stored = await preferences.get(recent_key)
+        except Exception:  # storage is a convenience, not a requirement
+            return
+        if isinstance(stored, list):
+            recent[:] = stored[:5]
+            show_recents()
+
+    def add_recent(path: Path) -> None:
+        recent[:] = remember_recent(recent, str(path))
+        show_recents()
+        page.run_task(preferences.set, recent_key, list(recent))
+
+    def open_program(path: Path) -> None:
+        try:
+            source = read_program(path)
+        except (OSError, UnicodeDecodeError) as exc:
+            set_status(f"Could not open {path}: {exc}", ft.Colors.RED_400)
+            return
+        editor.value = source
+        program_file["value"] = path
+        saved_program["value"] = source
+        dirty["value"] = False
+        program_name.value = path.name
+        page.title = program_title(path.name, False)
+        add_recent(path)
+        # A preview and diagnostics belong to the text that produced them.
+        current["value"] = None
+        output.value = ""
+        diagnostics.controls.clear()
+        set_status(f"Opened {path}.", ft.Colors.GREEN_400)
+
+    def cancel_open(_: object) -> None:
+        pending_open["value"] = None
+        page.pop_dialog()
+
+    def discard_and_open(_: object) -> None:
+        path = pending_open["value"]
+        pending_open["value"] = None
+        page.pop_dialog()
+        if path is not None:
+            open_program(path)
+
+    discard_text = ft.Text("")
+    discard_dialog = ft.AlertDialog(
+        modal=True,
+        title=ft.Text("Discard unsaved changes?"),
+        content=discard_text,
+        actions=[
+            ft.TextButton(content=ft.Text("Cancel"), on_click=cancel_open),
+            ft.FilledButton(
+                content=ft.Text("Discard and open"), on_click=discard_and_open
+            ),
+        ],
+        actions_alignment=ft.MainAxisAlignment.END,
+    )
+
+    def request_open(path: Path) -> None:
+        """Load a program, asking first when the editor has unsaved changes."""
+        if not dirty["value"]:
+            open_program(path)
+            return
+        pending_open["value"] = path
+        discard_text.value = (
+            f"Open {path.name} and discard the unsaved changes in the editor?"
+        )
+        page.show_dialog(discard_dialog)
+
+    async def on_open(_: object) -> None:
+        try:
+            files = await picker.pick_files(
+                dialog_title="Open a Python2PLC program",
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["py"],
+            )
+        except Exception as exc:  # platform pickers fail in platform-specific ways
+            set_status(f"Could not open the file picker: {exc}", ft.Colors.RED_400)
+            return
+        if not files:
+            return
+        chosen = files[0].path
+        if chosen is None:
+            set_status("The file picker did not return a path.", ft.Colors.ORANGE_400)
+            return
+        request_open(Path(chosen))
+
+    def save_program_to(path: Path) -> None:
+        try:
+            written = write_program(path, editor.value or "")
+        except OSError as exc:
+            set_status(f"Could not save {path}: {exc}", ft.Colors.RED_400)
+            return
+        program_file["value"] = written
+        saved_program["value"] = editor.value or ""
+        dirty["value"] = False
+        program_name.value = written.name
+        page.title = program_title(written.name, False)
+        add_recent(written)
+        set_status(f"Saved {written}.", ft.Colors.GREEN_400)
+
+    async def choose_and_save() -> None:
+        path = program_file["value"]
+        try:
+            chosen = await picker.save_file(
+                dialog_title="Save the Python2PLC program",
+                file_name=path.name if path is not None else "program.py",
+                initial_directory=str(path.parent) if path is not None else None,
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["py"],
+            )
+        except Exception as exc:
+            set_status(f"Could not open the file picker: {exc}", ft.Colors.RED_400)
+            return
+        if chosen:
+            save_program_to(Path(chosen))
+
+    async def on_save_program(_: object) -> None:
+        path = program_file["value"]
+        if path is None:
+            await choose_and_save()
+        else:
+            save_program_to(path)
+
+    async def on_save_program_as(_: object) -> None:
+        await choose_and_save()
+
+    def on_recent_select(_: object) -> None:
+        chosen = recent_programs.value
+        recent_programs.value = None
+        page.update()
+        if chosen:
+            request_open(Path(chosen))
+
+    def on_editor_change(_: object) -> None:
+        changed = (editor.value or "") != saved_program["value"]
+        if changed == dirty["value"]:
+            return
+        dirty["value"] = changed
+        name = (
+            program_file["value"].name
+            if program_file["value"] is not None
+            else "Untitled"
+        )
+        page.title = program_title(name, changed)
+        page.update()
+
+    async def jump_to(span: SourceSpan) -> None:
+        start, end = selection_for_span(editor.value or "", span)
+        editor.selection = ft.TextSelection(base_offset=start, extent_offset=end)
+        await editor.focus()  # type: ignore[no-untyped-call]
+        set_status(f"Selected {span}.", ft.Colors.BLUE_400)
+
     def station_number() -> int | None:
         try:
             number = int((station.value or "1").strip())
@@ -180,7 +369,13 @@ def main(page: ft.Page) -> None:
                 if diagnostic.severity.value == "error"
                 else ft.Colors.ORANGE_400
             )
-            diagnostics.controls.append(ft.Text(line, color=colour, selectable=True, size=12))
+            item = ft.Text(line, color=colour, selectable=True, size=12)
+            span = diagnostic.span
+            if span is not None:
+                item.on_tap = lambda event, selected=span: page.run_task(
+                    jump_to, selected
+                )
+            diagnostics.controls.append(item)
         page.update()
 
     def sim_set_status(text: str, colour: str) -> None:
@@ -568,6 +763,11 @@ def main(page: ft.Page) -> None:
         set_status(f"Loading {path.name} in RSLogix Emulate 500...", ft.Colors.BLUE_400)
         page.run_thread(emulate_worker, path, number)
 
+    open_button.on_click = on_open
+    save_program_button.on_click = on_save_program
+    save_program_as_button.on_click = on_save_program_as
+    recent_programs.on_select = on_recent_select
+    editor.on_change = on_editor_change
     export_button.on_click = on_export
     emulate_button.on_click = on_emulate
     sim_start_button.on_click = on_sim_start
@@ -597,6 +797,18 @@ def main(page: ft.Page) -> None:
             ),
             ft.Row(
                 [
+                    open_button,
+                    save_program_button,
+                    save_program_as_button,
+                    program_name,
+                    recent_programs,
+                ],
+                wrap=True,
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            ft.Row(
+                [
                     ft.Column([editor], expand=3),
                     ft.Column(
                         [
@@ -608,7 +820,7 @@ def main(page: ft.Page) -> None:
                                         on_click=on_translate,
                                     ),
                                     ft.OutlinedButton(
-                                        content=ft.Text("Save"),
+                                        content=ft.Text("Write files"),
                                         on_click=on_save,
                                     ),
                                 ]
@@ -707,6 +919,10 @@ def main(page: ft.Page) -> None:
             spacing=12,
         )
     )
+    # Send the initial tree (which mounts the picker and preferences services)
+    # before asking the client for the persisted recent-program list.
+    page.update()
+    page.run_task(load_recents)
 
 
 def run() -> None:

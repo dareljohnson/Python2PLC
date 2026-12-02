@@ -8,6 +8,9 @@ different compilers.
 
 from __future__ import annotations
 
+import contextlib
+import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +20,7 @@ from ..cli.main import write_artifact
 from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok
 from ..frontend.compiler import compile_source
 from ..generators import Artifact, emit_project
+from ..ir.nodes import SourceSpan
 from ..ir.program import Language
 from ..targets.base import ControllerFacts
 
@@ -142,6 +146,90 @@ def save(directory: Path, translation: Translation) -> CompileResult[tuple[Path,
     return Ok(tuple(written))
 
 
+# ── Program files ──
+
+
+def normalize_source(text: str) -> str:
+    """One line-ending convention in the window: LF, as the editor holds it.
+
+    A file written on Windows may carry CRLF. The compiler's spans count
+    characters in the source it is given, and Flutter's selection offsets count
+    the text the editor holds, so both sides agree only after this conversion.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_program(path: Path) -> str:
+    """Read a UTF-8 program with LF line endings. Raises OSError/UnicodeError."""
+    return normalize_source(path.read_text(encoding="utf-8"))
+
+
+def write_program(path: Path, source: str) -> Path:
+    """Write a program atomically, UTF-8 and LF, and return the path used.
+
+    A name without a ``.py`` suffix gets one, because the file picker's custom
+    filter does not force an extension on every platform. The temp-then-rename
+    step is the same one `write_artifact` uses: a failed write never truncates a
+    program the user already has.
+    """
+    target = path if path.suffix.lower() == ".py" else path.with_suffix(".py")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        dir=target.parent, prefix=f".{target.stem}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(normalize_source(source))
+        os.replace(temporary, target)
+    except OSError:
+        with contextlib.suppress(OSError):
+            Path(temporary).unlink(missing_ok=True)
+        raise
+    return target
+
+
+def selection_for_span(source: str, span: SourceSpan) -> tuple[int, int]:
+    """The editor selection for a diagnostic span, as UTF-16 offsets.
+
+    Flet's ``TextSelection`` counts UTF-16 code units, while the compiler counts
+    Python characters; a span after an astral character (an emoji in a string)
+    would land one or two units short without the conversion. Positions are
+    clamped to the text so a stale diagnostic cannot raise.
+    """
+    text = normalize_source(source)
+    start = _position_offset(text, span.line, span.col)
+    end = _position_offset(text, span.end_line, span.end_col)
+    if end < start:
+        start, end = end, start
+    return (_utf16_offset(text, start), _utf16_offset(text, end))
+
+
+def _position_offset(text: str, line: int, col: int) -> int:
+    """A Python string offset from a 1-based line and column, clamped."""
+    if line <= 1:
+        offset = 0
+    else:
+        offset = 0
+        for _ in range(line - 1):
+            newline = text.find("\n", offset)
+            if newline < 0:
+                return len(text)
+            offset = newline + 1
+    line_end = text.find("\n", offset)
+    if line_end < 0:
+        line_end = len(text)
+    return min(offset + max(col - 1, 0), line_end)
+
+
+def _utf16_offset(text: str, offset: int) -> int:
+    return len(text[:offset].encode("utf-16-le")) // 2
+
+
+def remember_recent(recent: Sequence[str], path: str, limit: int = 5) -> list[str]:
+    """Most recent first, one entry per path, capped."""
+    return [path, *(item for item in recent if item != path)][:limit]
+
+
 def default_rss_path(directory: Path, translation: Translation) -> Path:
     """The compiled-project path beside the ladder artifact, for Starter Lite.
 
@@ -185,6 +273,11 @@ __all__: Sequence[str] = (
     "default_rss_path",
     "diagnostics_text",
     "first_error_message",
+    "normalize_source",
+    "read_program",
+    "remember_recent",
     "save",
+    "selection_for_span",
     "translate",
+    "write_program",
 )

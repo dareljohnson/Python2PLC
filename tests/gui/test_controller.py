@@ -13,9 +13,14 @@ from p2plc.gui.controller import (
     TARGET_ML1100,
     Translation,
     default_rss_path,
+    read_program,
+    remember_recent,
     save,
+    selection_for_span,
     translate,
+    write_program,
 )
+from p2plc.ir.nodes import SourceSpan
 from p2plc.ir.program import Language
 
 REFUSED = '''
@@ -119,3 +124,41 @@ def test_the_compiled_project_path_follows_the_ladder_artifact() -> None:
         diagnostics=DiagnosticSet(()),
     )
     assert default_rss_path(Path("out"), translation) == Path("out") / "Conveyor.RSS"
+
+
+def test_a_diagnostic_span_selects_the_source_text() -> None:
+    source = "first\nsecond = 1 / 0\n"
+    span = SourceSpan(file="editor.py", line=2, col=10, end_line=2, end_col=15)
+    start, end = selection_for_span(source, span)
+    assert source[start:end] == "1 / 0"
+
+
+def test_a_span_past_the_end_is_clamped() -> None:
+    span = SourceSpan(file="editor.py", line=9, col=1, end_line=12, end_col=4)
+    assert selection_for_span("short", span) == (5, 5)
+
+
+def test_selection_offsets_are_utf16_units() -> None:
+    """Flet counts UTF-16 units; the compiler counts Python characters."""
+    source = 'name = "😀"\nx = 1 / 0\n'
+    python_start = source.index("1 / 0")
+    expected = len(source[:python_start].encode("utf-16-le")) // 2
+    span = SourceSpan(file="editor.py", line=2, col=5, end_line=2, end_col=10)
+    assert selection_for_span(source, span) == (expected, expected + 5)
+
+
+def test_recent_programs_move_to_the_front_and_stay_capped() -> None:
+    assert remember_recent(["a", "b", "c"], "b") == ["b", "a", "c"]
+    assert remember_recent(["a", "b", "c"], "d", limit=3) == ["d", "a", "b"]
+
+
+def test_program_files_are_saved_with_lf_and_a_py_suffix(tmp_path: Path) -> None:
+    written = write_program(tmp_path / "plant", "x = 1\r\ny = 2\r\n")
+    assert written == tmp_path / "plant.py"
+    with written.open("r", encoding="utf-8", newline="") as stream:
+        assert stream.read() == "x = 1\ny = 2\n"
+    assert read_program(written) == "x = 1\ny = 2\n"
+
+    upper = write_program(tmp_path / "upper.PY", "x = 1")
+    assert upper.name == "upper.PY"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["plant.py", "upper.PY"]
