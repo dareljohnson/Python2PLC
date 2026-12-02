@@ -7,8 +7,14 @@ watch. `app.py` only turns these values into controls.
 
 from __future__ import annotations
 
+import contextlib
+import csv
+import io
+import os
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..diagnostics import CompileResult, Err, Ok
 from ..dsl.stdlib import FB_MEMBERS
@@ -81,6 +87,44 @@ def waveform_lanes(
         levels = [0.5 if span == 0 else (value - low) / span for value in numbers]
         lanes.append(WaveLane(path, name, False, _line_points(levels), last))
     return tuple(lanes)
+
+
+def trace_csv(trace: Trace) -> str:
+    """The whole recorded run as CSV, one row per scan.
+
+    Headers are qualified tag paths, not the panel's short labels, so two POUs
+    with a tag called ``run`` stay distinguishable in a spreadsheet. The export
+    is the full recording, not the last 100 frames the panel draws.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(("scan", *trace.columns))
+    for frame in trace.frames:
+        writer.writerow(
+            (
+                frame.scan,
+                *(format_value(frame.values[path]) for path in trace.columns),
+            )
+        )
+    return buffer.getvalue()
+
+
+def write_trace(path: Path, trace: Trace) -> Path:
+    """Write the full trace as CSV atomically, UTF-8 and LF, and return the path."""
+    target = path if path.suffix.lower() == ".csv" else path.with_suffix(".csv")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        dir=target.parent, prefix=f".{target.stem}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(trace_csv(trace))
+        os.replace(temporary, target)
+    except OSError:
+        with contextlib.suppress(OSError):
+            Path(temporary).unlink(missing_ok=True)
+        raise
+    return target
 
 
 def _line_points(levels: list[float]) -> tuple[tuple[float, float], ...]:

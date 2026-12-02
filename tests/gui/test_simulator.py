@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from p2plc.diagnostics import Err, Ok
 from p2plc.gui.controller import SAMPLE_PROGRAM
-from p2plc.gui.simulator import start, trace_text, waveform_lanes
+from p2plc.gui.simulator import (
+    start,
+    trace_csv,
+    trace_text,
+    waveform_lanes,
+    write_trace,
+)
 from p2plc.sim import Frame, Trace
 
 DIVIDER = '''
@@ -200,6 +208,26 @@ def test_waveform_lanes_are_named_and_capped() -> None:
     assert len(lanes) == 1
     assert lanes[0].label == "A"
     assert waveform_lanes(Trace()) == ()
+
+
+def test_a_trace_exports_as_csv_with_qualified_tags() -> None:
+    trace = Trace(
+        frames=(
+            Frame(0, {"pou.a": True, "pou.n": 3}),
+            Frame(1, {"pou.a": False, "pou.n": 4}),
+        ),
+        columns=("pou.a", "pou.n"),
+    )
+    assert trace_csv(trace) == "scan,pou.a,pou.n\n0,True,3\n1,False,4\n"
+
+
+def test_writing_a_trace_adds_csv_and_uses_lf(tmp_path: Path) -> None:
+    trace = Trace(frames=(Frame(0, {"a": 1}),), columns=("a",))
+    written = write_trace(tmp_path / "run", trace)
+    assert written == tmp_path / "run.csv"
+    with written.open("r", encoding="utf-8", newline="") as stream:
+        assert stream.read() == "scan,a\n0,1\n"
+    assert [path.name for path in tmp_path.iterdir()] == ["run.csv"]
 
 
 def test_a_scan_time_must_be_positive() -> None:
