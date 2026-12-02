@@ -23,6 +23,86 @@ TRACE_LIMIT = 1000
 TRACE_DISPLAY = 100
 """Most frames rendered into the trace panel; older frames stay recorded."""
 
+WAVE_FRAMES = 100
+"""Most frames drawn in the waveform view."""
+
+
+@dataclass(frozen=True, slots=True)
+class WaveLane:
+    """One tag's waveform, in normalized coordinates.
+
+    ``points`` are ``(x, y)`` in 0..1: x runs oldest to newest and y runs low
+    to high. The canvas maps them into pixels. A BOOL lane only has points at
+    its transitions, so a quiet signal is two or four points, not one per scan.
+    """
+
+    path: str
+    label: str
+    is_bool: bool
+    points: tuple[tuple[float, float], ...]
+    last: str
+
+
+def waveform_lanes(
+    trace: Trace,
+    *,
+    labels: Sequence[str] | None = None,
+    limit: int = WAVE_FRAMES,
+    max_lanes: int = 10,
+) -> tuple[WaveLane, ...]:
+    """Normalized step or line points for the traced tags, one lane each.
+
+    Numeric lanes are scaled to their own min..max over the window, so a
+    counter and a 0..16383 analog value are both readable in the same chart
+    without one flattening the other.
+    """
+    frames = trace.frames[-limit:] if limit > 0 else trace.frames
+    if not frames:
+        return ()
+    names = tuple(labels) if labels is not None else trace.columns
+    lanes: list[WaveLane] = []
+    for path, name in zip(
+        trace.columns[:max_lanes], names[:max_lanes], strict=False
+    ):
+        values = [frame.values[path] for frame in frames]
+        last = format_value(values[-1])
+        if all(isinstance(value, bool) for value in values):
+            levels = [1.0 if value else 0.0 for value in values]
+            lanes.append(
+                WaveLane(path, name, True, _step_points(levels), last)
+            )
+            continue
+        numbers = [
+            float(value) if isinstance(value, (int, float)) else 0.0
+            for value in values
+        ]
+        low, high = min(numbers), max(numbers)
+        span = high - low
+        levels = [0.5 if span == 0 else (value - low) / span for value in numbers]
+        lanes.append(WaveLane(path, name, False, _line_points(levels), last))
+    return tuple(lanes)
+
+
+def _line_points(levels: list[float]) -> tuple[tuple[float, float], ...]:
+    if len(levels) == 1:
+        return ((0.5, levels[0]),)
+    last = len(levels) - 1
+    return tuple((index / last, level) for index, level in enumerate(levels))
+
+
+def _step_points(levels: list[float]) -> tuple[tuple[float, float], ...]:
+    if len(levels) == 1:
+        return ((0.5, levels[0]),)
+    points: list[tuple[float, float]] = [(0.0, levels[0])]
+    last = len(levels) - 1
+    for index in range(1, len(levels)):
+        if levels[index] != levels[index - 1]:
+            x = index / last
+            points.append((x, levels[index - 1]))
+            points.append((x, levels[index]))
+    points.append((1.0, levels[-1]))
+    return tuple(points)
+
 
 def format_value(value: object) -> str:
     """A tag value the way the panel shows it."""

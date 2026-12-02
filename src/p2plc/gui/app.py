@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 
 import flet as ft
+import flet.canvas as cv
 import flet_code_editor as fce  # type: ignore[import-untyped]
 
 from ..cli.main import parse_io_map
@@ -49,15 +50,20 @@ from .controller import (
 )
 from .simulator import (
     TRACE_DISPLAY,
+    WAVE_FRAMES,
     Simulation,
     format_value,
     trace_text,
+    waveform_lanes,
 )
 from .simulator import (
     start as start_simulation,
 )
 
 MONO = ft.TextStyle(font_family="Consolas", size=12)
+
+WAVE_LABEL_WIDTH = 170
+WAVE_AXIS_HEIGHT = 18
 
 # The DSL's own vocabulary, offered by the editor's completion popup. The
 # package has no IEC grammar, so these are completed as plain words.
@@ -192,6 +198,16 @@ def main(page: ft.Page) -> None:
         text_style=MONO,
         min_lines=6,
         expand=2,
+        visible=False,
+    )
+    wave_canvas = cv.Canvas(shapes=[], expand=2)
+    wave_size = {"width": 900.0, "height": 180.0}
+    trace_mode = ft.SegmentedButton(
+        segments=[
+            ft.Segment(value="wave", label="Waveform"),
+            ft.Segment(value="table", label="Table"),
+        ],
+        selected=["wave"],
     )
     sim_status = ft.Text(
         "Start the simulation to compile the Program source, then drive its inputs.",
@@ -503,6 +519,115 @@ def main(page: ft.Page) -> None:
                 )
             )
 
+    def render_wave() -> None:
+        """Draw the traced tags as lanes on the canvas, oldest to newest."""
+        sim = simulation["value"]
+        if sim is None or not wave_canvas.visible:
+            wave_canvas.shapes = []
+            return
+        lanes = waveform_lanes(sim.trace, labels=sim.trace_labels)
+        width = wave_size["width"]
+        height = wave_size["height"]
+        if not lanes or width < WAVE_LABEL_WIDTH + 40 or height < 60:
+            wave_canvas.shapes = []
+            return
+        input_paths = {tag.path for tag in sim.inputs}
+        output_paths = {tag.path for tag in sim.outputs}
+        label_style = ft.TextStyle(
+            size=11, color=ft.Colors.GREY_400, font_family="Consolas"
+        )
+        axis_style = ft.TextStyle(
+            size=10, color=ft.Colors.GREY_500, font_family="Consolas"
+        )
+        grid_paint = ft.Paint(
+            color=ft.Colors.with_opacity(0.18, ft.Colors.GREY_500),
+            stroke_width=1,
+        )
+        top_pad = 8.0
+        lane_height = (height - WAVE_AXIS_HEIGHT - top_pad) / len(lanes)
+        wave_x = float(WAVE_LABEL_WIDTH)
+        wave_width = width - wave_x - 14
+        shapes: list[cv.Shape] = []
+        for index, lane in enumerate(lanes):
+            top = top_pad + index * lane_height
+            middle = top + lane_height / 2
+            if lane.path in output_paths:
+                colour = ft.Colors.GREEN_400
+            elif lane.path in input_paths:
+                colour = ft.Colors.BLUE_300
+            else:
+                colour = ft.Colors.AMBER_300
+            shapes.append(
+                cv.Line(
+                    x1=0,
+                    y1=top + lane_height,
+                    x2=width,
+                    y2=top + lane_height,
+                    paint=grid_paint,
+                )
+            )
+            shapes.append(
+                cv.Text(
+                    x=6,
+                    y=middle - 9,
+                    value=f"{lane.label} = {lane.last}",
+                    style=label_style,
+                    max_lines=1,
+                    max_width=WAVE_LABEL_WIDTH - 12,
+                    ellipsis="…",
+                )
+            )
+            paint = ft.Paint(
+                color=colour,
+                stroke_width=1.6,
+                style=ft.PaintingStyle.STROKE,
+            )
+            pad = min(max(lane_height * 0.18, 2.0), 6.0)
+            low = top + lane_height - pad
+            high = top + pad
+            points = [
+                (wave_x + x * wave_width, low + (high - low) * y)
+                for x, y in lane.points
+            ]
+            if len(points) == 1:
+                shapes.append(
+                    cv.Circle(
+                        x=points[0][0],
+                        y=points[0][1],
+                        radius=2.2,
+                        paint=ft.Paint(
+                            color=colour, style=ft.PaintingStyle.FILL
+                        ),
+                    )
+                )
+            else:
+                elements: list[cv.Path.PathElement] = [
+                    cv.Path.MoveTo(points[0][0], points[0][1])
+                ]
+                elements.extend(
+                    cv.Path.LineTo(x, y) for x, y in points[1:]
+                )
+                shapes.append(cv.Path(elements=elements, paint=paint))
+        frames = sim.trace.frames[-WAVE_FRAMES:]
+        if frames:
+            shapes.append(
+                cv.Text(
+                    x=wave_x,
+                    y=height - 15,
+                    value=str(frames[0].scan),
+                    style=axis_style,
+                )
+            )
+            shapes.append(
+                cv.Text(
+                    x=width - 60,
+                    y=height - 15,
+                    value=str(frames[-1].scan),
+                    style=axis_style,
+                )
+            )
+        wave_canvas.shapes = shapes
+
     def refresh_sim() -> None:
         """Write the runtime's current memory image into the tables."""
         sim = simulation["value"]
@@ -548,7 +673,20 @@ def main(page: ft.Page) -> None:
             else:
                 trace_status.value = "0 frames." if sim.recording else "Recording off."
                 trace_status.color = ft.Colors.GREY_600
+        render_wave()
         page.update()
+
+    def on_wave_resize(event: cv.CanvasResizeEvent) -> None:
+        wave_size["width"] = float(event.width)
+        wave_size["height"] = float(event.height)
+        render_wave()
+        page.update()
+
+    def on_trace_mode(_: object) -> None:
+        wave = "wave" in (trace_mode.selected or [])
+        wave_canvas.visible = wave
+        trace_view.visible = not wave
+        refresh_sim()
 
     def drive_bool(path: str, value: bool) -> None:
         sim = simulation["value"]
@@ -932,6 +1070,8 @@ def main(page: ft.Page) -> None:
     sim_reset_button.on_click = on_sim_reset
     trace_check.on_change = on_trace_toggle
     clear_trace_button.on_click = on_clear_trace
+    trace_mode.on_change = on_trace_mode
+    wave_canvas.on_resize = on_wave_resize
     page.on_disconnect = lambda _: running.clear()
 
     translate_view = ft.Column(
@@ -1064,11 +1204,13 @@ def main(page: ft.Page) -> None:
                     trace_check,
                     trace_status,
                     clear_trace_button,
+                    trace_mode,
                 ],
                 spacing=12,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             trace_view,
+            wave_canvas,
         ],
         expand=True,
         spacing=14,
