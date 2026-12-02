@@ -7,8 +7,11 @@ cycle 6; the window is deliberately thin over the pieces that already exist.
 
 ## The Translate tab
 
-- **Write or paste** a program in a multiline editor. It opens with the README's
-  conveyor program, which exercises `R_TRIG` and `CTU`.
+- **Write or paste** a program in Flet's `CodeEditor` (`flet-code-editor`):
+  line-number gutter, Python syntax highlighting, folding, and completion for
+  the DSL vocabulary (`plc_program`, `routine`, `TON`, `CTU`, the types and the
+  rest). It opens with the README's conveyor program, which exercises `R_TRIG`
+  and `CTU`.
 - **Open…**, **Save program** and **Save as…** use the native file dialog with a
   `.py` filter. A program is read as UTF-8 and written atomically with LF line
   endings; a name without `.py` gets the suffix. The title bar shows the file
@@ -25,7 +28,10 @@ cycle 6; the window is deliberately thin over the pieces that already exist.
   target, with the source span and the help line. A refusal is a diagnostic, never
   a traceback. Clicking a diagnostic selects its span in the editor and focuses
   it; the span positions are converted to the UTF-16 offsets Flet's
-  `TextSelection` counts.
+  `TextSelection` counts. The same diagnostics also appear as error and warning
+  markers in the gutter, with the help line attached as the issue suggestion.
+  The package's `Issue` model is line-granular, so a mid-line span marks its
+  line.
 - **Write files** writes the artifact into the directory shown in the window,
   through the same atomic `write_artifact` the command line uses.
 - **Controller name** and **processor type** are optional inputs; the processor
@@ -47,7 +53,11 @@ window). It is a soft PLC in the window, not a connection to RSLogix Emulate.
 - **Inputs** lists every `INPUT` tag: a checkbox for a `BOOL` (DI), a text field
   for a numeric type (AI). A driven value is the outside world's value; the
   runtime latches it at the top of the next scan, exactly as the scan model does
-  on a controller.
+  on a controller. These are the only tags the panel writes.
+- **Outputs** lists every `OUTPUT` tag read-only: a BOOL turns green when true,
+  a numeric output shows its value. The program is the only writer, so these
+  have no controls; they are a machine-interface view of the same values in the
+  Tags table.
 - **Step** runs one scan. **Run** scans continuously on the page's event loop
   and shows the scan count; **Pause** stops after the current scan. **Reset**
   power-cycles the program but keeps the inputs an operator is holding, which is
@@ -101,28 +111,25 @@ uv sync --extra gui --extra rockwell
 uv run p2plc gui
 ```
 
-The `gui` extra is `flet[desktop]`; Flet 1.0 split the desktop client out of the
-core package, and without it the window fails to start. The `rockwell` extra is
-`pywinauto`; it is only needed for the two MicroLogix buttons, and those buttons
-need the window to be started from an elevated terminal because both Rockwell
-applications run elevated. Translation and simulation work without either extra.
+The `gui` extra is `flet[desktop]` plus Flet's `flet-code-editor`; Flet 1.0 split
+the desktop client out of the core package, and without it the window fails to
+start. `flet-code-editor` pins `flet==1.0.1` exactly, and its Flutter widget is
+compiled into that version's full desktop client, so no Flutter build is needed.
+The `rockwell` extra is `pywinauto`; it is only needed for the two MicroLogix
+buttons, and those buttons need the window to be started from an elevated
+terminal because both Rockwell applications run elevated. Translation and
+simulation work without either extra.
 
 ## What is next
 
 Ordered by value, and each is a separate decision rather than a promise:
 
-1. **A real code editor.** The spike (`docs/spikes/2026-09-22-flet-code-editor.md`)
-   recommends `flet-code-editor`'s `CodeEditor`, which adds a line-number gutter,
-   Python highlighting and an `Issue` model that maps onto this project's
-   diagnostic codes. The first slice uses `ft.TextField` so it needs no package
-   beyond Flet itself. The editor is a drop-in replacement behind `app.py`; the
-   diagnostic selection logic already exists in `selection_for_span`.
-2. **A trace, not just a snapshot.** The Simulate tab shows the current image;
+1. **A trace, not just a snapshot.** The Simulate tab shows the current image;
    `TraceRecorder` could record a run and draw it beside the table.
-3. **The target's capability report in the window.** `p2plc targets` already lists
+2. **The target's capability report in the window.** `p2plc targets` already lists
    what each pack refuses; showing it beside the target selector would explain a
    refusal before the user writes the construct.
-4. **Packaging.** The spike (`docs/spikes/2026-09-22-flet-packaging.md`) found
+3. **Packaging.** The spike (`docs/spikes/2026-09-22-flet-packaging.md`) found
    `flet pack -D` works and starts faster than one-file. Packaging follows the
    GUI being useful from source.
 
@@ -137,6 +144,6 @@ Ordered by value, and each is a separate decision rather than a promise:
   path between the window and Emulate 500.
 - It does not replace RSLogix Micro or RSLogix Emulate: the buttons drive the
   installed programs' own windows, and those programs must already be installed.
-- It is not a full code editor: one program is open at a time in a plain
-  `TextField`, without a line-number gutter or syntax highlighting. The next
-  slice in the list above is the `flet-code-editor` upgrade.
+- It is not an IEC-aware IDE. The editor highlights the DSL as Python because
+  `flet-code-editor` has no IEC 61131-3 grammar; its issues are line-granular;
+  and one program is open at a time, without find/replace.

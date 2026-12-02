@@ -15,9 +15,10 @@ import threading
 from pathlib import Path
 
 import flet as ft
+import flet_code_editor as fce  # type: ignore[import-untyped]
 
 from ..cli.main import parse_io_map
-from ..diagnostics import DiagnosticSet, Err
+from ..diagnostics import DiagnosticSet, Err, Severity
 from ..ir.nodes import SourceSpan
 from ..rockwell import (
     RockwellError,
@@ -51,6 +52,45 @@ from .simulator import start as start_simulation
 
 MONO = ft.TextStyle(font_family="Consolas", size=12)
 
+# The DSL's own vocabulary, offered by the editor's completion popup. The
+# package has no IEC grammar, so these are completed as plain words.
+AUTOCOMPLETE_WORDS = [
+    "BOOL",
+    "INT",
+    "DINT",
+    "REAL",
+    "TIME",
+    "STRING",
+    "INPUT",
+    "OUTPUT",
+    "INTERNAL",
+    "RETAIN",
+    "INSTANCE",
+    "plc_program",
+    "routine",
+    "ST",
+    "LD",
+    "TON",
+    "TOF",
+    "TP",
+    "RTO",
+    "CTU",
+    "CTD",
+    "CTUD",
+    "R_TRIG",
+    "F_TRIG",
+    "SR",
+    "RS",
+    "PID",
+    "self",
+]
+
+_ISSUE_TYPES = {
+    Severity.ERROR: fce.IssueType.ERROR,
+    Severity.WARNING: fce.IssueType.WARNING,
+    Severity.INFO: fce.IssueType.INFO,
+}
+
 
 def format_value(value: object) -> str:
     """A tag value the way the watch table shows it."""
@@ -65,26 +105,30 @@ def main(page: ft.Page) -> None:
     page.title = "Python2PLC"
     page.padding = 16
     page.theme_mode = ft.ThemeMode.SYSTEM
+    page.window.width = 1440
+    page.window.height = 900
+    page.window.min_width = 1120
+    page.window.min_height = 700
 
-    editor = ft.TextField(
+    editor = fce.CodeEditor(
         value=SAMPLE_PROGRAM,
-        label="Program",
-        multiline=True,
-        min_lines=24,
-        max_lines=30,
+        language=fce.CodeLanguage.PYTHON,
+        code_theme=fce.CodeTheme.ATOM_ONE_DARK,
         text_style=MONO,
+        gutter_style=fce.GutterStyle(show_line_numbers=True, show_errors=True),
+        autocomplete=True,
+        autocomplete_words=AUTOCOMPLETE_WORDS,
         expand=True,
     )
     output = ft.TextField(
         label="Translation",
         multiline=True,
-        min_lines=24,
-        max_lines=30,
+        min_lines=8,
         read_only=True,
         text_style=MONO,
-        expand=True,
+        expand=2,
     )
-    diagnostics = ft.ListView(expand=True, spacing=4, auto_scroll=True)
+    diagnostics = ft.ListView(expand=1, spacing=4, auto_scroll=True)
     status = ft.Text("Press Translate to compile the program.", selectable=True)
 
     # ── The program file ──
@@ -92,7 +136,7 @@ def main(page: ft.Page) -> None:
     open_button = ft.OutlinedButton(content=ft.Text("Open…"))
     save_program_button = ft.OutlinedButton(content=ft.Text("Save program"))
     save_program_as_button = ft.OutlinedButton(content=ft.Text("Save as…"))
-    recent_programs = ft.Dropdown(label="Recent programs", width=460, options=[])
+    recent_programs = ft.Dropdown(label="Recent programs", width=400, options=[])
     picker = ft.FilePicker()
     preferences = ft.SharedPreferences()
     page.services.append(picker)
@@ -115,21 +159,21 @@ def main(page: ft.Page) -> None:
             ft.DropdownOption(key=TARGET_ML1400, text="MicroLogix 1400 (full RSLogix Micro)"),
         ],
     )
-    project = ft.TextField(label="Controller name", value="Conveyor", width=220)
-    processor = ft.TextField(label="Processor type (L5X only)", width=220)
-    outdir = ft.TextField(label="Save directory", value="out", width=220)
+    project = ft.TextField(label="Controller name", value="Conveyor", width=200)
+    processor = ft.TextField(label="Processor type (L5X only)", width=200)
+    outdir = ft.TextField(label="Save directory", value="out", width=170)
     io_map = ft.TextField(
         label="I/O aliases (L5X only, comma-separated)",
         hint_text="DI0=Local:1:I.Data.0, DO0=Local:1:O.Data.0",
-        width=460,
+        width=400,
     )
 
     rss_path = ft.TextField(
         label="Compiled .RSS path",
         hint_text=r"out\Conveyor.RSS",
-        width=420,
+        width=360,
     )
-    station = ft.TextField(label="Emulate station", value="1", width=140)
+    station = ft.TextField(label="Emulate station", value="1", width=130)
     export_button = ft.OutlinedButton(content=ft.Text("Send to Starter Lite"))
     emulate_button = ft.OutlinedButton(content=ft.Text("Run in Emulate 500"))
 
@@ -144,6 +188,8 @@ def main(page: ft.Page) -> None:
         selectable=True,
     )
     sim_inputs = ft.Column([], spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
+    sim_outputs = ft.Column([], spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
+    output_values: dict[str, ft.Text] = {}
     sim_watch = ft.DataTable(
         columns=[
             ft.DataColumn(label=ft.Text("Tag")),
@@ -207,13 +253,25 @@ def main(page: ft.Page) -> None:
         show_recents()
         page.run_task(preferences.set, recent_key, list(recent))
 
+    def forget_recent(path: Path) -> None:
+        """Drop a recent path whose file has disappeared."""
+        item = str(path)
+        if item not in recent:
+            return
+        recent.remove(item)
+        show_recents()
+        page.run_task(preferences.set, recent_key, list(recent))
+
     def open_program(path: Path) -> None:
         try:
             source = read_program(path)
         except (OSError, UnicodeDecodeError) as exc:
+            if not path.exists():
+                forget_recent(path)
             set_status(f"Could not open {path}: {exc}", ft.Colors.RED_400)
             return
         editor.value = source
+        editor.selection = ft.TextSelection(base_offset=0, extent_offset=0)
         program_file["value"] = path
         saved_program["value"] = source
         dirty["value"] = False
@@ -224,6 +282,7 @@ def main(page: ft.Page) -> None:
         current["value"] = None
         output.value = ""
         diagnostics.controls.clear()
+        editor.issues = []
         set_status(f"Opened {path}.", ft.Colors.GREEN_400)
 
     def cancel_open(_: object) -> None:
@@ -343,7 +402,7 @@ def main(page: ft.Page) -> None:
     async def jump_to(span: SourceSpan) -> None:
         start, end = selection_for_span(editor.value or "", span)
         editor.selection = ft.TextSelection(base_offset=start, extent_offset=end)
-        await editor.focus()  # type: ignore[no-untyped-call]
+        await editor.focus()
         set_status(f"Selected {span}.", ft.Colors.BLUE_400)
 
     def station_number() -> int | None:
@@ -359,6 +418,7 @@ def main(page: ft.Page) -> None:
 
     def show_diagnostics(found: DiagnosticSet) -> None:
         diagnostics.controls.clear()
+        issues: list[fce.Issue] = []
         for diagnostic in found.items:
             where = f"{diagnostic.span}: " if diagnostic.span is not None else ""
             line = f"{where}{diagnostic.severity.value} {diagnostic.code}: {diagnostic.message}"
@@ -375,7 +435,17 @@ def main(page: ft.Page) -> None:
                 item.on_tap = lambda event, selected=span: page.run_task(
                     jump_to, selected
                 )
+                issues.append(
+                    fce.Issue(
+                        # Issue lines are 0-indexed; SourceSpan lines are 1-based.
+                        line=max(span.line - 1, 0),
+                        message=f"{diagnostic.code}: {diagnostic.message}",
+                        type=_ISSUE_TYPES[diagnostic.severity],
+                        suggestion=diagnostic.help,
+                    )
+                )
             diagnostics.controls.append(item)
+        editor.issues = issues
         page.update()
 
     def sim_set_status(text: str, colour: str) -> None:
@@ -401,16 +471,46 @@ def main(page: ft.Page) -> None:
                 )
             )
 
+    def build_outputs(sim: Simulation) -> None:
+        """Lay out the read-only outputs column."""
+        output_values.clear()
+        sim_outputs.controls.clear()
+        if not sim.outputs:
+            sim_outputs.controls.append(
+                ft.Text("This program declares no outputs.", color=ft.Colors.GREY_600)
+            )
+            return
+        for tag in sim.outputs:
+            value = ft.Text("", size=14)
+            output_values[tag.path] = value
+            sim_outputs.controls.append(
+                ft.Row(
+                    [
+                        ft.Text(tag.name, tooltip=tag.doc),
+                        value,
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                )
+            )
+
     def refresh_sim() -> None:
-        """Write the runtime's current memory image into the watch table."""
+        """Write the runtime's current memory image into the tables."""
         sim = simulation["value"]
         if sim is None:
             for value in watch_values.values():
+                value.value = ""
+            for value in output_values.values():
                 value.value = ""
         else:
             snapshot = sim.snapshot()
             for tag in sim.watches:
                 watch_values[tag.path].value = format_value(snapshot.get(tag.path))
+            for tag in sim.outputs:
+                raw = snapshot.get(tag.path)
+                cell = output_values[tag.path]
+                cell.value = format_value(raw)
+                if tag.is_bool:
+                    cell.color = ft.Colors.GREEN_400 if raw else ft.Colors.GREY_500
         page.update()
 
     def drive_bool(path: str, value: bool) -> None:
@@ -586,6 +686,8 @@ def main(page: ft.Page) -> None:
         if isinstance(result, Err):
             simulation["value"] = None
             sim_inputs.controls.clear()
+            sim_outputs.controls.clear()
+            output_values.clear()
             watch_values.clear()
             sim_watch.rows.clear()
             sim_step_button.disabled = True
@@ -601,6 +703,7 @@ def main(page: ft.Page) -> None:
         sim = result.value
         simulation["value"] = sim
         build_inputs(sim)
+        build_outputs(sim)
         build_watch(sim)
         sim_step_button.disabled = False
         sim_run_button.disabled = False
@@ -778,7 +881,13 @@ def main(page: ft.Page) -> None:
 
     translate_view = ft.Column(
         [
-            ft.Row([target, project, processor, outdir, io_map], wrap=True, spacing=12),
+            ft.Container(height=10),
+            ft.Row(
+                [target, project, processor, outdir, io_map],
+                wrap=True,
+                spacing=12,
+                run_spacing=8,
+            ),
             ft.Row(
                 [
                     rss_path,
@@ -786,13 +895,15 @@ def main(page: ft.Page) -> None:
                     export_button,
                     emulate_button,
                     ft.Text(
-                        "Starter Lite / Emulate 500 (Windows, run as administrator)",
+                        "Starter Lite / Emulate 500 - Windows, elevated",
                         color=ft.Colors.GREY_600,
-                        size=12,
+                        size=11,
                     ),
                 ],
                 wrap=True,
                 spacing=12,
+                run_spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 visible=sys.platform == "win32",
             ),
             ft.Row(
@@ -805,6 +916,7 @@ def main(page: ft.Page) -> None:
                 ],
                 wrap=True,
                 spacing=12,
+                run_spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             ft.Row(
@@ -812,7 +924,6 @@ def main(page: ft.Page) -> None:
                     ft.Column([editor], expand=3),
                     ft.Column(
                         [
-                            output,
                             ft.Row(
                                 [
                                     ft.FilledButton(
@@ -823,12 +934,15 @@ def main(page: ft.Page) -> None:
                                         content=ft.Text("Write files"),
                                         on_click=on_save,
                                     ),
-                                ]
+                                ],
+                                spacing=8,
                             ),
+                            output,
                             ft.Text("Diagnostics", weight=ft.FontWeight.BOLD),
                             diagnostics,
                         ],
                         expand=2,
+                        spacing=8,
                     ),
                 ],
                 expand=True,
@@ -838,11 +952,12 @@ def main(page: ft.Page) -> None:
             status,
         ],
         expand=True,
-        spacing=12,
+        spacing=14,
     )
 
     simulate_view = ft.Column(
         [
+            ft.Container(height=10),
             ft.Row(
                 [
                     sim_start_button,
@@ -853,6 +968,7 @@ def main(page: ft.Page) -> None:
                 ],
                 wrap=True,
                 spacing=12,
+                run_spacing=8,
             ),
             sim_status,
             ft.Row(
@@ -861,6 +977,13 @@ def main(page: ft.Page) -> None:
                         [
                             ft.Text("Inputs", weight=ft.FontWeight.BOLD),
                             sim_inputs,
+                        ],
+                        expand=1,
+                    ),
+                    ft.Column(
+                        [
+                            ft.Text("Outputs", weight=ft.FontWeight.BOLD),
+                            sim_outputs,
                         ],
                         expand=1,
                     ),
@@ -882,16 +1005,23 @@ def main(page: ft.Page) -> None:
             ),
         ],
         expand=True,
-        spacing=12,
+        spacing=14,
     )
 
     page.add(
         ft.Column(
             [
-                ft.Text("Python2PLC", size=26, weight=ft.FontWeight.BOLD),
-                ft.Text(
-                    "Write a program, translate it, or run it in the built-in soft PLC.",
-                    color=ft.Colors.GREY_600,
+                ft.Row(
+                    [
+                        ft.Text("Python2PLC", size=24, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            "write, translate, simulate",
+                            color=ft.Colors.GREY_600,
+                            size=13,
+                        ),
+                    ],
+                    spacing=12,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Tabs(
                     length=2,
@@ -916,7 +1046,7 @@ def main(page: ft.Page) -> None:
                 ),
             ],
             expand=True,
-            spacing=12,
+            spacing=10,
         )
     )
     # Send the initial tree (which mounts the picker and preferences services)

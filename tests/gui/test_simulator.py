@@ -42,6 +42,15 @@ def test_the_sample_program_seals_in_and_stops() -> None:
     assert simulation.snapshot()["Conveyor.run_motor"] is False
 
 
+def test_the_sample_outputs_are_listed_read_only() -> None:
+    result = start(SAMPLE_PROGRAM)
+    assert isinstance(result, Ok), result.diagnostics.items
+    simulation = result.value
+    assert {tag.name for tag in simulation.outputs} == {"run_motor"}
+    assert simulation.outputs[0].is_bool
+    assert "run_motor" not in {tag.name for tag in simulation.inputs}
+
+
 def test_the_counter_value_is_in_the_watch_table() -> None:
     result = start(SAMPLE_PROGRAM)
     assert isinstance(result, Ok), result.diagnostics.items
