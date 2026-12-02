@@ -138,9 +138,9 @@ uses:
 - press **Write files** to write the artifact atomically into the directory in
   the window;
 - open **Simulate** to compile the same source into the built-in soft PLC, drive
-  its `INPUT` tags, read its `OUTPUT` tags, record a per-scan trace of the I/O,
-  step or run scans, and watch every tag — including timer and counter members
-  such as `parts.CV`.
+  its `INPUT` tags, read its `OUTPUT` tags, record a per-scan trace of the I/O as
+  a table or waveform, step or run scans, and watch every tag — including timer
+  and counter members such as `parts.CV`.
 
 It opens with the quick-start conveyor program, whose `R_TRIG` and `CTU` the L5X
 target now maps, so both targets produce output on the first press. Programs using
@@ -212,11 +212,12 @@ The build is deliberately narrow, and this list is what it does not do:
 - **The GUI is an editor and a soft PLC.** `p2plc gui` opens and saves `.py`
   programs, compiles, shows the artifact with clickable diagnostics and gutter
   markers, and runs the soft-PLC scan in its Simulate tab with a per-scan I/O
-  trace. The trace is a capped text table, not a waveform; the editor highlights
-  the DSL as Python because there is no IEC grammar for it, and its issue
-  markers are line-granular. On Windows the optional Rockwell buttons can load
-  and run the generated `.RSS` in Emulate 500, but they do not read or write its
-  I/O. `docs/gui.md` lists the next slices.
+  trace, shown as a table or a waveform. The trace is capped at 1000 frames and
+  is not yet exportable; the editor highlights the DSL as Python because there
+  is no IEC grammar for it, and its issue markers are line-granular. On Windows
+  the optional Rockwell buttons can load and run the generated `.RSS` in Emulate
+  500, but they do not read or write its I/O. `docs/gui.md` lists the next
+  slices.
 
 ## Where to look next
 

@@ -59,11 +59,15 @@ window). It is a soft PLC in the window, not a connection to RSLogix Emulate.
   have no controls; they are a machine-interface view of the same values in the
   Tags table.
 - **Trace** records the machine interface once per scan — every `INPUT` and
-  `OUTPUT` — as an aligned text table. It is on by default. **Record trace**
-  stops or resumes recording without discarding frames, and **Clear trace**
-  drops them. A run keeps at most 1000 frames while the panel shows the last
-  100, newest scan first; a program with no I/O falls back to every watchable
-  tag. The trace is a table, not a waveform.
+  `OUTPUT`. It is on by default. **Record trace** stops or resumes recording
+  without discarding frames, and **Clear trace** drops them. A run keeps at
+  most 1000 frames while the panel shows the last 100; a program with no I/O
+  falls back to every watchable tag.
+- The trace has two views. **Table** is an aligned text table with the newest
+  scan first. **Waveform** draws one lane per tag, inputs in blue, outputs in
+  green and other tags in amber; BOOL lanes step at their transitions and
+  numeric lanes are scaled to their own min..max, so mixed units stay readable.
+  The waveform runs oldest on the left to newest on the right.
 - **Step** runs one scan. **Run** scans continuously on the page's event loop
   and shows the scan count; **Pause** stops after the current scan. **Reset**
   power-cycles the program but keeps the inputs an operator is holding, which is
@@ -130,9 +134,8 @@ simulation work without either extra.
 
 Ordered by value, and each is a separate decision rather than a promise:
 
-1. **A waveform view of the trace.** The Simulate tab records transitions but
-   draws them as text. `Trace.changed` already returns the scans where a tag
-   moved; a compact waveform per tag would read faster than a table.
+1. **Save the trace.** The panel shows it but cannot export it; a CSV through
+   the same file picker would let a run be compared or archived.
 2. **The target's capability report in the window.** `p2plc targets` already lists
    what each pack refuses; showing it beside the target selector would explain a
    refusal before the user writes the construct.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from p2plc.diagnostics import Err, Ok
 from p2plc.gui.controller import SAMPLE_PROGRAM
-from p2plc.gui.simulator import start, trace_text
+from p2plc.gui.simulator import start, trace_text, waveform_lanes
 from p2plc.sim import Frame, Trace
 
 DIVIDER = '''
@@ -156,6 +156,50 @@ def test_trace_text_is_an_aligned_table() -> None:
     newest = trace_text(trace, newest_first=True).splitlines()
     assert newest[1].split() == ["1", "True", "2"]
     assert newest[2].split() == ["0", "False", "1"]
+
+
+def test_a_boolean_waveform_steps_at_its_transitions() -> None:
+    trace = Trace(
+        frames=(
+            Frame(0, {"a": False}),
+            Frame(1, {"a": True}),
+            Frame(2, {"a": True}),
+        ),
+        columns=("a",),
+    )
+    (lane,) = waveform_lanes(trace)
+    assert lane.is_bool
+    assert lane.points == (
+        (0.0, 0.0),
+        (0.5, 0.0),
+        (0.5, 1.0),
+        (1.0, 1.0),
+    )
+    assert lane.last == "True"
+
+
+def test_a_numeric_waveform_is_scaled_to_its_own_range() -> None:
+    trace = Trace(
+        frames=(
+            Frame(0, {"n": 0}),
+            Frame(1, {"n": 10}),
+            Frame(2, {"n": 5}),
+        ),
+        columns=("n",),
+    )
+    (lane,) = waveform_lanes(trace)
+    assert not lane.is_bool
+    assert lane.points == ((0.0, 0.0), (0.5, 1.0), (1.0, 0.5))
+    assert lane.last == "5"
+
+
+def test_waveform_lanes_are_named_and_capped() -> None:
+    frames = tuple(Frame(i, {"a": bool(i % 2), "b": i}) for i in range(4))
+    trace = Trace(frames=frames, columns=("a", "b"))
+    lanes = waveform_lanes(trace, labels=("A", "B"), max_lanes=1)
+    assert len(lanes) == 1
+    assert lanes[0].label == "A"
+    assert waveform_lanes(Trace()) == ()
 
 
 def test_a_scan_time_must_be_positive() -> None:
