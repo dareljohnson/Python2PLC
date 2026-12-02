@@ -1,11 +1,11 @@
 # The editor GUI
 
 `p2plc gui` opens a desktop window with a program editor, a target selector, a
-generated-file preview, and the compiler's diagnostics. It is the first slice of
-the Flet sub-project the roadmap lists as cycle 6; the window is deliberately
-thin over the pieces that already exist.
+generated-file preview, the compiler's diagnostics, and the soft PLC from
+`p2plc sim`. It is the first slice of the Flet sub-project the roadmap lists as
+cycle 6; the window is deliberately thin over the pieces that already exist.
 
-## What the first slice does
+## The Translate tab
 
 - **Write or paste** a program in a multiline editor. It opens with the README's
   conveyor program, which exercises `R_TRIG` and `CTU`.
@@ -25,6 +25,31 @@ thin over the pieces that already exist.
 - **I/O aliases** is the window's `--io-map`: `DI0=Local:1:I.Data.0,
   DO0=Local:1:O.Data.0`. Mapped channels become alias tags and stop warning;
   unmapped ones keep `W-CAP-013`.
+
+## The Simulate tab
+
+**Simulate** compiles the Program source shown in the Translate tab into the same
+`ScanRuntime` the `p2plc sim` command runs (`gui/simulator.py`, tested without a
+window). It is a soft PLC in the window, not a connection to RSLogix Emulate.
+
+- **Scan time** is milliseconds per scan. **Start simulation** compiles the
+  source and builds the runtime; a refused program shows its diagnostics and
+  leaves the controls disabled.
+- **Inputs** lists every `INPUT` tag: a checkbox for a `BOOL` (DI), a text field
+  for a numeric type (AI). A driven value is the outside world's value; the
+  runtime latches it at the top of the next scan, exactly as the scan model does
+  on a controller.
+- **Step** runs one scan. **Run** scans continuously on the page's event loop
+  and shows the scan count; **Pause** stops after the current scan. **Reset**
+  power-cycles the program but keeps the inputs an operator is holding, which is
+  `TagStore.reset`'s rule.
+- **Tags** is the watch table: every scalar in declaration order, including
+  function-block members such as `parts.CV`, `parts.Q` and `edge.Q`. Values are
+  the latched image, so an input the operator just changed appears on the table
+  after the next scan.
+- A runtime fault (division by zero is `E-RUN-001`, a math domain error is
+  `E-RUN-002`) stops the scan, shows the code and source span, and holds the
+  outputs at their last values. Reset clears it.
 
 ## Starter Lite and Emulate 500 (Windows, optional)
 
@@ -87,10 +112,8 @@ Ordered by value, and each is a separate decision rather than a promise:
    for.
 3. **Open and save `.py` programs**, with a recent-files list. The window currently
    takes text, not a path.
-4. **The simulator panel.** The same `ScanRuntime` / `TraceRecorder` the `sim`
-   command uses can sit beside the editor: drive inputs, step scans, and show the
-   tag table or a trace. This is where the GUI becomes more than a compiler front
-   end.
+4. **A trace, not just a snapshot.** The Simulate tab shows the current image;
+   `TraceRecorder` could record a run and draw it beside the table.
 5. **The target's capability report in the window.** `p2plc targets` already lists
    what each pack refuses; showing it beside the target selector would explain a
    refusal before the user writes the construct.
@@ -103,9 +126,9 @@ Ordered by value, and each is a separate decision rather than a promise:
 - It does not validate the generated file with Studio 5000 or CCW; no such
   product is installed. The window shows the document the pack produced, not a
   vendor-accepted document.
-- It does not run the program live in a simulator panel. On Windows it can load
-  the generated `.RSS` into Emulate 500 and start the scan (the optional
-  buttons), but it does not simulate I/O or show tag values; RSLinx Classic Lite
-  has no DDE/OPC, so there is no data path from the window.
+- It does not read or write tags in RSLogix Emulate. The Simulate tab runs
+  Python2PLC's own `ScanRuntime`; the optional Windows buttons only load and run
+  the generated `.RSS`. RSLinx Classic Lite has no DDE/OPC, so there is no data
+  path between the window and Emulate 500.
 - It does not replace RSLogix Micro or RSLogix Emulate: the buttons drive the
   installed programs' own windows, and those programs must already be installed.
