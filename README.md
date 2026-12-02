@@ -181,15 +181,15 @@ The build is deliberately narrow, and this list is what it does not do:
   literal range (statically unrolled), a guarded `return`, BOOL logic with
   real `BST`/`NXB`/`BND` branch rungs, first-scan seeding of declared values,
   `TON`/`TOF`/`TP`, `CTU`/`CTD`/`CTUD`, `R_TRIG`, `F_TRIG`, `SR`/`RS`, integer
-  arithmetic (`ADD`/`SUB`/`MUL`/`DIV`, including nested expressions and
-  comparisons; temporaries are `N7` words), and the `INT` standard functions
-  `ABS`/`MIN`/`MAX`/`LIMIT`/`SEL`; a block call inside a branch or loop or
-  after a return, a for loop that is not statically unrollable, division by a
-  literal zero, analog I/O, TIME tags, timer `.ET` reads, an explicit
-  `PT=`/`PV=`, and the remaining functions (`SQRT`, conversions) are refused by
-  name. The `examples/` directory has five plant programs — water treatment,
-  logistics hub, HVAC, brewery and an automotive station — that compile to
-  this target. The 1100 can use the free Starter Lite edition; the 1400 needs
+  arithmetic (`ADD`/`SUB`/`MUL`/`DIV`, `%` and unary minus, including nested
+  expressions and comparisons; temporaries are `N7` words), and the `INT`
+  standard functions `ABS`/`MIN`/`MAX`/`LIMIT`/`SEL`; a block call inside a
+  branch or loop or after a return, a for loop that is not statically
+  unrollable, division or modulo by a literal zero, analog I/O, TIME tags,
+  timer `.ET` reads, an explicit `PT=`/`PV=`, and the remaining functions
+  (`SQRT`, conversions) are refused by name. The `examples/` directory has six
+  plant programs — water treatment, logistics hub, HVAC, brewery, an
+  automotive station and a bottling line — that compile to this target. The 1100 can use the free Starter Lite edition; the 1400 needs
   the paid full edition. The optional Windows GUI buttons can enter the
   listing in Starter Lite, create or grow its data files, import its
   address/symbol database, and save a compiled `.RSS`; the target itself still
@@ -212,4 +212,4 @@ The build is deliberately narrow, and this list is what it does not do:
 | `docs/dsl-reference.md` | Every type, tag, block, function and operator in the dialect, and the diagnostic families |
 | `docs/simulator.md` | What each instruction does, scan by scan, and where the simulator deliberately differs from Rockwell |
 | `tests/golden/` | Seven worked programs with their expected output — the shortest path to seeing what the DSL looks like in practice |
-| `examples/` | Five industrial programs — water treatment, logistics, HVAC, brewery, automotive — compiled for the MicroLogix target |
+| `examples/` | Six industrial programs — water treatment, logistics, HVAC, brewery, automotive, bottling — compiled for the MicroLogix target |

@@ -1,8 +1,8 @@
 # Industrial examples
 
-Five controller programs written in the Python2PLC dialect, each chosen for a
-different plant and each exercising its own mix of the supported instruction
-set. They are ordinary Python files: build one for a MicroLogix 1100 with
+Six 1100 controller programs written in the Python2PLC dialect (plus the
+ml1400-only PID example), each chosen for a different plant and each
+exercising its own mix of the supported instruction set. They are ordinary Python files: build one for a MicroLogix 1100 with
 
 ```console
 uv run p2plc build examples/water_treatment.py --target ml1100 -o out/
@@ -19,13 +19,15 @@ and paste `out/WaterTreatment.LAD.txt` into Starter Lite, or use the GUI's
 | `hvac.py` | HVAC | Fan seal-in branch, proof-of-flow delay, heat/cool staging, self-resetting filter `TON` + `CTU` periods, filter-service `if/else` |
 | `brewery.py` | Brewery | Four-step `if/elif` brew sequence (fill, heat, drain, count), fill/boil timers, tank-full branch, batch `CTU` |
 | `assembly_line.py` | Automotive line | Clamp seal-in branch, robot interlock, accept/reject edge counters, alarm branch, reject-count line stop `if/else` |
+| `bottling_line.py` | Bottling | Two-head alternation with `%` (DIV/MUL/SUB), signed `NEG` offset, manual/vision reject branch |
 | `water_treatment_pid.py` | Water treatment | `PID` wet-well level loop, VFD interlock, high/low level cutouts — **ml1400 only** |
 
 Every example uses only instructions the MicroLogix target claims: bit logic
-and branches, `TON`, `CTU`, `R_TRIG`, comparisons, integer arithmetic,
-`MAX`/`MIN`/`LIMIT`/`SEL` and first-scan tag seeding. Analog inputs, TIME
-tags, `%`, block calls inside branches and unrolled loops are deliberately
-absent; the target refuses those by name.
+and branches, `TON`, `CTU`, `R_TRIG`, comparisons, integer arithmetic
+(`ADD`/`SUB`/`MUL`/`DIV`, `%` and unary minus), `MAX`/`MIN`/`LIMIT`/`SEL` and
+first-scan tag seeding. Analog inputs, TIME tags, block calls inside branches
+and non-literal loop bounds are deliberately absent; the target refuses those
+by name.
 
 `water_treatment_pid.py` is the one **ml1400-only** example: the installed
 help lists `PID` for the 1200/1400/1500, not the 1100, so `ml1100` refuses it

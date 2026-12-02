@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 import time
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ..targets.micrologix.ladder import DataFile
-from .errors import StarterLiteError
+from .errors import RockwellError, StarterLiteError
 from .paths import find_starter_lite
 from .ui import (
     child_class,
@@ -78,7 +79,7 @@ def export_project(
     _ensure_data_files(app, window, data_files)
     _import_database(app, window, database_csv)
     _dismiss_search_prompt(app)
-    _enter_rungs(window, entered)
+    _enter_rungs(app, window, entered)
     _verify(app, window)
     _save_as(app, window, target)
     _close_project(app, window)
@@ -358,7 +359,26 @@ def _import_database(app: Any, window: Any, csv_text: str) -> None:
         path.unlink(missing_ok=True)
 
 
-def _enter_rungs(window: Any, rungs: Sequence[str]) -> None:
+def _open_rung_editor(app: Any, window: Any, ladder: Any) -> Any:
+    """Enter on the selected rung opens its editor; retry if focus was lost."""
+    for _attempt in range(3):
+        _dismiss_search_prompt(app)
+        with contextlib.suppress(Exception):
+            ladder.set_focus()
+        ladder.type_keys("{ENTER}")
+        time.sleep(0.6)
+        try:
+            return main_edit(window)
+        except RockwellError:
+            press(window.handle, "{ESC}")
+            time.sleep(0.3)
+            with contextlib.suppress(Exception):
+                ladder.click_input()
+            time.sleep(0.3)
+    raise StarterLiteError("Starter Lite did not open the rung editor.")
+
+
+def _enter_rungs(app: Any, window: Any, rungs: Sequence[str]) -> None:
     ladder = mdi_child(window, "LAD 2", timeout=10)
     if ladder is None:
         raise StarterLiteError("The LAD 2 editor was not found.")
@@ -372,9 +392,7 @@ def _enter_rungs(window: Any, rungs: Sequence[str]) -> None:
         if index:
             ladder.type_keys("{DOWN}")
             time.sleep(0.3)
-        ladder.type_keys("{ENTER}")
-        time.sleep(0.5)
-        edit = main_edit(window)
+        edit = _open_rung_editor(app, window, ladder)
         edit.type_keys(rung, with_spaces=True, pause=0.01)
         time.sleep(0.4)
         actual = str(edit.window_text()).strip()

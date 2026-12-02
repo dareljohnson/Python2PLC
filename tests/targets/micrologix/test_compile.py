@@ -630,6 +630,30 @@ def test_arithmetic_inside_a_condition_uses_a_temp_word() -> None:
     assert "Data files (minimum element counts):\nB3 1\nN7 7\nC5 1" in text
 
 
+def test_modulo_becomes_divide_multiply_subtract() -> None:
+    source = MATH.replace(
+        "self.total = self.parts.CV + 5",
+        "self.total = self.a % self.b",
+    )
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR DIV N7:0 N7:1 N7:6 EOR" in text
+    assert "SOR MUL N7:6 N7:1 N7:7 EOR" in text
+    assert "SOR SUB N7:0 N7:7 N7:2 EOR" in text
+    assert "Data files (minimum element counts):\nN7 8\nC5 1" in text
+
+
+def test_negation_becomes_neg() -> None:
+    source = MATH.replace("self.diff = self.a - self.b", "self.diff = -self.a")
+    result = build(source)
+    assert isinstance(result, Ok), result.diagnostics.items
+    text = result.value.artifact.text
+    assert "SOR NEG N7:0 N7:6 EOR" in text
+    assert "SOR MOV N7:6 N7:3 EOR" in text
+    assert "Data files (minimum element counts):\nN7 7\nC5 1" in text
+
+
 def test_division_by_a_literal_zero_is_refused() -> None:
     source = MATH.replace("self.quotient = self.a / self.b", "self.quotient = self.a / 0")
     result = build(source)

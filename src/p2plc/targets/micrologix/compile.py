@@ -51,6 +51,7 @@ from .ladder import (
     io_address,
     mov,
     mul,
+    negate,
     ons,
     ote,
     otl,
@@ -89,7 +90,9 @@ NEGATED_COMPARE = {
     BinaryOp.GT: BinaryOp.LE,
     BinaryOp.GE: BinaryOp.LT,
 }
-_ARITHMETIC = frozenset({BinaryOp.ADD, BinaryOp.SUB, BinaryOp.MUL, BinaryOp.DIV})
+_ARITHMETIC = frozenset(
+    {BinaryOp.ADD, BinaryOp.SUB, BinaryOp.MUL, BinaryOp.DIV, BinaryOp.MOD}
+)
 MATH = {
     BinaryOp.ADD: add,
     BinaryOp.SUB: sub,
@@ -411,8 +414,8 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
             return _validate_call(call)
         case Unary(op=UnaryOp.NOT, operand=operand):
             return _validate_expression(operand)
-        case Unary(op=UnaryOp.NEG, span=span):
-            return [_unsupported(expression, "negation", span)]
+        case Unary(op=UnaryOp.NEG, operand=operand):
+            return _validate_expression(operand)
         case Unary():
             return []
         case Binary(op=op, left=left, right=right, span=span):
@@ -422,7 +425,11 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
                 return [*_validate_expression(left), *_validate_expression(right)]
             if op in _ARITHMETIC:
                 problems: list[Diagnostic] = []
-                if op is BinaryOp.DIV and isinstance(right, Lit) and right.value == 0:
+                if (
+                    op in (BinaryOp.DIV, BinaryOp.MOD)
+                    and isinstance(right, Lit)
+                    and right.value == 0
+                ):
                     problems.append(
                         _unsupported(
                             expression,
@@ -715,6 +722,17 @@ class _Compiler:
                 temp = self.temp_int()
                 self.rungs.append(rung(MATH[op](left_value, right_value, temp)))
                 return temp
+            case Binary(op=BinaryOp.MOD, left=left, right=right):
+                left_value = self.value(left)
+                right_value = self.value(right)
+                temp = self.temp_int()
+                self.modulo(left_value, right_value, temp)
+                return temp
+            case Unary(op=UnaryOp.NEG, operand=operand):
+                source = self.value(operand)
+                temp = self.temp_int()
+                self.rungs.append(rung(negate(source, temp)))
+                return temp
             case Call(func=func, args=args) if func in SUPPORTED_FUNCTIONS:
                 temp = self.temp_int()
                 self.function(func, args, temp)
@@ -914,6 +932,10 @@ class _Compiler:
                         self.assign_bit(value, destination, guard)
                     else:
                         self.rungs.append(rung(*self.condition(value), ote(destination)))
+                elif isinstance(value, Binary) and value.op is BinaryOp.MOD:
+                    left_value = self.value(value.left)
+                    right_value = self.value(value.right)
+                    self.modulo(left_value, right_value, destination, guard)
                 elif isinstance(value, Binary) and value.op in MATH:
                     left_value = self.value(value.left)
                     right_value = self.value(value.right)
@@ -1068,6 +1090,20 @@ class _Compiler:
                 )
             case _:
                 raise AssertionError(f"validated but uncompiled: {statement!r}")
+
+    def modulo(
+        self,
+        left: str,
+        right: str,
+        destination: str,
+        guard: tuple[str, ...] = (),
+    ) -> None:
+        """IEC MOD as ``a - (a / b) * b``; DIV truncating toward zero keeps the sign."""
+        quotient = self.temp_int()
+        product = self.temp_int()
+        self.rungs.append(rung(div(left, right, quotient)))
+        self.rungs.append(rung(mul(quotient, right, product)))
+        self.rungs.append(rung(*guard, sub(left, product, destination)))
 
     def function(
         self,
