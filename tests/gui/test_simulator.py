@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from p2plc.diagnostics import Err, Ok
 from p2plc.gui.controller import SAMPLE_PROGRAM
-from p2plc.gui.simulator import start
+from p2plc.gui.simulator import start, trace_text
+from p2plc.sim import Frame, Trace
 
 DIVIDER = '''
 from p2plc import INT, INPUT, INTERNAL, plc_program, routine, ST
@@ -90,6 +91,71 @@ def test_a_runtime_fault_is_returned_and_stops_the_scan() -> None:
 def test_a_refused_program_does_not_start() -> None:
     result = start("this is not a program")
     assert isinstance(result, Err)
+
+
+def test_a_trace_records_the_machine_interface() -> None:
+    result = start(SAMPLE_PROGRAM, trace=True)
+    assert isinstance(result, Ok), result.diagnostics.items
+    simulation = result.value
+    assert simulation.recording
+    simulation.drive("Conveyor.stop_btn", True)
+    simulation.drive("Conveyor.start_btn", True)
+    assert simulation.step() is None
+    trace = simulation.trace
+    assert len(trace) == 1
+    assert trace.columns == (
+        "Conveyor.start_btn",
+        "Conveyor.stop_btn",
+        "Conveyor.run_motor",
+    )
+    assert trace.last.values["Conveyor.run_motor"] is True
+    lines = trace_text(trace, labels=simulation.trace_labels).splitlines()
+    assert lines[0].split() == ["scan", "start_btn", "stop_btn", "run_motor"]
+    assert lines[1].split() == ["0", "True", "True", "True"]
+
+
+def test_tracing_can_be_stopped_and_cleared() -> None:
+    result = start(SAMPLE_PROGRAM)
+    assert isinstance(result, Ok), result.diagnostics.items
+    simulation = result.value
+    assert not simulation.recording
+    simulation.set_trace(True)
+    simulation.step()
+    assert len(simulation.trace) == 1
+    simulation.set_trace(False)
+    simulation.step()
+    assert len(simulation.trace) == 1
+    simulation.clear_trace()
+    assert len(simulation.trace) == 0
+
+
+def test_a_trace_is_bounded() -> None:
+    result = start(SAMPLE_PROGRAM, trace=True, trace_limit=2)
+    assert isinstance(result, Ok), result.diagnostics.items
+    simulation = result.value
+    simulation.step()
+    simulation.step()
+    simulation.step()
+    assert len(simulation.trace) == 2
+    assert simulation.trace_full
+
+
+def test_trace_text_is_an_aligned_table() -> None:
+    trace = Trace(
+        frames=(
+            Frame(0, {"a": False, "b": 1}),
+            Frame(1, {"a": True, "b": 2}),
+        ),
+        columns=("a", "b"),
+    )
+    lines = trace_text(trace).splitlines()
+    assert lines[0].split() == ["scan", "a", "b"]
+    assert lines[1].split() == ["0", "False", "1"]
+    assert lines[2].split() == ["1", "True", "2"]
+    assert len(trace_text(trace, limit=1).splitlines()) == 2
+    newest = trace_text(trace, newest_first=True).splitlines()
+    assert newest[1].split() == ["1", "True", "2"]
+    assert newest[2].split() == ["0", "False", "1"]
 
 
 def test_a_scan_time_must_be_positive() -> None:
