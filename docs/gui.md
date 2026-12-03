@@ -20,7 +20,16 @@ cycle 6; the window is deliberately thin over the pieces that already exist.
 - **Recent programs** is the last five opened or saved paths; the list survives
   a restart in Flet's shared preferences. Choosing one opens it.
 - **Choose a target**: IEC 61131-3 Structured Text, Studio 5000 `.L5X`, or the
-  MicroLogix 1100/1400 rung listing for RSLogix Micro.
+  MicroLogix 1100/1400 rung listing for RSLogix Micro. A program with
+  subroutine files lists its LAD 3+ files in the artifact; the Starter Lite
+  export creates those program files in the project and enters their rungs
+  after LAD 2.
+- **Capabilities** beside the selector shows what the current target can write:
+  its languages, blocks, functions and file instructions, plus every construct
+  it refuses and the reason. The one-line hint above the button gives the counts and the first few
+  refusal names; the dialog shortens the registry's manual evidence to the first
+  sentence. IEC is a generator rather than a controller pack, and the report
+  says so instead of inventing a refusal table.
 - **Translate** runs `compile_source`, then `emit_project` for IEC or
   `build_target` for a controller target. The preview shows exactly the bytes a
   save would write.
@@ -138,10 +147,7 @@ simulation work without either extra.
 
 Ordered by value, and each is a separate decision rather than a promise:
 
-1. **The target's capability report in the window.** `p2plc targets` already lists
-   what each pack refuses; showing it beside the target selector would explain a
-   refusal before the user writes the construct.
-2. **Packaging.** The spike (`docs/spikes/2026-09-22-flet-packaging.md`) found
+1. **Packaging.** The spike (`docs/spikes/2026-09-22-flet-packaging.md`) found
    `flet pack -D` works and starts faster than one-file. Packaging follows the
    GUI being useful from source.
 

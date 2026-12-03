@@ -390,11 +390,10 @@ def test_w_cap_012_when_a_time_tag_is_retyped() -> None:
 def test_w_cap_012_for_an_array_of_time() -> None:
     """A TIME tag is a TIME tag at its element type too, and only `base_type` says so.
 
-    No DSL construct builds an `ArrayType` — measured, it appears in `ir/types.py`
-    and in hand-built IRs, nowhere else — so this program is written out by hand,
-    the way the cases above are. The tag's initial value is left off rather than
-    given a sequence `InitialValue` does not admit: what is under test is the walk,
-    and the walk reads the declaration.
+    The DSL builds integer arrays, but a TIME array is still hand-built: the
+    frontend's element type must be an integer. The tag's initial value is left
+    off because what is under test is the walk, and the walk reads the
+    declaration.
     """
     arrays = Project(
         name="Arrays",

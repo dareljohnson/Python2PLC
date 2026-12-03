@@ -191,10 +191,13 @@ RSLogix 500 address/symbol CSV section. The first slice covers
   the listing there. A block call inside a loop, or after a return, is refused,
 - BOOL assignments with `&`, `|`, `~` and comparisons,
 - integer arithmetic (`ADD`, `SUB`, `MUL`, `DIV`, `%` and unary minus),
-  including nested expressions and arithmetic in comparisons. `%` is a software
-  `DIV`/`MUL`/`SUB` sequence because the instruction set has no MOD, unary
-  minus is the `NEG` instruction, and nested/modulo values are computed in
-  temporary `N7` words, which the data-file plan includes,
+  including nested expressions and arithmetic in comparisons. SLC integer
+  `DIV` rounds its quotient, while the DSL's `/` truncates toward zero, so every
+  generated divide is the pair `DIV …` then `MOV S:14 …` — the math register's
+  unrounded quotient. `%` is a software `DIV`/`MUL`/`SUB` sequence using that
+  same truncated quotient, because the instruction set has no MOD; unary minus
+  is the `NEG` instruction, and nested/modulo values are computed in temporary
+  `N7` words, which the data-file plan includes,
 - `TON`, `TOF`, `TP`, `RTO`, `CTU`, `CTD`, `CTUD`, `R_TRIG`, `F_TRIG`, `SR` and `RS` calls,
 - `CTD` loads its preset with `MOV <preset> C5:n.ACC` on `LD`; `SR`/`RS` become
   `OTL`/`OTU` with the IEC set/reset priority encoded in the rung order,
@@ -206,6 +209,130 @@ RSLogix 500 address/symbol CSV section. The first slice covers
   instruction, `MIN`/`MAX` are a comparison and a move, `SEL` is two
   conditioned moves, and `LIMIT` composes `MIN` then `MAX` through one `N7`
   temporary. A call whose values are not `INT` is refused by name,
+- `MEQ` for masked equality, one input instruction on the rung; its arguments
+  must all be `INT`. A negated `MEQ` latches the comparison into a helper bit
+  and examines that bit open, because the processor has no negated `MEQ`,
+- `SCL` and `SCP` for word scaling. `SCL` emits its source, rate, offset and
+  destination; `SCP` emits its five parameters and destination. Rate, offset
+  and SCP's four range parameters may be literals or tags; Starter Lite accepted
+  the literal forms. Both were verified with the compare rungs,
+- `MVM` and the one-word form of `SWP` for `INT` values. `MVM(source, mask,
+  destination)` copies the source where the mask is 1 and keeps the
+  destination's bits where it is 0; when the assignment target is that same
+  destination tag the instruction writes in place, and otherwise a `MOV` first
+  loads the third argument. `SWP` copies its operand into the destination and
+  swaps that word's two bytes. Starter Lite verified both,
+- one-dimensional `ARRAY[INT, n]` and `ARRAY[BOOL, n]` tags. An integer array
+  is a contiguous `N`-file run; a `BOOL` array is a `B`-file bit run starting on
+  a 16-bit boundary, with the array's unused bits in its last word left alone.
+  A literal element index compiles to the element's address; an integer-array
+  tag or expression index emits the controller's `N7:[N7:0]` indirect form,
+  with the array's base offset added into a temp word. A bit array takes only
+  literal bit indices. The data-file plan includes each run's length, and the
+  symbol database names the base address. The first scan seeds each element.
+  Starter Lite verified an integer-array listing (`ARRAYPROBE.RSS`) and the
+  hand-written indirect form `N7:[N7:5]`; the generated dynamic-index listing is
+  awaiting the same re-entry,
+- `COP`, `CPW` and `FLL` over `ARRAY[INT, n]`, plus the file form of `SWP`.
+  `COP`/`CPW` emit `#N7:0` source and destination file addresses, `FLL` a
+  scalar source and a `#` destination, and `SWP` a `#` base and length. The
+  builder requires a literal length, two different copy arrays and matching
+  element types; the ST and L5X targets refuse the same instructions by name.
+  Starter Lite verified the batch (`FILEPROBE.RSS`),
+- `FFL`, `FFU`, `LFL` and `LFU` over `ARRAY[INT, n]`. The load form is
+  `FFL(value, stack)` or `LFL(value, stack)`; the unload form is
+  `FFU(stack, destination)` or `LFU(stack, destination)`. The optional length
+  defaults to the array's length and must match across a pair. The compiler
+  allocates one `R6` control element per stack pair, shares it between the load
+  and unload, adds `R6` to the data-file plan, and emits the instruction's
+  position operand as 0. The installed help's control block is word 0 status
+  bits (`EM` 12, `DN` 13, `EU` 14, `EN`/`OV` 15), word 1 length, word 2
+  position; those status bits are not exposed to the DSL. Starter Lite verified
+  the FIFO/LIFO listing (`STACKPROBE.RSS`),
+- `SQC`, `SQO` and `SQL` over `ARRAY[INT, n]`. The file's element 0 is the
+  startup position; the length counts the steps after it and defaults to
+  `n - 1`. `SQO` writes the current step through the mask to a scalar `INT`
+  destination, `SQL` loads its source into the current step, and `SQC` compares
+  the current step through the mask with its source and writes the control
+  block's found bit (`R6:n/8`) into a `BOOL` tag. Each instruction gets its own
+  `R6` control element; the control-block status bits are word 0 (`FD` 8,
+  `ER` 11, `DN` 13, `EN` 15 for SQC), word 1 length, word 2 position. Starter
+  Lite verified the sequencer listing (`SEQUENCERPROBE.RSS`),
+- `BSL` and `BSR` over `ARRAY[BOOL, n]`. The bit array is a `B`-file run
+  starting on a 16-bit boundary; the instruction's file operand is `#B3:0` and
+  its bit-address operand is a `BOOL` tag or member. `BSL`/`BSR` act on the
+  instruction's false-to-true rung transition, enter the input bit at the
+  shifted end, and discard the bit that leaves the array. Each instruction gets
+  an `R6` control element; the unload, error and done bits are not exposed.
+  Starter Lite verified the bit-shift listing (`SHIFTPROBE.RSS`),
+- `TND` and `SUS`. `TND()` stops the rest of the current scan's program file and
+  resumes at the main program on the next scan. `SUS(id)` enters the
+  controller's Suspend Idle mode, records the suspend ID, and de-energizes all
+  outputs; the simulator holds the controller idle until a reset. Both are
+  ordinary conditional output instructions, so they belong under an `if`.
+  Starter Lite verified the control listing (`CONTROLPROBE.RSS`),
+- `JMP` and `LBL` with a label from 0 to 999. Only forward jumps are accepted,
+  so every scan stays bounded; a label is unique in the merged ladder, belongs
+  to the same routine as its jump, and must be a top-level statement. Starter Lite rejected a rung containing only
+  `LBL n`, so the compiler adds a dummy `OTE` bit to that rung; the generated
+  `LBL n OTE B3:…` rung verified. The jump listing was verified as
+  `JUMPPROBE.RSS`,
+- `MCR`. `MCR(enable)` starts a top-level zone and `MCR()` ends it; the pair
+  cannot nest. While the enable is false, the ladder disables non-retentive
+  outputs in the zone. The simulator skips the zone body and de-energizes the
+  `OUTPUT` tags it writes; timer and counter state holds. Starter Lite verified
+  the zone listing (`MCRPROBE.RSS`),
+- subroutines. `@routine(language=ST, subroutine=True)` marks a routine and
+  `JSR("name")` calls it. The main routines go to LAD 2; each subroutine gets a
+  LAD 3+ file with `SBR` at its start and `RET` at its end, and the call rung is
+  `JSR <file>`. Subroutine names are global and recursive call graphs are
+  refused. The ST and L5X targets refuse subroutine routines. The Starter Lite
+  automation creates the LAD 3+ program files and enters their rungs as well as
+  LAD 2. RSLogix 500 treats `SBR` as an input instruction, so the generated SBR
+  rung carries a spare-bit `OTE`; without it, Verify Project reports "Output
+  missing on rung!". The subroutine listing was verified in Starter Lite
+  (`SUBSJSR.RSS`),
+- `STRING` tags and the string instructions `ACI`, `AIC`, `ACN`, `AEX`, `ASC`
+  and `ASR`. A string tag is an ST element: 42 words, the length in `.LEN` and
+  82 characters in 41 `.DATA` words, allocated in file 9 and up. Initial text
+  and every distinct string literal are written by first-scan `MOV` rungs, the
+  literal data words as their signed 16-bit patterns. An assignment emits
+  `ACN source empty destination`, because the ladder has no word copy across an
+  ST element; `==` and `!=` emit `ASR`, and the negated comparison latches the
+  contact into a helper bit. AEX's index and number and ASC's index are
+  literals from 1 to 82. The pack refuses a string longer than 82 characters or
+  one holding a character above U+00FF. Starter Lite verified the string
+  listing (`STRPROBE.RSS`), including its ST data file, the `.LEN`/`.DATA[n]`
+  seeds and all six instructions,
+- `UID`, `UIE` and `UIF` with a literal interrupt-type mask. Bit 0 selects the
+  STI, bits 2-3 the EII events, bit 4 the HSC, bits 5-6 the remaining EII
+  events; bits 7-15 are reserved, so the mask is 0 to 127. `UIE` is emitted as
+  the only output on its rung, as the manual requires. `STS(milliseconds)`
+  writes the STI setpoint: an immediate value from 0 to 65535 or an `INT` word,
+  where 0 disables the STI. Starter Lite verified the mask rungs
+  (`INTPROBE.RSS`) and the STS rungs (`STSPROBE.RSS`). The pack does not
+  configure an interrupt source or an interrupt service routine, so the `INT`
+  label remains refused; the simulator records the enabled mask and the STI
+  setpoint but has no source to trigger,
+- `SVC(channels)` with a literal channel select: `1` is RS-232 channel 0, `2`
+  is Ethernet channel 1 and `3` is both. It interrupts the scan to service
+  communications on demand and is emitted as an output instruction. Starter
+  Lite verified the rung (`SVCPROBE.RSS`). The simulator counts the service
+  opportunities but models no channel queue or message traffic,
+- `REF`, `IIM` and `IOM`. `REF` refreshes the I/O in the middle of a scan: the
+  outputs are written and the inputs read again. `IIM(mask)` and `IOM(mask)`
+  address the embedded `I:0.0`/`O:0.0` word through the mask, refreshing only
+  the selected channels. The simulator latches the selected images at the
+  instruction. All three were included in the verified control listing
+  (`CONTROLPROBE.RSS`),
+- the Rockwell conversion instructions `DCD`, `ENC`, `TOD`, `FRD` and `GCD`
+  for `INT` values: one instruction each, `DCD`/`ENC` for the 4-bit
+  decode/encode pair, `TOD`/`FRD` for integer↔BCD, and `GCD` for Gray code to
+  integer. They were verified in Starter Lite with the other conversion rungs,
+- integer `&`, `|`, `^` and `~` become the SLC `AND`, `OR`, `XOR` and `NOT`
+  word instructions; a BOOL `&`/`|`/`~` remains a contact or branch. BOOL
+  `XOR` has no contact form in this pack and is refused; the word instructions
+  were verified in Starter Lite,
 - `TO_INT(SQRT(x))` emits `SQR` plus a square/compare correction: SQR rounds
   to nearest while IEC truncates, so a rounded-up root loses one. A literal
   negative source is refused; at runtime the simulator faults `E-RUN-002`
@@ -240,7 +367,8 @@ It refuses a block call inside a branch or loop or after a return, a for loop
 with a non-literal bound or more than 256 iterations, a division or modulo by a
 literal zero, analog I/O points, TIME tags and assignments, an explicit `PT=`
 on a timer or `PV=` on `CTU`/`CTD` (their presets come from the declaration),
-a bare `SQRT`, and the other conversions, by name. The corpus cases
+a bare `SQRT`, and the type conversions other than `TO_INT` (`TO_DINT`,
+`TO_LINT`, `TO_SINT`, `TO_REAL`, `TO_LREAL`), by name. The corpus cases
 `timers`, `conveyor`, `edges` and `counters` produce listings;
 `control_flow`, `fault_divide` and `functions` refuse.
 
@@ -258,9 +386,25 @@ verified the same way, including the bottling line's software `%` and `NEG`
 rungs, the flow meter's `SQR` and ET-to-milliseconds conversion, and the
 compressor's `RTO`/`RES` pair. The empty runs had hidden two real defects that are now fixed:
 CTUD's output-less `ONS` rungs, and the Save As dialog's wrong file-name field.
-The PID listing is not in that list: it is an ml1400 feature, Starter Lite is
-the 1100 edition, and the 1100 project rejects the instruction. Its text is
-covered by the ml1400 unit tests.
+The PID listing was previously excluded because the installed Starter Lite help
+lists PID only for the 1200/1400/1500. That page is stale: the MicroLogix 1100
+reference manual (1763-RM001D-EN-P) documents PID with a PD file, and on
+2026-12-01 Starter Lite accepted the generated `PID PD9:0` rung, verified the
+project, and saved `PIDPROBE.RSS` (31,232 bytes). The DCD/ENC/TOD/FRD/GCD
+conversion batch, the integer `AND`/`OR`/`XOR`/`NOT` word instructions, and the
+`MEQ`/`SCL`/`SCP` compare-and-scaling batch were verified the same way
+(`CONVPROBE.RSS`, `WORDPROBE.RSS` and `SCALEPROBE.RSS`, 31,232 bytes each).
+The truncating-division pair was verified separately: Starter Lite rejected
+`DIV` and `MOV S:14` on one rung as an invalid output-instruction position, so
+the emitter writes them as two consecutive rungs and `MATHDIV.RSS` verified.
+The regenerated `math` golden was then verified byte for byte (`MATHGOLD.RSS`),
+so the pinned listing is again one Starter Lite accepted. The `MVM`/`SWP`
+listing was verified as `MASKEDPROBE.RSS`, the first `ARRAY[INT, 4]` listing as
+`ARRAYPROBE.RSS`, the `COP`/`CPW`/`FLL`/`SWP` batch as `FILEPROBE.RSS`, the
+`FFL`/`FFU`/`LFL`/`LFU` batch as `STACKPROBE.RSS`, the sequencer batch as
+`SEQUENCERPROBE.RSS`, the bit-shift batch as `SHIFTPROBE.RSS`, the `TND`/`SUS`
+batch as `CONTROLPROBE.RSS`, the `JMP`/`LBL` batch as `JUMPPROBE.RSS`, and the
+`MCR` zone as `MCRPROBE.RSS`.
 
 The target writes text, not `.RSS`; the optional GUI buttons drive Starter Lite
 to enter the rungs, create or grow the data files, import the address/symbol
@@ -268,50 +412,96 @@ database, Verify, and Save As a compiled `.RSS`.
 
 ## Instruction coverage and PID
 
-The RSLogix Micro instruction set is much larger than this DSL. The pack
-claims the instructions the DSL can express; the rest are refused by name, and
-this table is the honest boundary.
+The MicroLogix 1100 reference manual (1763-RM001D-EN-P, ch. 3 p. 81) lists the
+controller's programming instructions. The installed RSLogix Micro Starter Lite
+help is **not** a reliable processor filter for the 1100: its PID page lists
+only the 1200/1400/1500, yet the manual documents PID and Starter Lite verified
+a generated PID rung. The same stale processor lines appear on many instruction
+pages. The table below uses the 1100 manual; **Status** is what this DSL and
+pack emit today.
 
-| Group | Instructions | Status on this target |
+| Group | Instructions in the 1100 manual | Status in this pack |
 |---|---|---|
 | Bit | `XIC`, `XIO`, `OTE`, `OTL`, `OTU`, `ONS` | emitted |
+| Bit | `OSR`, `OSF` | refused by name; use `R_TRIG`/`F_TRIG` — the pack emits `ONS` and behaves the same |
 | Branch | `BST`, `NXB`, `BND` | emitted for `\|`, `~(a & b)` and selection rungs |
-| Timer | `TON`, `TOF`, `RTO` | emitted; `TP` is software; there is no retentive off-delay on the 1100 |
-| Counter | `CTU`, `CTD`, `RES` | emitted; `CTUD` is software |
-| Compare | `EQU`, `NEQ`, `LES`, `LEQ`, `GRT`, `GEQ` | emitted; `LIM` is covered by `LIMIT` |
-| Math | `ADD`, `SUB`, `MUL`, `DIV`, `ABS`, `NEG`, `SQR` | emitted; `%` is software (DIV/MUL/SUB); `SQR` only through `TO_INT(SQRT(x))` |
-| Convert | `TO_INT` | identity for `INT`, milliseconds for `TIME`, `SQR` for `SQRT`; the other conversions are refused |
-| Move | `MOV` | emitted; `MVM`, `COP`, `FLL` have no DSL operation |
-| Program | `JSR`, `JMP`, `LBL`, `FOR`, `NEXT` | `if`/`for`/`return` compile structurally; subroutine files are future work |
-| PID | `PID` | 1400 only; the 1100 has no PID instruction |
-| File/sequencer | `COP`, `FLL`, `AVE`, `STD`, `SQO`, `SQL`, `SCL`, `SCP` | no DSL construct yet |
-| String/ASCII | `AEX`, `ACN`, … | no DSL string operations |
-| Comms | `MSG` | no DSL construct |
-| Real | `F8` arithmetic | refused: the pack has no `REAL` type |
+| Timer | `TON`, `TOF`, `RTO` | emitted |
+| Counter | `CTU`, `CTD`, `RES` | emitted |
+| Compare | `EQU`, `NEQ`, `LES`, `LEQ`, `GRT`, `GEQ` | emitted |
+| Compare | `LIM` | emitted through `LIMIT` |
+| Compare | `MEQ` | emitted and Starter Lite verified |
+| Math | `ADD`, `SUB`, `MUL`, `DIV`, `NEG`, `ABS`, `SQR` | emitted; `%` is software (DIV/MUL/SUB); `SQR` through `TO_INT(SQRT(x))` |
+| Math | `CLR` | covered by `self.tag = 0` |
+| Math | `SCL`, `SCP` | emitted and Starter Lite verified |
+| Math | `SWP` | one-word function form and multi-word file form emitted and Starter Lite verified |
+| Conversion | `DCD`, `ENC`, `TOD`, `FRD`, `GCD` | emitted and Starter Lite verified |
+| Logical | `AND`, `OR`, `XOR`, `NOT` | word forms emitted on `INT` and Starter Lite verified; BOOL `AND`/`OR`/`NOT` are contacts, BOOL `XOR` is refused by this target |
+| Move | `MOV` | emitted |
+| Move | `MVM` | emitted and Starter Lite verified; the third argument supplies the destination's previous bits |
+| File | `CPW`, `COP`, `FLL` | emitted over `ARRAY[INT, n]` and Starter Lite verified |
+| File | `FFL`, `FFU`, `LFL`, `LFU` | emitted over `ARRAY[INT, n]` with an auto-allocated `R6` control block; Starter Lite verified |
+| File | `BSL`, `BSR` | emitted over `ARRAY[BOOL, n]` with an auto-allocated `R6` control block; Starter Lite verified |
+| Sequencer | `SQC`, `SQO`, `SQL` | emitted over `ARRAY[INT, n]` with an auto-allocated `R6` control block; Starter Lite verified |
+| Program control | `SUS`, `TND` | emitted and Starter Lite verified |
+| Program control | `JSR`, `SBR`, `RET` | emitted as LAD 2 plus LAD 3+ program files; `SBR`/`RET` are compiler-generated |
+| Program control | `JMP`, `LBL` | forward-only labels, emitted and Starter Lite verified |
+| Program control | `MCR` | emitted and Starter Lite verified |
+| Program control | `END` | automatic and need not be written |
+| I/O | `REF`, `IIM`, `IOM` | emitted and Starter Lite verified; `IIM`/`IOM` address the embedded `I:0.0`/`O:0.0` word through a mask |
+| Interrupt | `UID`, `UIE`, `UIF` | emitted with a literal interrupt-type mask (0..127); Starter Lite verified |
+| Interrupt | `STS` | emitted with a millisecond setpoint (0..65535 or an INT word); Starter Lite verified |
+| Interrupt | `INT` | refused by name; interrupt service routines are not modeled, and `INT` shares the `INT` type's name |
+| Process | `PID` | emitted on 1100 and 1400; Starter Lite verified |
+| ASCII (string) | `ACI`, `AIC`, `ACN`, `AEX`, `ASC`, `ASR` | emitted over `STRING` tags and ST data files; Starter Lite verified |
+| ASCII (serial) | `ABL`, `ACB`, `ACL`, `AHL`, `ARD`, `ARL`, `AWA`, `AWT` | refused by name; needs channel configuration and ASCII control blocks |
+| Comms | `SVC` | emitted with a literal channel-select mask (1..3); Starter Lite verified |
+| Comms | `MSG` | refused by name; needs a message file and its configuration |
+| Recipe/data | `RCP`, `DLG` | refused by name; needs a configuration construct |
+| LCD | `LCD` | refused by name; needs a configuration construct |
+| Clock | `RTA` | refused by name; needs a configuration construct |
+| Function files | `HSL`, `RAC`, `HSC`, `PTO`, `PWM`, `STI`, `EII` | refused by name; needs a function-file configuration construct |
 
-The eight 1100 programs in `examples/` show the discrete-control half of this
-table in use: branches, timers including `RTO`, counters, comparisons, `%`,
-`NEG`, `SQR`, timer elapsed milliseconds and the integer standard functions.
+Only the rows marked emitted are reachable from the DSL today. Every manual
+instruction with no DSL form is named in `REFUSED_INSTRUCTIONS`; the interrupt
+`INT` is refused by a dedicated check because its name is also the integer
+type's. Writing one gets `E-CAP-003` with that reason, and `p2plc targets` lists
+the same names. The
+remaining groups need new DSL constructs, not a writer tweak: serial-channel
+configuration for the remaining ASCII instructions, interrupt service routines
+and STI configuration for `STS`/`INT`, and configuration blocks for MSG,
+function files, recipe/data logging, LCD and RTA. Those are the next phases.
 
-### PID (1400 only)
+The DSL also has IEC blocks that have no single SLC instruction: `TP` is an
+`ONS`/`OTL` latch around a `TON`; `CTUD` is a software counter; `SR`/`RS` use
+`OTL`/`OTU`; `R_TRIG`/`F_TRIG` use `ONS`. They are capabilities of the pack,
+not rows in the manual's list. The eight non-PID 1100 programs in `examples/`
+show the discrete-control half in use: branches, timers including `RTO`,
+counters, comparisons, `%`, `NEG`, `SQR`, timer elapsed milliseconds and the
+integer standard functions.
 
-The installed help lists `PID` for the MicroLogix 1200, 1400 and 1500; the
-1100 has no PID instruction, so the ml1100 pack refuses it by name. On the
-1400 the control block is a 23-word **PD file**, not an integer file: PV and
-CV are words in the 0–16383 range, the setpoint is word 2, `Kc`/`Ti`/`Td`
-are words 3–5, the loop update is word 13, and the gains are hundredths.
-Word 0 holds `TM`, `AM`, `CM` and `OL`.
+### PID (1100 and 1400)
+
+The 1100 reference manual documents `PID` with a **PD9–PD255 file** of 23
+words per element. The installed Starter Lite help page (which lists only the
+1200/1400/1500) is stale; it caused the earlier, incorrect refusal. Both
+models use the same 23-word **PD control block**: PV and CV are words in the
+0–16383 range, the setpoint is word 2, `Kc`/`Ti`/`Td` are words 3–5, the loop
+update is word 13, and the gains are hundredths. Word 0 holds `TM`, `AM`, `CM`
+and `OL`.
 
 The DSL block passes `PV`, `SP`, the gains, the update period and the acting
 direction. The target allocates `PD9:0` (23 elements), emits
 `PID PD9:0 <PV> <CV>`, and records SP and the tuning in the artifact's PID
-setup section for the instruction's Setup Screen; the help permits no other
-ladder writes to the block, so they are literals. The note prints the
-hundredths as the decimals the Setup Screen takes, and names the PD block
-(`PD9:0`). The simulator runs a positional integer PID with the same units. Starter Lite is
-the 1100 edition, so this rung **cannot be verified on this machine**; the
-ml1400 text is pinned by the unit tests, and a licensed 1400/full product is
-needed to Verify it.
+setup section for the instruction's Setup Screen; the instruction owns the
+rest of the block, so the tuning is literals. The note prints the hundredths
+as the decimals the Setup Screen takes and names the PD block (`PD9:0`). The
+simulator runs a positional integer PID with the same units.
+
+**Verified on 2026-12-01:** the export automation created the ML1100 project,
+created PD9 with 23 elements, entered the `water_treatment_pid` listing,
+**Edit → Verify Project reported no errors**, and Save As wrote
+`PIDPROBE.RSS` (31,232 bytes). The conversion batch (`DCD`, `ENC`, `TOD`,
+`FRD`, `GCD`) was verified the same way (`CONVPROBE.RSS`, 31,232 bytes).
 
 ## Address and data-table plan
 
@@ -328,7 +518,7 @@ needed to Verify it.
 | `TON`/`TOF`/`TP`/`RTO` | `T4:<n>` |
 | `CTU`/`CTD` | `C5:<n>` |
 | `CTUD` | software counter: `N7:<n>` for `CV`, `B3` bits for edges and `QU`/`QD` |
-| `PID` | `PD<n>:0`, 23 elements, ml1400 only |
+| `PID` | `PD<n>:0`, 23 elements, both models |
 | `STRING` tag | `ST` data file, if the target supports it |
 
 Timer presets are a 16-bit count at a per-timer base of 1.0 s or 0.01 s. The pack

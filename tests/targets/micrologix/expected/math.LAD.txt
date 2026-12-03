@@ -14,6 +14,7 @@ ADD N7:0 N7:1 N7:2
 SUB N7:0 N7:1 N7:3
 MUL N7:0 N7:1 N7:4
 DIV N7:0 N7:1 N7:5
+MOV S:14 N7:5
 ADD C5:0.ACC 5 N7:2
 
 Automation helper, InsertRungAsAscii (keep SOR/EOR):
@@ -27,6 +28,7 @@ SOR ADD N7:0 N7:1 N7:2 EOR
 SOR SUB N7:0 N7:1 N7:3 EOR
 SOR MUL N7:0 N7:1 N7:4 EOR
 SOR DIV N7:0 N7:1 N7:5 EOR
+SOR MOV S:14 N7:5 EOR
 SOR ADD C5:0.ACC 5 N7:2 EOR
 
 Data files (minimum element counts):

@@ -31,7 +31,7 @@ from ..ir.program import (
     TagKind,
     TimerPreset,
 )
-from ..ir.types import FbInstanceType, IecType
+from ..ir.types import ArrayType, BoolType, FbInstanceType, IecType, NumType
 from .literal import (
     int_constant,
     keyword_map,
@@ -193,12 +193,13 @@ def _declared_name(
 def routine_header(
     node: ast.FunctionDef,
     spans: SpanFactory,
-) -> CompileResult[tuple[str, Language, str | None]]:
-    """The name, authoring language and doc of a ``@routine`` method."""
+) -> CompileResult[tuple[str, Language, str | None, bool]]:
+    """The name, authoring language, doc and subroutine flag of a routine."""
     call = _decorator_call(node, "routine")
     diags: list[Diagnostic] = []
     name, doc = _declared_name(call, node, spans, diags)
     language = Language.ST
+    subroutine = False
     if call is not None and call.keywords:
         keywords = keyword_map(call, spans)
         if isinstance(keywords, Err):
@@ -220,9 +221,24 @@ def routine_header(
                     )
                 )
             language = LANGUAGE_BY_NAME[spelling]
+        subroutine_node = keywords.value.get("subroutine")
+        if subroutine_node is not None:
+            if (
+                isinstance(subroutine_node, ast.Constant)
+                and isinstance(subroutine_node.value, bool)
+            ):
+                subroutine = subroutine_node.value
+            else:
+                diags.append(
+                    error(
+                        "E-TYP-099",
+                        "routine subroutine= must be True or False",
+                        spans.span(subroutine_node),
+                    )
+                )
     if diags:
         return Err(DiagnosticSet(tuple(diags)))
-    return Ok((name, language, doc))
+    return Ok((name, language, doc, subroutine))
 
 
 def _io_binding(
@@ -255,6 +271,92 @@ def _io_binding(
         )
         return None
     return IoBinding(kind=_CHANNEL_KEYWORDS[word], channel=channel)
+
+
+def _annotation_type(
+    node: ast.expr,
+    spans: SpanFactory,
+    diags: list[Diagnostic],
+) -> IecType | None:
+    """The IEC type an annotation names, including one array type.
+
+    The validator has already checked that a subscript has the
+    ``ARRAY[NAME, LENGTH]`` shape; this checks the names and values against the
+    type table.
+    """
+    if isinstance(node, ast.Subscript):
+        return _array_type(node, spans, diags)
+    name = decorator_name(node)
+    iec_type = TYPE_BY_NAME.get(name or "")
+    if iec_type is None:
+        diags.append(
+            error(
+                "E-TYP-035",
+                f"'{name}' is not an IEC 61131-3 type",
+                spans.span(node),
+                "use BOOL, SINT, INT, DINT, LINT, USINT, UINT, UDINT, ULINT, "
+                "REAL, LREAL, TIME, STRING or ARRAY[INT, N]",
+            )
+        )
+    return iec_type
+
+
+def _array_type(
+    node: ast.Subscript,
+    spans: SpanFactory,
+    diags: list[Diagnostic],
+) -> ArrayType | None:
+    """``ARRAY[ELEMENT, LENGTH]`` with an integer element and a sane length."""
+    if not (isinstance(node.slice, ast.Tuple) and len(node.slice.elts) == 2):
+        diags.append(
+            error(
+                "E-TYP-042",
+                "an array type is ARRAY[ELEMENT, LENGTH]",
+                spans.span(node),
+                "write 'values: ARRAY[INT, 4] = INTERNAL(...)'",
+            )
+        )
+        return None
+    element_node, length_node = node.slice.elts
+    element_name = decorator_name(element_node)
+    element = TYPE_BY_NAME.get(element_name or "")
+    if element is None or not (
+        isinstance(element, BoolType)
+        or (isinstance(element, NumType) and element.is_integer)
+    ):
+        diags.append(
+            error(
+                "E-TYP-042",
+                "an array's element type must be BOOL or an integer IEC type",
+                spans.span(element_node),
+                "write ARRAY[INT, N] for a word array or ARRAY[BOOL, N] for "
+                "a bit array",
+            )
+        )
+        return None
+    length = literal_constant(length_node)
+    if not isinstance(length, int) or isinstance(length, bool) or length <= 0:
+        diags.append(
+            error(
+                "E-TYP-042",
+                "an array length must be a positive whole number",
+                spans.span(length_node),
+            )
+        )
+        return None
+    limit = 4096 if isinstance(element, BoolType) else 256
+    if length > limit:
+        diags.append(
+            error(
+                "E-TYP-042",
+                f"an array of {length} elements is too long",
+                spans.span(length_node),
+                "a BOOL array holds at most 4096 bits; an integer array at "
+                "most 256 words",
+            )
+        )
+        return None
+    return ArrayType(element, length)
 
 
 def _tag_from_annotation(
@@ -317,17 +419,8 @@ def _tag_from_annotation(
     if annotation in FB_PARAMS:
         return _fb_instance_tag(node, value, name, annotation, keywords.value, scope, spans, diags)
 
-    iec_type = TYPE_BY_NAME.get(annotation or "")
+    iec_type = _annotation_type(node.annotation, spans, diags)
     if iec_type is None:
-        diags.append(
-            error(
-                "E-TYP-035",
-                f"'{annotation}' is not an IEC 61131-3 type",
-                spans.span(node.annotation),
-                "use BOOL, SINT, INT, DINT, LINT, USINT, UINT, UDINT, ULINT, "
-                "REAL, LREAL, TIME or STRING",
-            )
-        )
         return None
     if constructor not in _TAG_CONSTRUCTORS:
         diags.append(
@@ -341,6 +434,17 @@ def _tag_from_annotation(
         return None
 
     kind = _KIND_BY_CONSTRUCTOR[constructor]
+    if isinstance(iec_type, ArrayType) and kind in (TagKind.INPUT, TagKind.OUTPUT):
+        diags.append(
+            error(
+                "E-TYP-043",
+                "an array tag must be INTERNAL or RETAIN",
+                spans.span(node.annotation),
+                "an I/O channel is one scalar point; declare the array as "
+                "INTERNAL and copy the input into an element",
+            )
+        )
+        return None
 
     io: IoBinding | None = None
     if kind in (TagKind.INPUT, TagKind.OUTPUT):
@@ -392,7 +496,12 @@ def _initial_value(
     to compile and then reach a generator as text no controller can accept. The
     check uses `literal_fits`, the same rule the assignment path applies to a
     literal, so a value accepted here is one the type can represent.
+
+    An array's initial value is a tuple or list with exactly one literal per
+    element; each element is checked against the element type by the same rule.
     """
+    if isinstance(iec_type, ArrayType):
+        return _array_initial_value(node, iec_type, spans, diags)
     value = literal_constant(node)
     if value is not None:
         if not literal_fits(value, iec_type):
@@ -416,6 +525,54 @@ def _initial_value(
         )
     )
     return None
+
+
+def _array_initial_value(
+    node: ast.expr,
+    iec_type: ArrayType,
+    spans: SpanFactory,
+    diags: list[Diagnostic],
+) -> tuple[bool | int | float | str, ...] | None:
+    """One literal per array element, in the array's element type."""
+    if not isinstance(node, (ast.Tuple, ast.List)):
+        diags.append(
+            error(
+                "E-TYP-041",
+                f"initial value for an array tag must be a tuple or list of "
+                f"{iec_type.length} values",
+                spans.span(node),
+                "write initial=(0, 0, 0, 0), or drop the initial",
+            )
+        )
+        return None
+    if len(node.elts) != iec_type.length:
+        diags.append(
+            error(
+                "E-TYP-041",
+                f"an array of {iec_type.length} needs {iec_type.length} initial "
+                f"values, got {len(node.elts)}",
+                spans.span(node),
+                "give exactly one value per element",
+            )
+        )
+        return None
+    values: list[bool | int | float | str] = []
+    for element in node.elts:
+        value = literal_constant(element)
+        if value is None or not literal_fits(value, iec_type.element):
+            shown = value if value is not None else ast.unparse(element)
+            diags.append(
+                error(
+                    "E-TYP-041",
+                    f"{shown!r} is not a valid initial value for an element of "
+                    f"{iec_type.name}",
+                    spans.span(element),
+                    "give a literal this element type can hold",
+                )
+            )
+            return None
+        values.append(value)
+    return tuple(values)
 
 
 def _fb_instance_tag(

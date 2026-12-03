@@ -57,6 +57,131 @@ and `Q`.
 toward zero. The MicroLogix target scales a timer's 10 ms `.ACC` ticks by 10
 to match. `TO_INT(SQRT(x))` truncates the square root.
 
+**Integer division.** `/` on integers truncates toward zero. The SLC `DIV`
+instruction rounds its destination instead, so the MicroLogix target copies
+the math register's unrounded quotient (`S:14`) over the result; a hand-written
+`DIV` rung would round.
+
+**Masked equality.** `MEQ(source, mask, compare)` is the 16-bit comparison
+`(source & mask) == (compare & mask)`; the mask selects the bits that take part
+and the other bits are ignored on both sides.
+
+**Masked move.** `MVM(source, mask, destination)` is
+`(source & mask) | (destination & ~mask)`: mask bits set to 1 take the source
+bit, bits set to 0 keep the destination bit. The third argument is the value
+whose unmasked bits survive; assigning the result back updates that tag.
+
+**Byte swap.** `SWP` exchanges the high and low 8-bit halves of one 16-bit
+word; `SWP(0x1234)` is `0x3412`.
+
+**Strings.** `ACI` finds the first digit in the string, takes a `+` or `-`
+immediately before it, and reads digits and commas until anything else; commas
+are discarded and a string with no digit leaves the destination unchanged. A
+value outside the INT range saturates, while the SLC processor sets its overflow
+bit and stores 32,767. `AIC` writes the decimal text of the integer. `ACN`
+concatenates and truncates to 82 characters. `AEX` extracts `number` characters
+from 1-based `index`; an index past the end leaves the destination unchanged,
+and a run past the end takes the tail. `ASC` searches for `source` in `search`
+from 1-based `index` and writes the 1-based position, or 0 when there is no
+match; an invalid index leaves the result unchanged. `ASR(a, b)` is exact
+equality including case and length. String assignment copies the value, the
+same as the MicroLogix `ACN` copy.
+
+**Arrays.** An array tag's image is a list seeded element by element: a declared
+initial tuple gives each element its value, and elements after a short tuple
+take the element type's zero. A `BOOL` array holds booleans and an integer array
+holds words. `values[0]` reads or writes one element. A trace snapshot flattens
+an array to `values[0]`, `values[1]`, … so each element is a column. A literal
+index is checked against the declared length when the program is translated. A
+dynamic integer-array index is checked by the simulator at run time and an
+out-of-range element faults `E-RUN-002`; the controller's indirect address has
+no such check, so a generated program can address past the array if the index
+tag does. A `BOOL` array uses literal bit indices only.
+
+**File instructions.** `COP` and `CPW` snapshot the source slice before writing
+the destination, so a hand-built overlapping copy cannot observe a half-written
+range; the frontend refuses overlap for a program it compiles. `FLL` writes its
+scalar value into the first `length` elements, and `SWP` swaps the two bytes of
+each of the first `length` words in place. All three touch only that prefix.
+
+**Stack instructions.** `FFL`/`FFU` and `LFL`/`LFU` act on a false-to-true rung
+transition: the simulator treats an instruction as enabled on a scan when it did
+not execute in the previous scan. A full stack inhibits loads and an empty stack
+inhibits unloads. A FIFO unload takes element 0, shifts the remaining elements
+down, zeroes the last, and decrements the position; a LIFO unload decrements the
+position and reads that element, leaving the data in place. The controller's
+`R6` status bits are not modeled; the position and the full/empty behavior are.
+
+**Sequencer instructions.** Each `SQO`/`SQC`/`SQL` has its own control state.
+Element 0 is the startup position; on a rising edge the position advances from
+1 through `length` and wraps. `SQO` writes the current step through the mask
+into the destination, preserving the destination's unmasked bits. `SQL` writes
+its source into the current step. `SQC` compares the masked step with the masked
+source and writes the result into the found tag. The remaining `R6` status bits
+are not modeled.
+
+**Bit shifts.** `BSL`/`BSR` act on the false-to-true rung transition. `BSL`
+moves each bit toward index 0 and enters the input at index 0, discarding the
+old last bit; `BSR` moves toward the highest index and enters at `length - 1`,
+discarding the old first bit. Only the first `length` bits take part. The `R6`
+status bits are not modeled.
+
+**Program control.** `TND` ends the current scan's remaining program execution
+and updates the outputs; the next step starts again from the first program.
+`SUS` de-energizes every wired output and leaves the runtime suspended; `step`
+returns without scanning until `reset` clears the suspended state.
+
+**Interrupt control.** `UIE` sets and `UID` clears bits in an interrupt-enable
+mask; `UIF` flushes pending interrupts; `STS(milliseconds)` writes the STI
+setpoint, with 0 disabling it. No interrupt source, function-file configuration
+or service routine is modeled, so nothing is ever pending and `UIF` does
+nothing. The mask and setpoint are exposed as
+`ScanRuntime.interrupts_enabled`/`ScanRuntime.sti_setpoint` for inspection and
+are reset by `reset`; neither has an effect on the program image.
+
+**Jumps.** `JMP` transfers execution to the matching top-level `LBL` in the
+same routine. A jump inside an `if` or `for` leaves that branch or loop and
+continues at the label. Backward jumps are refused when the program is
+translated, so a scan cannot loop.
+
+**Communications service.** `SVC` increments `ScanRuntime.comms_service_calls`
+each time it executes. No communication channel, queue or message is modeled, so
+the count is the instruction's whole observable effect; `reset` clears it.
+
+**I/O refresh.** `REF` writes the current output image to the hardware outputs
+and latches the hardware inputs into the image, in the middle of the scan. A
+program therefore sees an input driven after the scan began, and an output
+becomes visible before the scan ends.
+
+**Immediate I/O.** `IIM(mask)` copies the selected input bits from the hardware
+image into the program image; `IOM(mask)` copies the selected output bits to
+the hardware outputs. A mask bit selects the channel with that bit number, and
+the embedded `I:0.0`/`O:0.0` word is the only slot this DSL addresses.
+
+**MCR zones.** A top-level `MCR(enable)`/`MCR()` pair is a zone. When the enable
+is false, the simulator skips the top-level statements between the pair and
+de-energizes every `OUTPUT` tag those statements assign. Timer and counter state
+inside the zone holds across the disabled scans. An MCR zone cannot nest or sit
+inside a branch or loop.
+
+**Subroutines.** A routine marked `subroutine=True` is not executed in the main
+scan. `JSR("name")` runs its body as a call; `return` returns from the
+subroutine, and the caller continues. A recursive call graph is refused before
+the program is translated.
+
+**Scaling rounding.** `SCL` and `SCP` round the scaled result to the nearest
+integer. The 1100 manual says "rounded" without pinning a tie, so this
+simulator rounds a half away from zero: `SCL(1, 5000, 0)` is 1 and
+`SCL(-1, 5000, 0)` is -1. An exactly-half result is the one place a run could
+differ from the controller.
+
+**Scaling overflow.** A scaling result outside the destination type's range
+saturates at that type's extreme. The controller sets `S:0/1` and stores the
+extreme value; the simulator has no status word, so only the value is modeled.
+This is the instruction's rule, not the wrap that ordinary integer arithmetic
+uses. `SCP` does not clamp to its scaled range; it only saturates at the type
+boundary.
+
 ## Divergences from the Rockwell targets
 
 **Retained tags.** The simulator seeds every tag at power-up, `RETAIN` or not.
@@ -77,6 +202,12 @@ when `SQRT` sees a negative value. The SLC `SQR` instruction computes the
 root of the absolute value and rounds it; the MicroLogix target refuses a
 literal negative but cannot fault a runtime one. A negative source is a
 recorded divergence.
+
+**Conversion instructions.** `DCD`, `ENC`, `TOD`, `FRD` and `GCD` are the SLC
+word instructions. `FRD` faults `E-RUN-002` on a non-BCD digit, while the
+controller sets arithmetic overflow and stores a value. `TOD` keeps four BCD
+digits; a source above 9999 overflows on the controller. `GCD` clamps a
+negative Gray input (bit 15 set) to 32767, as the instruction documents.
 
 When another divergence is found, it goes here with the model, firmware
 revision and the observed behaviour, and the simulator keeps the IEC behaviour

@@ -51,6 +51,13 @@ def combo(handle: int) -> Any:
     return module.ComboBoxWrapper(handle)
 
 
+def tree_view(handle: int) -> Any:
+    """A pywinauto TreeView wrapper for a control handle."""
+    require_pywinauto()
+    module: Any = importlib.import_module("pywinauto.controls.common_controls")
+    return module.TreeViewWrapper(handle)
+
+
 def is_running(executable: Path) -> bool:
     """Whether a process started from ``executable`` is already running."""
     return bool(process_ids(executable))

@@ -19,6 +19,7 @@ from ..ir.nodes import (
     BinaryOp,
     Call,
     Expr,
+    Index,
     Lit,
     Member,
     Ref,
@@ -76,6 +77,40 @@ def _milliseconds(ns: int) -> int:
     return sign * (abs(ns) // 1_000_000)
 
 
+def _round_ratio(numerator: int, denominator: int) -> int:
+    """Round a rational to the nearest integer, halves away from zero.
+
+    The SCL and SCP descriptions say only that the result is "rounded"; neither
+    pins a tie. This is the simulator's stated choice, recorded in
+    ``docs/simulator.md``, rather than a rule read from the manual.
+    """
+    if denominator == 0:
+        raise ZeroDivisionError("scaling with a zero divisor")
+    if denominator < 0:
+        numerator, denominator = -numerator, -denominator
+    sign = -1 if numerator < 0 else 1
+    magnitude = abs(numerator)
+    return sign * ((magnitude + denominator // 2) // denominator)
+
+
+def _saturate(value: int, iec: IecType) -> int:
+    """Clamp a scaling result to its destination type.
+
+    SCL and SCP write the type's extreme value when the result overflows and
+    set ``S:0/1``; the simulator has no status word, so it keeps the extreme
+    value. Other integer operations wrap instead — this is the instruction's
+    documented behaviour, not a change to the arithmetic rule.
+    """
+    if isinstance(iec, NumType) and not iec.is_real and iec.bits > 0:
+        if iec.signed:
+            low = -(1 << (iec.bits - 1))
+            high = (1 << (iec.bits - 1)) - 1
+        else:
+            low, high = 0, (1 << iec.bits) - 1
+        return max(low, min(value, high))
+    return value
+
+
 class Evaluator:
     """Evaluates one expression. Stateless apart from the tag image it reads."""
 
@@ -92,6 +127,16 @@ class Evaluator:
                 return ns
             case Ref(path=path):
                 return self._access.value(path)
+            case Index(base=Ref(path=path), index=index):
+                array = self._access.value(path)
+                if not isinstance(array, list):
+                    raise UnsupportedExpression(f"{path} is not an array")
+                position = as_int(self.evaluate(index))
+                if not 0 <= position < len(array):
+                    raise ValueError(
+                        f"array index {position} is outside 0..{len(array) - 1}"
+                    )
+                return array[position]
             case Member(base=base, name=name) if isinstance(base, Ref):
                 return self._access.member(base.path, name)
             case Unary(op=op, operand=operand, type=iec):
@@ -126,7 +171,16 @@ class Evaluator:
         self, op: BinaryOp, left: object, right: object, iec: IecType
     ) -> object:
         if op in _LOGIC:
-            return _LOGIC[op](left, right)
+            if isinstance(left, bool) and isinstance(right, bool):
+                return _LOGIC[op](left, right)
+            a, b = as_int(left), as_int(right)
+            match op:
+                case BinaryOp.AND:
+                    return wrap(a & b, iec)
+                case BinaryOp.OR:
+                    return wrap(a | b, iec)
+                case BinaryOp.XOR:
+                    return wrap(a ^ b, iec)
         if op in _COMPARE:
             return _COMPARE[op](left, right)
         return self._arith(op, left, right, iec)
@@ -161,6 +215,8 @@ class Evaluator:
         raise UnsupportedExpression(f"no arithmetic rule for {op}")
 
     def _call(self, func: str, args: list[object], iec: IecType) -> object:
+        if func == "ASR":
+            return str(args[0]) == str(args[1])
         if func in _CONVERSIONS:
             return convert(args[0], iec)
         if func == "ABS":
@@ -188,6 +244,66 @@ class Evaluator:
             if not isinstance(selector, bool):
                 raise TypeError(f"SEL needs a BOOL selector, got {selector!r}")
             return args[1] if not selector else args[2]
+        if func == "MEQ":
+            source, mask, compare = (as_int(argument) for argument in args)
+            return (source & mask) == (compare & mask)
+        if func == "SCL":
+            source, rate, offset = (as_int(argument) for argument in args)
+            return _saturate(_round_ratio(source * rate, 10_000) + offset, iec)
+        if func == "SCP":
+            source, input_min, input_max, scaled_min, scaled_max = (
+                as_int(argument) for argument in args
+            )
+            span = input_max - input_min
+            if span == 0:
+                raise ZeroDivisionError("SCP input span is zero")
+            delta = _round_ratio(
+                (scaled_max - scaled_min) * (source - input_min), span
+            )
+            return _saturate(delta + scaled_min, iec)
+        if func == "MVM":
+            source, mask, destination = (as_int(argument) for argument in args)
+            return wrap((source & mask) | (destination & ~mask), iec)
+        if func == "SWP":
+            value = as_int(args[0]) & 0xFFFF
+            return wrap(((value << 8) & 0xFF00) | (value >> 8), iec)
+        if func == "DCD":
+            # Only bits 0-3 of the source select one of the destination's 16 bits.
+            return wrap(1 << (as_int(args[0]) & 0x000F), iec)
+        if func == "ENC":
+            value = as_int(args[0]) & 0xFFFF
+            if value == 0:
+                return wrap(0, iec)
+            # The least significant set bit's position; multiple bits are not an
+            # error on the controller, which reports overflow and encodes the LSB.
+            return wrap((value & -value).bit_length() - 1, iec)
+        if func == "TOD":
+            # Four BCD digits; higher decimal digits overflow on the controller.
+            value = abs(as_int(args[0]))
+            result = 0
+            for index in range(4):
+                value, digit = divmod(value, 10)
+                result |= digit << (4 * index)
+            return wrap(result, iec)
+        if func == "FRD":
+            value = as_int(args[0])
+            result = 0
+            for index in range(4):
+                digit = (value >> (4 * index)) & 0xF
+                if digit > 9:
+                    raise ValueError(f"FRD source is not BCD: {value}")
+                result += digit * (10**index)
+            return wrap(result, iec)
+        if func == "GCD":
+            value = as_int(args[0]) & 0xFFFF
+            if value & 0x8000:
+                # A negative Gray input clamps to the positive INT maximum.
+                return wrap(32767, iec)
+            result = 0
+            while value:
+                result ^= value
+                value >>= 1
+            return wrap(result, iec)
         raise UnsupportedExpression(f"no rule for function {func}")
 
 

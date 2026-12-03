@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from ...dsl.stdlib import REFUSED_INSTRUCTIONS
 from ...ir.needs import LiteralKind
 from ...ir.program import Language
 from ...ir.types import IEC_BOOL, IEC_DINT, IEC_INT, IEC_LINT, IEC_REAL, IEC_SINT, IEC_STRING
@@ -276,6 +277,130 @@ REFUSALS: Mapping[str, str] = {
         "is 0 despaced occurrences in the whole manual, and the word 'convert' "
         "does not occur in PM007 at all."
     ),
+    "DCD": (
+        "The MicroLogix word conversion instructions have no L5X mapping; they "
+        "are vendor instructions, not IEC functions."
+    ),
+    "ENC": (
+        "The MicroLogix word conversion instructions have no L5X mapping; they "
+        "are vendor instructions, not IEC functions."
+    ),
+    "TOD": (
+        "The MicroLogix word conversion instructions have no L5X mapping; they "
+        "are vendor instructions, not IEC functions."
+    ),
+    "FRD": (
+        "The MicroLogix word conversion instructions have no L5X mapping; they "
+        "are vendor instructions, not IEC functions."
+    ),
+    "GCD": (
+        "The MicroLogix word conversion instructions have no L5X mapping; they "
+        "are vendor instructions, not IEC functions."
+    ),
+    "MEQ": (
+        "The MicroLogix masked-equality instruction has no L5X mapping; it is a "
+        "vendor input instruction, not an IEC function."
+    ),
+    "SCL": (
+        "The MicroLogix scale instruction has no L5X mapping; it is a vendor "
+        "output instruction, not an IEC function."
+    ),
+    "SCP": (
+        "The MicroLogix scale-with-parameters instruction has no L5X mapping; "
+        "it is a vendor output instruction, not an IEC function."
+    ),
+    "MVM": (
+        "The MicroLogix masked-move instruction has no L5X mapping; it is a "
+        "vendor output instruction, not an IEC function."
+    ),
+    "SWP": (
+        "The MicroLogix swap-bytes instruction has no L5X mapping; it is a vendor "
+        "output instruction, not an IEC function."
+    ),
+    "COP": (
+        "The MicroLogix copy-file instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "CPW": (
+        "The MicroLogix copy-word instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "FLL": (
+        "The MicroLogix fill-file instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "FFL": (
+        "The MicroLogix FIFO load instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "FFU": (
+        "The MicroLogix FIFO unload instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "LFL": (
+        "The MicroLogix LIFO load instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "LFU": (
+        "The MicroLogix LIFO unload instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "IIM": (
+        "The MicroLogix immediate-input instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "IOM": (
+        "The MicroLogix immediate-output instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "REF": (
+        "The MicroLogix I/O refresh instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "JMP": (
+        "The MicroLogix jump instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "LBL": (
+        "The MicroLogix label instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "JSR": (
+        "The MicroLogix subroutine call has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "MCR": (
+        "The MicroLogix master-control-reset zone has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "SUS": (
+        "The MicroLogix suspend instruction has no L5X mapping; it is a vendor "
+        "statement, not an IEC function."
+    ),
+    "TND": (
+        "The MicroLogix temporary-end instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "BSL": (
+        "The MicroLogix bit-shift-left instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "BSR": (
+        "The MicroLogix bit-shift-right instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "SQC": (
+        "The MicroLogix sequencer compare instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "SQO": (
+        "The MicroLogix sequencer output instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
+    "SQL": (
+        "The MicroLogix sequencer load instruction has no L5X mapping; it is a "
+        "vendor statement, not an IEC function."
+    ),
     "MIN": (
         "The notes measured MIN's ST spelling as absent: `MIN(` is 0 occurrences "
         "raw and despaced in both manuals, and RM014D's ST table (pp.291-300) has "
@@ -302,11 +427,47 @@ REFUSALS: Mapping[str, str] = {
         "ST function with a return value. Emitting it would be a spelling no page "
         "evidences."
     ),
+    # ── MicroLogix service-communications instruction ──
+    #
+    # SVC services the SLC communication channels; Logix has no equivalent
+    # instruction and services communications through its task model.
+    "SVC": (
+        "The MicroLogix SVC instruction has no L5X spelling; Logix services "
+        "communications through its task and connection model."
+    ),
+    # ── MicroLogix interrupt-control instructions ──
+    #
+    # Logix has no STS/UID/UIE/UIF spelling; its interrupts are configured and
+    # controlled through the task/event model, which the L5X pack does not emit.
+    "STS": (
+        "The MicroLogix selectable-timed-start instruction has no L5X "
+        "spelling; Logix configures periodic tasks instead."
+    ),
+    **{
+        name: (
+            "The MicroLogix interrupt-control instruction has no L5X spelling; "
+            "Logix configures interrupts through tasks and events."
+        )
+        for name in ("UID", "UIE", "UIF")
+    },
+    # ── MicroLogix ASCII string instructions ──
+    #
+    # The SLC-era string instructions are ladder statements with ST data files.
+    # The L5X pack writes ST for Logix, where no page evidences these names.
+    **{
+        name: (
+            "The MicroLogix ASCII string instruction has no L5X spelling; it "
+            "is a ladder statement over ST data files."
+        )
+        for name in ("ACI", "AIC", "ACN", "AEX", "ASC", "ASR")
+    },
     # ── Names the notes name beyond the two vocabularies ──
     #
     # None today: every name the pack cannot spell is a key above, and the
     # instruction our TON maps to (TONR) is a spelling, not a refusal.
 }
+
+REFUSALS = {**REFUSED_INSTRUCTIONS, **REFUSALS}
 
 CAPABILITIES = Capabilities(
     languages=frozenset({Language.ST}),
@@ -323,7 +484,8 @@ CAPABILITIES = Capabilities(
     # and the two are compared by name in `tests/targets/l5x`.
     blocks=frozenset({"TON", "TOF", "CTU", "R_TRIG", "F_TRIG"}),
     # `ABS` and `SQRT` are rows of PM007 p.15's arithmetic function table, the
-    # manual's only function table; the other ten names are refused above.
+    # manual's only function table; every other function name, and every file
+    # instruction, is refused above.
     functions=frozenset({"ABS", "SQRT"}),
     refusals=REFUSALS,
     # A TIME *value* has no spelling in this world: no page evidences a `T#…`

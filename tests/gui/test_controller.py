@@ -12,6 +12,8 @@ from p2plc.gui.controller import (
     TARGET_L5X,
     TARGET_ML1100,
     Translation,
+    capability_hint,
+    capability_report,
     default_rss_path,
     read_program,
     remember_recent,
@@ -124,6 +126,34 @@ def test_the_compiled_project_path_follows_the_ladder_artifact() -> None:
         diagnostics=DiagnosticSet(()),
     )
     assert default_rss_path(Path("out"), translation) == Path("out") / "Conveyor.RSS"
+
+
+def test_the_ml1100_capability_report_names_its_refusals() -> None:
+    title, sections = capability_report(TARGET_ML1100)
+    body = dict(sections)
+    assert "MicroLogix 1100" in title
+    assert "TON" in body["Blocks"]
+    assert "PID" in body["Blocks"]
+    assert "COP" in body["Instructions"]
+    assert "PID -" not in body["Refuses"]
+    hint = capability_hint(TARGET_ML1100)
+    assert "12 blocks" in hint
+    assert "ABL" in hint
+
+
+def test_the_l5x_report_shortens_manual_evidence() -> None:
+    _, sections = capability_report(TARGET_L5X)
+    refuses = dict(sections)["Refuses"]
+    assert "SR -" in refuses
+    assert max(len(line) for line in refuses.splitlines()) <= 220
+
+
+def test_the_iec_choice_reports_a_generator_not_a_pack() -> None:
+    title, sections = capability_report(TARGET_IEC)
+    body = dict(sections)
+    assert "IEC 61131-3" in title
+    assert body["Languages"] == "Structured Text"
+    assert "no controller-specific refusals" in capability_hint(TARGET_IEC)
 
 
 def test_a_diagnostic_span_selects_the_source_text() -> None:

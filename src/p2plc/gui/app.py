@@ -26,18 +26,20 @@ from ..rockwell import (
     artifact_data_files,
     artifact_database_csv,
     artifact_rungs,
+    artifact_subroutines,
     export_project,
     open_in_emulate,
 )
 from ..sim import Fault
-from ..targets.micrologix.ladder import DataFile
+from ..targets.micrologix.ladder import DataFile, SubroutineFile
 from .controller import (
     SAMPLE_PROGRAM,
     TARGET_IEC,
-    TARGET_L5X,
+    TARGET_LABELS,
     TARGET_ML1100,
-    TARGET_ML1400,
     Translation,
+    capability_hint,
+    capability_report,
     default_rss_path,
     diagnostics_text,
     first_error_message,
@@ -158,11 +160,30 @@ def main(page: ft.Page) -> None:
         value=TARGET_IEC,
         width=300,
         options=[
-            ft.DropdownOption(key=TARGET_IEC, text="IEC 61131-3 (Structured Text)"),
-            ft.DropdownOption(key=TARGET_L5X, text="Studio 5000 (.L5X)"),
-            ft.DropdownOption(key=TARGET_ML1100, text="MicroLogix 1100 (Starter Lite)"),
-            ft.DropdownOption(key=TARGET_ML1400, text="MicroLogix 1400 (full RSLogix Micro)"),
+            ft.DropdownOption(key=key, text=label)
+            for key, label in TARGET_LABELS.items()
         ],
+    )
+    target_hint = ft.Text(
+        capability_hint(TARGET_IEC),
+        size=12,
+        color=ft.Colors.GREY_600,
+        selectable=True,
+    )
+    capabilities_button = ft.TextButton(content=ft.Text("Capabilities…"))
+    cap_title = ft.Text("")
+    cap_body = ft.Column([], spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
+    cap_dialog = ft.AlertDialog(
+        modal=True,
+        title=cap_title,
+        content=ft.Container(content=cap_body, width=620, height=420),
+        actions=[
+            ft.TextButton(
+                content=ft.Text("Close"),
+                on_click=lambda _: page.pop_dialog(),
+            )
+        ],
+        actions_alignment=ft.MainAxisAlignment.END,
     )
     project = ft.TextField(label="Controller name", value="Conveyor", width=200)
     processor = ft.TextField(label="Processor type (L5X only)", width=200)
@@ -413,6 +434,21 @@ def main(page: ft.Page) -> None:
         page.update()
         if chosen:
             request_open(Path(chosen))
+
+    def on_target_select(_: object) -> None:
+        target_hint.value = capability_hint(target.value or TARGET_IEC)
+        page.update()
+
+    def show_capabilities(_: object) -> None:
+        title, sections = capability_report(target.value or TARGET_IEC)
+        cap_title.value = title
+        cap_body.controls.clear()
+        for heading, body in sections:
+            cap_body.controls.append(
+                ft.Text(heading, weight=ft.FontWeight.BOLD, size=13)
+            )
+            cap_body.controls.append(ft.Text(body, selectable=True, size=12))
+        page.show_dialog(cap_dialog)
 
     def on_editor_change(_: object) -> None:
         changed = (editor.value or "") != saved_program["value"]
@@ -1016,11 +1052,16 @@ def main(page: ft.Page) -> None:
         rungs: tuple[str, ...],
         data_files: tuple[DataFile, ...],
         database_csv: str,
+        subroutines: tuple[SubroutineFile, ...],
         path: Path,
     ) -> None:
         try:
             written = export_project(
-                rungs, path, data_files=data_files, database_csv=database_csv
+                rungs,
+                path,
+                data_files=data_files,
+                database_csv=database_csv,
+                subroutines=subroutines,
             )
         except RockwellError as exc:
             page.run_task(worker_status, str(exc), ft.Colors.RED_400)
@@ -1066,6 +1107,7 @@ def main(page: ft.Page) -> None:
             rungs = artifact_rungs(translation.preview)
             data_files = artifact_data_files(translation.preview)
             database_csv = artifact_database_csv(translation.preview)
+            subroutines = artifact_subroutines(translation.preview)
         except RockwellError as exc:
             set_status(str(exc), ft.Colors.RED_400)
             return
@@ -1075,8 +1117,14 @@ def main(page: ft.Page) -> None:
             path = path.with_suffix(".RSS")
         rss_path.value = str(path)
         set_busy(True)
-        set_status(f"Entering {len(rungs)} rungs in Starter Lite...", ft.Colors.BLUE_400)
-        page.run_thread(export_worker, rungs, data_files, database_csv, path)
+        set_status(
+            f"Entering {len(rungs)} rungs in Starter Lite"
+            + (f" and {len(subroutines)} subroutine files..." if subroutines else "..."),
+            ft.Colors.BLUE_400,
+        )
+        page.run_thread(
+            export_worker, rungs, data_files, database_csv, subroutines, path
+        )
 
     def on_emulate(_: object) -> None:
         number = station_number()
@@ -1101,6 +1149,8 @@ def main(page: ft.Page) -> None:
     save_program_button.on_click = on_save_program
     save_program_as_button.on_click = on_save_program_as
     recent_programs.on_select = on_recent_select
+    target.on_select = on_target_select
+    capabilities_button.on_click = show_capabilities
     editor.on_change = on_editor_change
     export_button.on_click = on_export
     emulate_button.on_click = on_emulate
@@ -1123,6 +1173,11 @@ def main(page: ft.Page) -> None:
                 wrap=True,
                 spacing=12,
                 run_spacing=8,
+            ),
+            ft.Row(
+                [target_hint, capabilities_button],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             ft.Row(
                 [

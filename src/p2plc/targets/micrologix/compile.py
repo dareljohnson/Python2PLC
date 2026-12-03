@@ -18,6 +18,15 @@ from dataclasses import dataclass
 from typing import assert_never
 
 from ...diagnostics import Diagnostic, DiagnosticSet, error
+from ...dsl.stdlib import (
+    STD_INTERRUPTS,
+    STD_JUMPS,
+    STD_SEQUENCERS,
+    STD_SERVICE,
+    STD_STACKS,
+    STD_STI,
+    STD_STRINGS,
+)
 from ...ir.nodes import (
     Assign,
     Binary,
@@ -27,6 +36,8 @@ from ...ir.nodes import (
     FbInvoke,
     For,
     If,
+    Index,
+    Instruction,
     Lit,
     Member,
     Ref,
@@ -36,13 +47,33 @@ from ...ir.nodes import (
     TimeLit,
     Unary,
     UnaryOp,
+    walk,
 )
-from ...ir.program import CounterPreset, IoKind, Project, Tag, TagKind, TimerPreset
-from ...ir.types import IEC_INT, BoolType, FbInstanceType, NumType, TimeType
+from ...ir.program import (
+    CounterPreset,
+    IoKind,
+    Project,
+    Routine,
+    Tag,
+    TagKind,
+    TimerPreset,
+)
+from ...ir.types import (
+    IEC_BOOL,
+    IEC_INT,
+    ArrayType,
+    BoolType,
+    FbInstanceType,
+    IecType,
+    NumType,
+    StringType,
+    TimeType,
+)
 from ..base import quantize
 from .ladder import (
     AddressBook,
     DataFile,
+    SubroutineFile,
     absolute,
     add,
     ctd,
@@ -88,9 +119,59 @@ SUPPORTED_BLOCKS = frozenset(
     }
 )
 SUPPORTED_FUNCTIONS = frozenset(
-    {"ABS", "MIN", "MAX", "LIMIT", "SEL", "SQRT", "TO_INT"}
+    {
+        "ABS",
+        "MIN",
+        "MAX",
+        "LIMIT",
+        "SEL",
+        "SQRT",
+        "TO_INT",
+        "MEQ",
+        "SCL",
+        "SCP",
+        "MVM",
+        "SWP",
+        "DCD",
+        "ENC",
+        "TOD",
+        "FRD",
+        "GCD",
+        "ASR",
+    }
 )
-DIRECT_FUNCTIONS = frozenset({"ABS", "MIN", "MAX", "LIMIT", "SEL"})
+SUPPORTED_INSTRUCTIONS = frozenset(
+    {
+        "COP", "CPW", "FLL", "SWP",
+        "FFL", "FFU", "LFL", "LFU",
+        "SQO", "SQC", "SQL",
+        "BSL", "BSR",
+        "SUS", "TND",
+        "JMP", "LBL", "REF", "IIM", "IOM", "MCR", "JSR",
+        *STD_STRINGS,
+        *STD_INTERRUPTS,
+        *STD_SERVICE,
+        *STD_STI,
+    }
+)
+DIRECT_FUNCTIONS = frozenset(
+    {
+        "ABS",
+        "MIN",
+        "MAX",
+        "LIMIT",
+        "SEL",
+        "SCL",
+        "SCP",
+        "MVM",
+        "SWP",
+        "DCD",
+        "ENC",
+        "TOD",
+        "FRD",
+        "GCD",
+    }
+)
 MAX_UNROLL = 256
 COMPARE = {
     BinaryOp.EQ: "EQU",
@@ -111,6 +192,11 @@ NEGATED_COMPARE = {
 _ARITHMETIC = frozenset(
     {BinaryOp.ADD, BinaryOp.SUB, BinaryOp.MUL, BinaryOp.DIV, BinaryOp.MOD}
 )
+LOGIC = {
+    BinaryOp.AND: "AND",
+    BinaryOp.OR: "OR",
+    BinaryOp.XOR: "XOR",
+}
 MATH = {
     BinaryOp.ADD: add,
     BinaryOp.SUB: sub,
@@ -156,6 +242,7 @@ class Ladder:
     symbols: tuple[Symbol, ...]
     data_files: tuple[DataFile, ...] = ()
     notes: tuple[str, ...] = ()
+    subroutines: tuple[SubroutineFile, ...] = ()
 
     def text(self, project_name: str, target: str = "MicroLogix 1100") -> str:
         """The artifact text: paste-ready rungs, COM rungs, data files, and CSV."""
@@ -180,7 +267,7 @@ class Ladder:
         if self.notes:
             lines = "\n".join(self.notes)
             notes = f"PID setup (enter in the instruction's Setup Screen):\n{lines}\n\n"
-        return (
+        text = (
             f"{header}\n"
             f"ASCII Edit Mode (paste one line per rung):\n{manual}\n\n"
             f"Automation helper, InsertRungAsAscii (keep SOR/EOR):\n{wrapped}\n\n"
@@ -188,6 +275,14 @@ class Ladder:
             f"{notes}"
             f"{chr(10).join(rows)}\n"
         )
+        if self.subroutines:
+            sections = ["Subroutine program files (enter each as its own LAD file):"]
+            for subroutine in self.subroutines:
+                sections.append(f"LAD {subroutine.number} ({subroutine.name}):")
+                sections.extend(rung[4:-4] for rung in subroutine.rungs)
+                sections.append("")
+            text += "\n" + "\n".join(sections).rstrip() + "\n"
+        return text
 
 
 def _unsupported(
@@ -205,6 +300,38 @@ def validate_project(project: Project) -> DiagnosticSet:
     """Every construct this first ladder slice cannot express, by name."""
     problems: list[Diagnostic] = []
     for tag in (*project.tags, *(tag for pou in project.pous for tag in pou.tags)):
+        if isinstance(tag.type, ArrayType):
+            element = tag.type.element
+            if element is not IEC_INT and element is not IEC_BOOL:
+                problems.append(
+                    _unsupported(
+                        tag,
+                        f"an array of {element.name}",
+                        tag.span,
+                        "the ladder backend allocates INT and BOOL arrays",
+                    )
+                )
+            if tag.io is not None:
+                problems.append(
+                    _unsupported(
+                        tag,
+                        "an array I/O point",
+                        tag.span,
+                        "an I/O channel is one scalar point; copy it into an "
+                        "array element",
+                    )
+                )
+            limit = 4096 if element is IEC_BOOL else 256
+            if tag.type.length > limit:
+                problems.append(
+                    _unsupported(
+                        tag,
+                        f"an array of {tag.type.length} elements",
+                        tag.span,
+                        "a BOOL array holds at most 4096 bits; an integer "
+                        "array at most 256 words",
+                    )
+                )
         if tag.io is not None and tag.io.kind not in (IoKind.DI, IoKind.DO):
             problems.append(
                 _unsupported(
@@ -218,7 +345,292 @@ def validate_project(project: Project) -> DiagnosticSet:
     for pou in project.pous:
         for routine in pou.routines:
             problems.extend(_validate_block(routine.body, nested=False))
+    problems.extend(_validate_strings(project))
+    problems.extend(_validate_stack_pairs(project))
+    problems.extend(_validate_jumps(project))
+    problems.extend(_validate_mcr(project))
+    problems.extend(_validate_jsr(project))
     return DiagnosticSet(tuple(problems))
+
+
+def _validate_strings(project: Project) -> list[Diagnostic]:
+    """STRING values are SLC bytes: at most 82 of them, each U+0000..U+00FF."""
+    problems: list[Diagnostic] = []
+
+    def check(node: object, text: str, what: str, span: SourceSpan) -> None:
+        if len(text) > 82:
+            problems.append(
+                _unsupported(
+                    node,
+                    f"{what} longer than 82 characters",
+                    span,
+                    "an ST element holds 82 characters; string instructions "
+                    "truncate longer results",
+                )
+            )
+            return
+        if any(ord(character) > 0xFF for character in text):
+            problems.append(
+                _unsupported(
+                    node,
+                    f"{what} outside the byte range",
+                    span,
+                    "a MicroLogix string stores bytes; use characters "
+                    "U+0000..U+00FF",
+                )
+            )
+
+    for tag in (*project.tags, *(tag for pou in project.pous for tag in pou.tags)):
+        if isinstance(tag.type, StringType) and isinstance(tag.initial, str):
+            check(tag, tag.initial, "an initial string", tag.span)
+    for pou in project.pous:
+        for routine in pou.routines:
+            for node in walk(routine.body):
+                if isinstance(node, Lit) and isinstance(node.value, str):
+                    check(node, node.value, "a string literal", node.span)
+    return problems
+
+
+def _validate_jsr(project: Project) -> list[Diagnostic]:
+    """JSR names a unique subroutine; the subroutine call graph is acyclic."""
+    problems: list[Diagnostic] = []
+    subroutines: dict[str, Routine] = {}
+    for pou in project.pous:
+        for routine in pou.routines:
+            if not routine.subroutine:
+                continue
+            if routine.name in subroutines:
+                problems.append(
+                    _unsupported(
+                        routine,
+                        f"subroutine '{routine.name}'",
+                        routine.span,
+                        "subroutine names are global because JSR names one",
+                    )
+                )
+            else:
+                subroutines[routine.name] = routine
+
+    edges: dict[str, set[str]] = {name: set() for name in subroutines}
+    for pou in project.pous:
+        for routine in pou.routines:
+            for node in walk(routine.body):
+                if not (
+                    isinstance(node, Instruction)
+                    and node.name == "JSR"
+                ):
+                    continue
+                target = node.target
+                if target is None or target not in subroutines:
+                    problems.append(
+                        _unsupported(
+                            node,
+                            f"JSR to '{target}'",
+                            node.span,
+                            "mark a routine @routine(subroutine=True) with "
+                            "that name",
+                        )
+                    )
+                elif routine.subroutine:
+                    edges[routine.name].add(target)
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in visited:
+            return
+        if name in visiting:
+            problems.append(
+                _unsupported(
+                    subroutines[name],
+                    f"subroutine '{name}'",
+                    subroutines[name].span,
+                    "JSR recursion is not accepted",
+                )
+            )
+            return
+        visiting.add(name)
+        for target in edges.get(name, set()):
+            visit(target)
+        visiting.remove(name)
+        visited.add(name)
+
+    for name in subroutines:
+        visit(name)
+    return problems
+
+
+def _validate_mcr(project: Project) -> list[Diagnostic]:
+    """MCR zones are one top-level start and one top-level end, in order."""
+    problems: list[Diagnostic] = []
+    for pou in project.pous:
+        for routine in pou.routines:
+            open_start: Instruction | None = None
+            for statement in routine.body:
+                if not (
+                    isinstance(statement, Instruction)
+                    and statement.name == "MCR"
+                ):
+                    continue
+                if statement.args:
+                    if open_start is not None:
+                        problems.append(
+                            _unsupported(
+                                statement,
+                                "a nested MCR zone",
+                                statement.span,
+                                "MCR zones cannot overlap or nest",
+                            )
+                        )
+                    else:
+                        open_start = statement
+                elif open_start is None:
+                    problems.append(
+                        _unsupported(
+                            statement,
+                            "an unmatched MCR end",
+                            statement.span,
+                            "add MCR(enable) earlier in the routine",
+                        )
+                    )
+                else:
+                    open_start = None
+            if open_start is not None:
+                problems.append(
+                    _unsupported(
+                        open_start,
+                        "an MCR start with no end",
+                        open_start.span,
+                        "close the zone with MCR()",
+                    )
+                )
+    return problems
+
+
+def _jump_label(statement: Instruction) -> int | None:
+    if statement.name not in STD_JUMPS or not statement.args:
+        return None
+    label = statement.args[0]
+    if (
+        isinstance(label, Lit)
+        and isinstance(label.value, int)
+        and not isinstance(label.value, bool)
+    ):
+        return label.value
+    return None
+
+
+def _validate_jumps(project: Project) -> list[Diagnostic]:
+    """Labels are unique in the merged ladder; jumps only go forward."""
+    problems: list[Diagnostic] = []
+    used: set[int] = set()
+    for pou in project.pous:
+        for routine in pou.routines:
+            labels: dict[int, int] = {}
+            for index, statement in enumerate(routine.body):
+                if not (
+                    isinstance(statement, Instruction)
+                    and statement.name == "LBL"
+                ):
+                    continue
+                label = _jump_label(statement)
+                if label is None:
+                    continue
+                if label in used:
+                    problems.append(
+                        _unsupported(
+                            statement,
+                            f"the label {label}",
+                            statement.span,
+                            "another label already uses that number; the merged "
+                            "ladder has one label namespace",
+                        )
+                    )
+                else:
+                    used.add(label)
+                labels[label] = index
+
+            def scan(
+                statement: Stmt, top_index: int, labels: dict[int, int]
+            ) -> None:
+                if isinstance(statement, Instruction):
+                    if statement.name != "JMP":
+                        return
+                    label = _jump_label(statement)
+                    if label is None:
+                        return
+                    target = labels.get(label)
+                    if target is None:
+                        problems.append(
+                            _unsupported(
+                                statement,
+                                f"the label {label}",
+                                statement.span,
+                                "the label is not in this routine",
+                            )
+                        )
+                    elif target <= top_index:
+                        problems.append(
+                            _unsupported(
+                                statement,
+                                f"the label {label}",
+                                statement.span,
+                                "a backward jump is not accepted; the DSL keeps "
+                                "every scan bounded",
+                            )
+                        )
+                elif isinstance(statement, If):
+                    for branch in statement.branches:
+                        for nested in branch.body:
+                            scan(nested, top_index, labels)
+                    for nested in statement.orelse:
+                        scan(nested, top_index, labels)
+                elif isinstance(statement, For):
+                    for nested in statement.body:
+                        scan(nested, top_index, labels)
+
+            for index, statement in enumerate(routine.body):
+                scan(statement, index, labels)
+    return problems
+
+
+def _validate_stack_pairs(project: Project) -> list[Diagnostic]:
+    """A FIFO or LIFO load/unload pair must agree on its stack length."""
+    lengths: dict[tuple[str, str], int] = {}
+    problems: list[Diagnostic] = []
+    for pou in project.pous:
+        for routine in pou.routines:
+            for node in walk(routine.body):
+                if not isinstance(node, Instruction) or node.name not in STD_STACKS:
+                    continue
+                spec = STD_STACKS[node.name]
+                stack = node.args[1] if spec.source else node.args[0]
+                length = node.args[2]
+                if (
+                    not isinstance(stack, Ref)
+                    or not isinstance(stack.type, ArrayType)
+                    or not isinstance(length, Lit)
+                    or not isinstance(length.value, int)
+                    or isinstance(length.value, bool)
+                ):
+                    continue
+                key = (stack.path, spec.family)
+                previous = lengths.get(key)
+                if previous is None:
+                    lengths[key] = length.value
+                elif previous != length.value:
+                    problems.append(
+                        _unsupported(
+                            node,
+                            f"{node.name} length {length.value} for the "
+                            f"{spec.family} stack",
+                            node.span,
+                            f"the paired {spec.family} instruction uses "
+                            f"length {previous}; a stack pair shares one length",
+                        )
+                    )
+    return problems
 
 
 def _validate_block(
@@ -282,6 +694,8 @@ def _validate_statement(
                         "compute with INT milliseconds",
                     )
                 )
+            if isinstance(target, Index):
+                problems.extend(_validate_expression(target))
             problems.extend(_validate_expression(value))
             return problems
         case FbInvoke(fb_name=name, args=args, span=span):
@@ -367,6 +781,49 @@ def _validate_statement(
                 else:
                     problems.extend(_validate_expression(value))
             return problems
+        case Instruction(name=name, args=args, span=span):
+            # An unsupported instruction is `negotiate`'s error, with the pack's
+            # own reason; validating it here would report the same fact twice.
+            if name not in SUPPORTED_INSTRUCTIONS:
+                return []
+            if name == "LBL" and nested:
+                return [
+                    _unsupported(
+                        statement,
+                        "an LBL inside a branch or loop",
+                        span,
+                        "a label starts its own rung; keep it on the routine's "
+                        "unconditional path",
+                    )
+                ]
+            if name == "LBL" and after_return:
+                return [
+                    _unsupported(
+                        statement,
+                        "an LBL after a return",
+                        span,
+                        "the label would never be reached",
+                    )
+                ]
+            if name == "MCR" and nested:
+                return [
+                    _unsupported(
+                        statement,
+                        "an MCR inside a branch or loop",
+                        span,
+                        "an MCR zone is a pair of top-level rungs",
+                    )
+                ]
+            if name == "MCR" and after_return:
+                return [
+                    _unsupported(
+                        statement,
+                        "an MCR after a return",
+                        span,
+                        "the zone would never be reached",
+                    )
+                ]
+            return _validate_instruction(statement, name, args, span)
         case If(branches=branches, orelse=orelse):
             problems = []
             for branch in branches:
@@ -426,6 +883,55 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
                     "compute with INT milliseconds",
                 )
             ]
+        case Ref(type=ArrayType()):
+            return [
+                _unsupported(
+                    expression,
+                    "an array tag as a value",
+                    expression.span,
+                    "index one of its elements, e.g. 'values[0]'",
+                )
+            ]
+        case Index(base=base, index=index, span=span):
+            if not isinstance(base.type, ArrayType):
+                return [_unsupported(expression, "an index of a non-array", span)]
+            if (
+                isinstance(base.type.element, BoolType)
+                and not isinstance(index, Lit)
+            ):
+                return [
+                    _unsupported(
+                        expression,
+                        "a dynamic index into a BOOL array",
+                        span,
+                        "a bit array is addressed by a literal bit",
+                    )
+                ]
+            index_problems = _validate_expression(index)
+            if index.type is not IEC_INT:
+                index_problems.append(
+                    _unsupported(
+                        expression,
+                        f"an array index of {index.type.name}",
+                        span,
+                        "an array index is an INT value",
+                    )
+                )
+            elif (
+                isinstance(index, Lit)
+                and isinstance(index.value, int)
+                and not isinstance(index.value, bool)
+                and not 0 <= index.value < base.type.length
+            ):
+                index_problems.append(
+                    _unsupported(
+                        expression,
+                        f"array index {index.value}",
+                        span,
+                        f"indices run from 0 to {base.type.length - 1}",
+                    )
+                )
+            return index_problems
         case Ref() | Lit() | TimeLit() | Member():
             return []
         case Call() as call:
@@ -438,6 +944,8 @@ def _validate_expression(expression: Expr) -> list[Diagnostic]:
             return []
         case Binary(op=op, left=left, right=right, span=span):
             if op in (BinaryOp.AND, BinaryOp.OR):
+                return [*_validate_expression(left), *_validate_expression(right)]
+            if op is BinaryOp.XOR and expression.type is IEC_INT:
                 return [*_validate_expression(left), *_validate_expression(right)]
             if op in COMPARE:
                 return [*_validate_expression(left), *_validate_expression(right)]
@@ -567,11 +1075,33 @@ def _pid_literal(expression: Expr) -> int:
 
 
 def _validate_call(call: Call) -> list[Diagnostic]:
-    """The pack spells the INT functions, plus TO_INT(SQRT(x)) and TO_INT(ET).
+    """The pack spells the INT functions and MEQ, plus TO_INT(SQRT(x)) and TO_INT(ET).
 
     An unsupported function is `negotiate`'s error, with the pack's own reason,
     so it is not reported twice here.
     """
+    if call.func == "MEQ":
+        if all(argument.type is IEC_INT for argument in call.args):
+            return []
+        return [
+            _unsupported(
+                call,
+                "a non-INT argument to MEQ",
+                call.span,
+                "MEQ needs INT source, mask and compare values",
+            )
+        ]
+    if call.func == "ASR":
+        if all(isinstance(argument.type, StringType) for argument in call.args):
+            return []
+        return [
+            _unsupported(
+                call,
+                "an ASR operand that is not a STRING",
+                call.span,
+                "ASR compares two STRING tags or literals",
+            )
+        ]
     if call.func == "SQRT":
         return [
             _unsupported(
@@ -593,7 +1123,8 @@ def _validate_call(call: Call) -> list[Diagnostic]:
             call,
             f"a non-INT argument to {call.func}",
             call.span,
-            "this pack spells ABS, MIN, MAX, LIMIT and SEL for INT values only",
+            "this pack spells ABS, MIN, MAX, LIMIT, SEL, SCL, SCP, MVM and SWP "
+            "for INT values only",
         )
     ]
 
@@ -633,6 +1164,798 @@ def _validate_to_int(call: Call) -> list[Diagnostic]:
     ]
 
 
+def _validate_instruction(
+    statement: Instruction,
+    name: str,
+    args: tuple[Expr, ...],
+    span: SourceSpan,
+) -> list[Diagnostic]:
+    """A file instruction's operands, as this ladder backend can address them."""
+    problems: list[Diagnostic] = []
+
+    def as_array(
+        parameter: str, argument: Expr, element: IecType = IEC_INT
+    ) -> ArrayType | None:
+        if not isinstance(argument, Ref) or not isinstance(argument.type, ArrayType):
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"{name}'s {parameter} as a non-array",
+                    span,
+                    "pass an ARRAY tag",
+                )
+            )
+            return None
+        if argument.type.element is not element:
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"{name}'s {parameter} of {argument.type.element.name}",
+                    span,
+                    f"this instruction uses a {element.name} array",
+                )
+            )
+            return None
+        return argument.type
+
+    def as_count(
+        parameter: str, argument: Expr, arrays: list[ArrayType | None]
+    ) -> None:
+        if (
+            not isinstance(argument, Lit)
+            or not isinstance(argument.value, int)
+            or isinstance(argument.value, bool)
+            or argument.value <= 0
+        ):
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"{name}'s {parameter} that is not a positive literal",
+                    span,
+                    "a file instruction's length is fixed when the program is "
+                    "translated",
+                )
+            )
+            return
+        count = int(argument.value)
+        for array_type in arrays:
+            if array_type is not None and count > array_type.length:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s {parameter} {count}",
+                        span,
+                        f"the array holds {array_type.length} elements",
+                    )
+                )
+
+    match name:
+        case "COP" | "CPW":
+            if len(args) != 3:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass source, destination and length",
+                    )
+                ]
+            source = as_array("source", args[0])
+            destination = as_array("destination", args[1])
+            if source is not None and destination is not None:
+                if source.element is not destination.element:
+                    problems.append(
+                        _unsupported(
+                            statement,
+                            f"a {name} from {source.element.name} to "
+                            f"{destination.element.name}",
+                            span,
+                            "a copy keeps the element type",
+                        )
+                    )
+                if (
+                    isinstance(args[0], Ref)
+                    and isinstance(args[1], Ref)
+                    and args[0].path == args[1].path
+                ):
+                    problems.append(
+                        _unsupported(
+                            statement,
+                            f"{name}'s source and destination",
+                            span,
+                            "an overlapping copy has no documented result",
+                        )
+                    )
+            as_count("length", args[2], [source, destination])
+        case "FLL":
+            if len(args) != 3:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass source, destination and length",
+                    )
+                ]
+            destination = as_array("destination", args[1])
+            problems.extend(_validate_expression(args[0]))
+            if args[0].type is not IEC_INT:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"an {name} source of {args[0].type.name}",
+                        span,
+                        "this pack's file instructions use INT values",
+                    )
+                )
+            as_count("length", args[2], [destination])
+        case "SWP":
+            if len(args) != 2:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass source and length",
+                    )
+                ]
+            source = as_array("source", args[0])
+            as_count("length", args[1], [source])
+        case "FFL" | "LFL":
+            if len(args) != 3:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass source, stack and length",
+                    )
+                ]
+            load_source = args[0]
+            stack = as_array("stack", args[1])
+            as_count("length", args[2], [stack])
+            if load_source.type is not IEC_INT:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"an {name} source of {load_source.type.name}",
+                        span,
+                        "a stack source is an INT value",
+                    )
+                )
+            _check_stack_limit(problems, statement, name, args[2], span)
+        case "FFU" | "LFU":
+            if len(args) != 3:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass stack, destination and length",
+                    )
+                ]
+            stack = as_array("stack", args[0])
+            unload_destination = args[1]
+            as_count("length", args[2], [stack])
+            if (
+                not isinstance(unload_destination, Ref)
+                or unload_destination.type is not IEC_INT
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"an {name} destination that is not a scalar INT tag",
+                        span,
+                        "write the unloaded value to an INTERNAL or RETAIN tag",
+                    )
+                )
+            _check_stack_limit(problems, statement, name, args[2], span)
+        case "SQO":
+            if len(args) != 4:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass file, mask, destination and length",
+                    )
+                ]
+            file = as_array("file", args[0])
+            _check_sequencer_mask(problems, statement, args[1], span)
+            sqo_destination = args[2]
+            if (
+                not isinstance(sqo_destination, Ref)
+                or sqo_destination.type is not IEC_INT
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        "an SQO destination that is not a scalar INT tag",
+                        span,
+                    )
+                )
+            _check_sequencer_length(
+                problems,
+                statement,
+                name,
+                args[3],
+                file,
+                span,
+                STD_SEQUENCERS[name].length_limit,
+            )
+        case "SQC":
+            if len(args) != 5:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass file, mask, source, found and length",
+                    )
+                ]
+            file = as_array("file", args[0])
+            _check_sequencer_mask(problems, statement, args[1], span)
+            sqc_source = args[2]
+            if sqc_source.type is not IEC_INT:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"an SQC source of {sqc_source.type.name}",
+                        span,
+                        "a sequencer source is an INT value",
+                    )
+                )
+            found = args[3]
+            if not isinstance(found, Ref) or found.type is not IEC_BOOL:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        "an SQC found tag that is not a scalar BOOL",
+                        span,
+                    )
+                )
+            _check_sequencer_length(
+                problems,
+                statement,
+                name,
+                args[4],
+                file,
+                span,
+                STD_SEQUENCERS[name].length_limit,
+            )
+        case "SQL":
+            if len(args) != 3:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass file, source and length",
+                    )
+                ]
+            file = as_array("file", args[0])
+            sql_source = args[1]
+            if sql_source.type is not IEC_INT:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"an SQL source of {sql_source.type.name}",
+                        span,
+                        "a sequencer source is an INT value",
+                    )
+                )
+            _check_sequencer_length(
+                problems,
+                statement,
+                name,
+                args[2],
+                file,
+                span,
+                STD_SEQUENCERS[name].length_limit,
+            )
+        case "BSL" | "BSR":
+            if len(args) != 3:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass bits, input bit and length",
+                    )
+                ]
+            bits = as_array("bits", args[0], IEC_BOOL)
+            bit_input = args[1]
+            if (
+                not isinstance(bit_input, (Ref, Member))
+                or bit_input.type is not IEC_BOOL
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s input that is not a BOOL bit",
+                        span,
+                        "a bit-shift input is a BOOL tag or member",
+                    )
+                )
+            as_count("length", args[2], [bits])
+        case "SUS":
+            if len(args) != 1:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass one suspend ID",
+                    )
+                ]
+            suspend_id = args[0]
+            if (
+                not isinstance(suspend_id, Lit)
+                or not isinstance(suspend_id.value, int)
+                or isinstance(suspend_id.value, bool)
+                or not -32768 <= suspend_id.value <= 32767
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s suspend ID that is not a 16-bit literal",
+                        span,
+                        "pass a whole number from -32768 to 32767",
+                    )
+                )
+        case "TND" | "REF":
+            if args:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        f"{name} takes no arguments",
+                    )
+                ]
+        case "JSR":
+            if args:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "JSR takes a routine name, not an operand",
+                    )
+                ]
+            if not statement.target:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        "a JSR with no routine name",
+                        span,
+                        'write JSR("subroutine")',
+                    )
+                )
+        case "MCR":
+            if len(args) > 1:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "write MCR(enable) to start a zone and MCR() to end it",
+                    )
+                ]
+            if args and args[0].type is not IEC_BOOL:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"MCR's enable of {args[0].type.name}",
+                        span,
+                        "the zone enable is a BOOL",
+                    )
+                )
+        case "IIM" | "IOM":
+            if len(args) != 1:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass one 16-bit mask",
+                    )
+                ]
+            _check_sequencer_mask(problems, statement, args[0], span, "an I/O mask")
+        case "UID" | "UIE" | "UIF":
+            if len(args) != 1:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass one interrupt-type mask",
+                    )
+                ]
+            mask = args[0]
+            if (
+                not isinstance(mask, Lit)
+                or not isinstance(mask.value, int)
+                or isinstance(mask.value, bool)
+                or not 0 <= mask.value <= 127
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s mask that is not a whole number from 0 to 127",
+                        span,
+                        "bits 7-15 are reserved",
+                    )
+                )
+        case "STS":
+            if len(args) != 1:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass one time in milliseconds",
+                    )
+                ]
+            milliseconds = args[0]
+            if isinstance(milliseconds, Lit):
+                if (
+                    not isinstance(milliseconds.value, int)
+                    or isinstance(milliseconds.value, bool)
+                    or not 0 <= milliseconds.value <= 65535
+                ):
+                    problems.append(
+                        _unsupported(
+                            statement,
+                            f"{name}'s time that is not 0 to 65535 milliseconds",
+                            span,
+                            "0 disables the selectable timed interrupt",
+                        )
+                    )
+            elif not (
+                isinstance(milliseconds, (Ref, Index))
+                and milliseconds.type is IEC_INT
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s time that is not an INT word",
+                        span,
+                        "pass an INT tag or a literal from 0 to 65535",
+                    )
+                )
+        case "SVC":
+            if len(args) != 1:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass one channel-select mask",
+                    )
+                ]
+            channels = args[0]
+            if (
+                not isinstance(channels, Lit)
+                or not isinstance(channels.value, int)
+                or isinstance(channels.value, bool)
+                or not 1 <= channels.value <= 3
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s channel select that is not 1, 2 or 3",
+                        span,
+                        "bit 0 is RS-232 channel 0, bit 1 is Ethernet channel 1",
+                    )
+                )
+        case "JMP" | "LBL":
+            if len(args) != 1:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass one label from 0 to 999",
+                    )
+                ]
+            label = args[0]
+            if (
+                not isinstance(label, Lit)
+                or not isinstance(label.value, int)
+                or isinstance(label.value, bool)
+                or not 0 <= label.value <= 999
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s label that is not a whole number from 0 to 999",
+                        span,
+                    )
+                )
+        case "ACI":
+            if len(args) != 2:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass source string and destination word",
+                    )
+                ]
+            if not isinstance(args[0].type, StringType):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s source of {args[0].type.name}",
+                        span,
+                        "ACI converts a STRING to an INT",
+                    )
+                )
+            if not isinstance(args[1], Ref) or args[1].type is not IEC_INT:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s destination that is not a scalar INT tag",
+                        span,
+                    )
+                )
+        case "AIC":
+            if len(args) != 2:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass source word and destination string",
+                    )
+                ]
+            if args[0].type is not IEC_INT:
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s source of {args[0].type.name}",
+                        span,
+                        "AIC converts an INT to a STRING",
+                    )
+                )
+            if not isinstance(args[1], Ref) or not isinstance(
+                args[1].type, StringType
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s destination that is not a STRING tag",
+                        span,
+                    )
+                )
+        case "ACN":
+            if len(args) != 3:
+                return [
+                    _unsupported(
+                        statement,
+                        f"{name} with {len(args)} arguments",
+                        span,
+                        "pass two source strings and a destination string",
+                    )
+                ]
+            for position in (0, 1):
+                if not isinstance(args[position].type, StringType):
+                    problems.append(
+                        _unsupported(
+                            statement,
+                            f"{name}'s source of {args[position].type.name}",
+                            span,
+                            "ACN concatenates two STRING values",
+                        )
+                    )
+            if not isinstance(args[2], Ref) or not isinstance(
+                args[2].type, StringType
+            ):
+                problems.append(
+                    _unsupported(
+                        statement,
+                        f"{name}'s destination that is not a STRING tag",
+                        span,
+                    )
+                )
+        case "AEX":
+            problems.extend(
+                _validate_ascii_range(statement, name, args, span)
+            )
+        case "ASC":
+            problems.extend(
+                _validate_ascii_range(statement, name, args, span)
+            )
+    return problems
+
+
+def _validate_ascii_range(
+    statement: Instruction,
+    name: str,
+    args: tuple[Expr, ...],
+    span: SourceSpan,
+) -> list[Diagnostic]:
+    """AEX and ASC: STRING sources, a 1..82 literal index, and their outputs."""
+    problems: list[Diagnostic] = []
+    if len(args) != 4:
+        return [
+            _unsupported(
+                statement,
+                f"{name} with {len(args)} arguments",
+                span,
+                "pass string, index, number/search and destination",
+            )
+        ]
+    if not isinstance(args[0].type, StringType):
+        problems.append(
+            _unsupported(
+                statement,
+                f"{name}'s source of {args[0].type.name}",
+                span,
+                "the source is a STRING",
+            )
+        )
+    if (
+        not isinstance(args[1], Lit)
+        or not isinstance(args[1].value, int)
+        or isinstance(args[1].value, bool)
+        or not 1 <= args[1].value <= 82
+    ):
+        problems.append(
+            _unsupported(
+                statement,
+                f"{name}'s index that is not a whole number from 1 to 82",
+                span,
+            )
+        )
+    if name == "AEX":
+        if (
+            not isinstance(args[2], Lit)
+            or not isinstance(args[2].value, int)
+            or isinstance(args[2].value, bool)
+            or not 1 <= args[2].value <= 82
+        ):
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"{name}'s number that is not a whole number from 1 to 82",
+                    span,
+                )
+            )
+        if not isinstance(args[3], Ref) or not isinstance(
+            args[3].type, StringType
+        ):
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"{name}'s destination that is not a STRING tag",
+                    span,
+                )
+            )
+    else:
+        if not isinstance(args[2].type, StringType):
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"{name}'s search of {args[2].type.name}",
+                    span,
+                    "ASC searches a STRING",
+                )
+            )
+        if not isinstance(args[3], Ref) or args[3].type is not IEC_INT:
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"{name}'s result that is not a scalar INT tag",
+                    span,
+                )
+            )
+    return problems
+
+
+def _check_sequencer_mask(
+    problems: list[Diagnostic],
+    statement: Instruction,
+    mask: Expr,
+    span: SourceSpan,
+    what: str = "a sequencer mask",
+) -> None:
+    if (
+        isinstance(mask, Lit)
+        and isinstance(mask.value, int)
+        and not isinstance(mask.value, bool)
+    ):
+        if not -32768 <= mask.value <= 65535:
+            problems.append(
+                _unsupported(
+                    statement,
+                    f"{what} of {mask.value}",
+                    span,
+                    "a mask is a 16-bit word, -32768 to 65535",
+                )
+            )
+        return
+    if mask.type is not IEC_INT:
+        problems.append(
+            _unsupported(
+                statement,
+                f"{what} of {mask.type.name}",
+                span,
+                "a mask is a 16-bit literal or an INT word",
+            )
+        )
+
+
+def _check_sequencer_length(
+    problems: list[Diagnostic],
+    statement: Instruction,
+    name: str,
+    length: Expr,
+    file: ArrayType | None,
+    span: SourceSpan,
+    limit: int,
+) -> None:
+    if (
+        not isinstance(length, Lit)
+        or not isinstance(length.value, int)
+        or isinstance(length.value, bool)
+        or length.value <= 0
+    ):
+        problems.append(
+            _unsupported(
+                statement,
+                f"{name}'s length that is not a positive literal",
+                span,
+                "a sequencer's length is fixed when the program is translated",
+            )
+        )
+        return
+    count = int(length.value)
+    if file is not None and count + 1 > file.length:
+        problems.append(
+            _unsupported(
+                statement,
+                f"{name}'s length {count}",
+                span,
+                "position 0 is the startup element; the length counts the "
+                "steps after it",
+            )
+        )
+    if count > limit:
+        problems.append(
+            _unsupported(
+                statement,
+                f"{name}'s length {count}",
+                span,
+                f"a MicroLogix sequencer holds at most {limit} steps",
+            )
+        )
+
+
+def _check_stack_limit(
+    problems: list[Diagnostic],
+    statement: Instruction,
+    name: str,
+    length: Expr,
+    span: SourceSpan,
+) -> None:
+    if (
+        isinstance(length, Lit)
+        and isinstance(length.value, int)
+        and not isinstance(length.value, bool)
+        and length.value > 128
+    ):
+        problems.append(
+            _unsupported(
+                statement,
+                f"{name}'s length {length.value}",
+                span,
+                "a stack holds at most 128 words",
+            )
+        )
+
+
 class _RoutineDoneError(Exception):
     """An unconditional return: the rest of that routine is dead code."""
 
@@ -661,11 +1984,14 @@ class _Compiler:
         self.project = project
         self.book = AddressBook()
         self.addresses: dict[str, str] = {}
+        self.arrays: dict[str, tuple[str, ...]] = {}
         self.triggers: dict[str, tuple[str, str, bool]] = {}
         self.bistables: dict[str, str] = {}
         self.pulses: dict[str, tuple[str, str]] = {}
         self.ctuds: dict[str, _CountUpDown] = {}
         self.pids: dict[str, _Pid] = {}
+        self.subroutines: list[SubroutineFile] = []
+        self.subroutine_numbers: dict[str, int] = {}
         self._returns: list[str] = []
         self.seeds: list[str] = []
         self._discard: str | None = None
@@ -674,6 +2000,9 @@ class _Compiler:
         self.rungs: list[str] = []
         self._temps = 0
         self._never: str | None = None
+        self._label_dummy: str | None = None
+        self._string_literals: dict[str, str] = {}
+        self._empty_string: str | None = None
         self._prepare()
 
     @property
@@ -690,6 +2019,13 @@ class _Compiler:
             self._discard = self.book.bit("__discard")
         return self._discard
 
+    @property
+    def label_bit(self) -> str:
+        """A dummy output for an LBL rung; Verify rejects a rung without one."""
+        if self._label_dummy is None:
+            self._label_dummy = self.book.bit("__label")
+        return self._label_dummy
+
     def _prepare(self) -> None:
         for tag in self.project.tags:
             self._take(tag, tag.name)
@@ -704,6 +2040,34 @@ class _Compiler:
             address = io_address(tag.io.kind, tag.io.channel)
             self.addresses[path] = address
             self.symbols.append(Symbol(address, tag.name, tag.doc))
+            return
+        if isinstance(tag.type, ArrayType):
+            element = tag.type.element
+            if element is IEC_INT:
+                addresses = self.book.integer_array(path, tag.type.length)
+            elif element is IEC_BOOL:
+                addresses = self.book.bit_array(path, tag.type.length)
+            else:
+                return
+            self.arrays[path] = addresses
+            self.symbols.append(Symbol(addresses[0], tag.name, tag.doc))
+            if tag.kind is not TagKind.RETAIN:
+                array_initial: tuple[object, ...] = (
+                    tuple(tag.initial)
+                    if isinstance(tag.initial, (tuple, list))
+                    else ()
+                )
+                for offset, address in enumerate(addresses):
+                    value: object = (
+                        array_initial[offset] if offset < len(array_initial) else 0
+                    )
+                    if element is IEC_BOOL:
+                        seed = otl(address) if value is True else otu(address)
+                    else:
+                        if not isinstance(value, int) or isinstance(value, bool):
+                            value = 0
+                        seed = mov(str(value), address)
+                    self.seeds.append(rung(xic(FIRST_SCAN), seed))
             return
         if isinstance(tag.type, FbInstanceType):
             if tag.type.fb_name in ("TON", "TOF", "TP", "RTO"):
@@ -749,7 +2113,12 @@ class _Compiler:
             self.addresses[path] = address
             self.symbols.append(Symbol(address, tag.name, tag.doc))
             return
-        if isinstance(tag.type, BoolType):
+        if isinstance(tag.type, StringType):
+            address = self.book.string(path)
+            if tag.kind is not TagKind.RETAIN:
+                text = tag.initial if isinstance(tag.initial, str) else ""
+                self.seed_string(address, text)
+        elif isinstance(tag.type, BoolType):
             address = self.book.bit(path)
             if tag.kind is not TagKind.RETAIN:
                 seed = otl(address) if tag.initial is True else otu(address)
@@ -769,6 +2138,60 @@ class _Compiler:
         self.addresses[path] = address
         self.symbols.append(Symbol(address, tag.name, tag.doc))
 
+    def seed_string(self, address: str, text: str) -> None:
+        """First-scan seeding of an ST element: its length and its data words.
+
+        An ST element is 42 words: word 0 is the length and words 1-41 hold two
+        characters each, low byte first. Words past the text are left at zero,
+        which the length already excludes. A word above 0x7FFF is written as the
+        negative integer with the same 16-bit pattern, because the ladder's MOV
+        source is a signed INT.
+        """
+        text = text[:82]
+        self.seeds.append(
+            rung(xic(FIRST_SCAN), mov(str(len(text)), f"{address}.LEN"))
+        )
+        for index in range((len(text) + 1) // 2):
+            pair = text[index * 2 : index * 2 + 2]
+            word = ord(pair[0]) | ((ord(pair[1]) << 8) if len(pair) == 2 else 0)
+            if word > 0x7FFF:
+                word -= 0x10000
+            self.seeds.append(
+                rung(xic(FIRST_SCAN), mov(str(word), f"{address}.DATA[{index}]"))
+            )
+
+    def string_address(self, expression: Expr) -> str:
+        """An ST element address for a STRING operand.
+
+        A literal is placed in the compiler's string pool and seeded at first
+        scan; a tag already has an element of its own.
+        """
+        match expression:
+            case Ref(path=path) if isinstance(expression.type, StringType):
+                return self.addresses[path]
+            case Lit(value=text) if isinstance(text, str):
+                return self.string_literal(text)
+            case _:
+                raise AssertionError(f"no STRING address for {expression!r}")
+
+    def string_literal(self, text: str) -> str:
+        """One ST element per distinct string literal, seeded once."""
+        remembered = self._string_literals.get(text)
+        if remembered is not None:
+            return remembered
+        address = self.book.string(f"__str_{len(self._string_literals)}")
+        self._string_literals[text] = address
+        self.seed_string(address, text)
+        return address
+
+    @property
+    def empty_string(self) -> str:
+        """An empty ST element, the second operand of a string copy's ACN."""
+        if self._empty_string is None:
+            self._empty_string = self.book.string("__empty")
+            self.seed_string(self._empty_string, "")
+        return self._empty_string
+
     def temp(self, label: str) -> str:
         self._temps += 1
         return self.book.bit(f"__{label}_{self._temps}")
@@ -784,13 +2207,31 @@ class _Compiler:
                 left_value = self.value(left)
                 right_value = self.value(right)
                 temp = self.temp_int()
-                self.rungs.append(rung(MATH[op](left_value, right_value, temp)))
+                if op is BinaryOp.DIV:
+                    self.divide(left_value, right_value, temp)
+                else:
+                    self.rungs.append(rung(MATH[op](left_value, right_value, temp)))
                 return temp
             case Binary(op=BinaryOp.MOD, left=left, right=right):
                 left_value = self.value(left)
                 right_value = self.value(right)
                 temp = self.temp_int()
                 self.modulo(left_value, right_value, temp)
+                return temp
+            case Binary(op=op, left=left, right=right) if (
+                op in LOGIC and expression.type is IEC_INT
+            ):
+                left_value = self.value(left)
+                right_value = self.value(right)
+                temp = self.temp_int()
+                self.rungs.append(
+                    rung(f"{LOGIC[op]} {left_value} {right_value} {temp}")
+                )
+                return temp
+            case Unary(op=UnaryOp.NOT, operand=operand) if expression.type is IEC_INT:
+                source = self.value(operand)
+                temp = self.temp_int()
+                self.rungs.append(rung(f"NOT {source} {temp}"))
                 return temp
             case Unary(op=UnaryOp.NEG, operand=operand):
                 source = self.value(operand)
@@ -828,10 +2269,78 @@ class _Compiler:
             case _:
                 return self.address(expression)
 
+    @staticmethod
+    def _literal_index(index: Expr) -> int:
+        assert (
+            isinstance(index, Lit)
+            and isinstance(index.value, int)
+            and not isinstance(index.value, bool)
+        )
+        return int(index.value)
+
+    def array_base(self, expression: Expr) -> str:
+        """The base address of an array operand, without the ``#`` file prefix."""
+        assert isinstance(expression, Ref) and isinstance(expression.type, ArrayType)
+        return self.arrays[expression.path][0]
+
+    def array_path(self, expression: Expr) -> str:
+        """The tag path of an array operand."""
+        assert isinstance(expression, Ref) and isinstance(expression.type, ArrayType)
+        return expression.path
+
+    def bit_array_base(self, expression: Expr) -> str:
+        """A bit array's word-level file address, e.g. ``B3:0``."""
+        return self.array_base(expression).partition("/")[0]
+
+    def indirect_element(self, base_address: str, index: Expr) -> str:
+        """An SLC indirect address for a dynamic array index.
+
+        The instruction set spells indirect addressing ``N7:[N7:0]``: the
+        bracketed word holds the element number. A fresh temp captures the
+        index expression and, when the array does not start at element 0, the
+        array's base offset is added first.
+        """
+        file_name, _, element = base_address.partition(":")
+        start = int(element)
+        position = self.value(index)
+        temp = self.temp_int()
+        if start:
+            self.rungs.append(rung(add(position, str(start), temp)))
+        else:
+            self.rungs.append(rung(mov(position, temp)))
+        return f"{file_name}:[{temp}]"
+
+    def target_address(self, target: Ref | Index) -> str:
+        """The data-table address an assignment writes."""
+        match target:
+            case Ref(path=path):
+                return self.addresses[path]
+            case Index():
+                return self.address(target)
+            case _:
+                assert_never(target)
+
+    def destination(self, expression: Expr) -> str:
+        """A validated writable operand's address, with the type narrowed."""
+        if not isinstance(expression, (Ref, Index)):
+            raise AssertionError(
+                f"a validated destination is not writable: {expression!r}"
+            )
+        return self.target_address(expression)
+
     def address(self, expression: Expr) -> str:
         match expression:
             case Ref(path=path):
                 return self.addresses[path]
+            case Index(base=Ref(path=path), index=index):
+                addresses = self.arrays[path]
+                if (
+                    isinstance(index, Lit)
+                    and isinstance(index.value, int)
+                    and not isinstance(index.value, bool)
+                ):
+                    return addresses[index.value]
+                return self.indirect_element(addresses[0], index)
             case Lit(value=value):
                 return str(value)
             case Member(base=Ref(path=path), name="CV"):
@@ -898,8 +2407,37 @@ class _Compiler:
                     parts.extend(self.condition(term))
                 parts.append("BND")
                 return parts
+            case Binary(op=op, left=left, right=right) if isinstance(
+                left.type, StringType
+            ):
+                comparison = (
+                    f"ASR {self.string_address(left)} "
+                    f"{self.string_address(right)}"
+                )
+                if op is BinaryOp.EQ:
+                    return [comparison]
+                if op is not BinaryOp.NE:
+                    raise AssertionError(f"no string comparison for {op!r}")
+                # The 1100 has no negated ASR, so latch the comparison into a
+                # helper bit and examine it open. ASR is pure, so evaluating it
+                # outside any enclosing guard is harmless.
+                result = self.temp("asr")
+                self.rungs.append(rung(comparison, ote(result)))
+                return [xio(result)]
             case Binary(op=op, left=left, right=right):
                 return [f"{COMPARE[op]} {self.value(left)} {self.value(right)}"]
+            case Call(func="MEQ", args=args):
+                return [
+                    "MEQ "
+                    + " ".join(self.value(argument) for argument in args)
+                ]
+            case Call(func="ASR", args=args):
+                return [
+                    f"ASR {self.string_address(args[0])} "
+                    f"{self.string_address(args[1])}"
+                ]
+            case Index():
+                return [xic(self.address(expression))]
             case _:
                 raise AssertionError(f"no condition for {expression!r}")
 
@@ -926,9 +2464,43 @@ class _Compiler:
                 return parts
             case Binary(op=BinaryOp.OR, left=left, right=right):
                 return self.condition_not(left) + self.condition_not(right)
+            case Binary(op=op, left=left, right=right) if isinstance(
+                left.type, StringType
+            ):
+                comparison = (
+                    f"ASR {self.string_address(left)} "
+                    f"{self.string_address(right)}"
+                )
+                if op is BinaryOp.NE:
+                    return [comparison]
+                if op is not BinaryOp.EQ:
+                    raise AssertionError(f"no string comparison for {op!r}")
+                result = self.temp("asr")
+                self.rungs.append(rung(comparison, ote(result)))
+                return [xio(result)]
             case Binary(op=op, left=left, right=right):
                 mnemonic = COMPARE[NEGATED_COMPARE[op]]
                 return [f"{mnemonic} {self.value(left)} {self.value(right)}"]
+            case Call(func="ASR", args=args):
+                # Like the negated MEQ, ASR has no negated contact; latch it.
+                result = self.temp("asr")
+                self.rungs.append(
+                    rung(
+                        f"ASR {self.string_address(args[0])} "
+                        f"{self.string_address(args[1])}",
+                        ote(result),
+                    )
+                )
+                return [xio(result)]
+            case Call(func="MEQ"):
+                # The 1100 has MEQ but no negated form, so latch the comparison
+                # into a helper bit and examine that bit open. The comparison is
+                # pure, so evaluating it outside any enclosing guard is harmless.
+                result = self.temp("meq")
+                self.rungs.append(rung(*self.condition(expression), ote(result)))
+                return [xio(result)]
+            case Index():
+                return [xio(self.address(expression))]
             case _:
                 raise AssertionError(f"no negated condition for {expression!r}")
 
@@ -942,7 +2514,7 @@ class _Compiler:
                     self.unroll(statement, effective)
                 case Return():
                     self.return_(effective)
-                case Assign() | FbInvoke():
+                case Assign() | FbInvoke() | Instruction():
                     self.statement(statement, effective)
                 case _:
                     assert_never(statement)
@@ -1011,13 +2583,33 @@ class _Compiler:
         self.rungs.append(rung(*guard, xic(computed), otl(destination)))
         self.rungs.append(rung(*guard, xio(computed), otu(destination)))
 
-    def statement(self, statement: Assign | FbInvoke, guard: tuple[str, ...]) -> None:
+    def statement(
+        self, statement: Assign | FbInvoke | Instruction, guard: tuple[str, ...]
+    ) -> None:
         if isinstance(statement, FbInvoke) and guard:
             raise AssertionError(f"a block call inside an if was validated: {statement!r}")
         match statement:
             case Assign(target=target, value=value):
-                destination = self.addresses[target.path]
-                if isinstance(target.type, BoolType):
+                destination = self.target_address(target)
+                if isinstance(target.type, StringType):
+                    # ACN with an empty second source is the ladder's string
+                    # copy: there is no MOV for an ST element. A self-assignment
+                    # is a no-op, and ACN's overlapping-result behaviour is
+                    # undocumented.
+                    if (
+                        isinstance(target, Ref)
+                        and isinstance(value, Ref)
+                        and value.path == target.path
+                    ):
+                        return
+                    self.rungs.append(
+                        rung(
+                            *guard,
+                            f"ACN {self.string_address(value)} "
+                            f"{self.empty_string} {destination}",
+                        )
+                    )
+                elif isinstance(target.type, BoolType):
                     if guard:
                         self.assign_bit(value, destination, guard)
                     else:
@@ -1029,8 +2621,31 @@ class _Compiler:
                 elif isinstance(value, Binary) and value.op in MATH:
                     left_value = self.value(value.left)
                     right_value = self.value(value.right)
+                    if value.op is BinaryOp.DIV:
+                        self.divide(left_value, right_value, destination, guard)
+                    else:
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                MATH[value.op](left_value, right_value, destination),
+                            )
+                        )
+                elif isinstance(value, Binary) and value.op in LOGIC:
+                    left_value = self.value(value.left)
+                    right_value = self.value(value.right)
                     self.rungs.append(
-                        rung(*guard, MATH[value.op](left_value, right_value, destination))
+                        rung(
+                            *guard,
+                            f"{LOGIC[value.op]} {left_value} {right_value} {destination}",
+                        )
+                    )
+                elif (
+                    isinstance(value, Unary)
+                    and value.op is UnaryOp.NOT
+                    and target.type is IEC_INT
+                ):
+                    self.rungs.append(
+                        rung(*guard, f"NOT {self.value(value.operand)} {destination}")
                     )
                 elif isinstance(value, Call) and value.func in DIRECT_FUNCTIONS:
                     self.function(value.func, value.args, destination, guard)
@@ -1187,8 +2802,263 @@ class _Compiler:
                         otl(bit),
                     )
                 )
+            case Instruction(name=name, args=args):
+                match name:
+                    case "COP" | "CPW":
+                        source = self.array_base(args[0])
+                        destination = self.array_base(args[1])
+                        count = self._literal_index(args[2])
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"{name} #{source} #{destination} {count}",
+                            )
+                        )
+                    case "FLL":
+                        source = self.value(args[0])
+                        destination = self.array_base(args[1])
+                        count = self._literal_index(args[2])
+                        self.rungs.append(
+                            rung(*guard, f"FLL {source} #{destination} {count}")
+                        )
+                    case "SWP":
+                        source = self.array_base(args[0])
+                        count = self._literal_index(args[1])
+                        self.rungs.append(rung(*guard, f"SWP #{source} {count}"))
+                    case "FFL" | "LFL":
+                        source = self.value(args[0])
+                        stack = args[1]
+                        count = self._literal_index(args[2])
+                        spec = STD_STACKS[name]
+                        path = self.array_path(stack)
+                        control = self.book.control_block(
+                            f"{path}:{spec.family}"
+                        )
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"{name} {source} #{self.array_base(stack)} "
+                                f"{control} {count} 0",
+                            )
+                        )
+                    case "FFU" | "LFU":
+                        stack = args[0]
+                        destination_expression = args[1]
+                        assert isinstance(destination_expression, Ref)
+                        destination_address = self.target_address(
+                            destination_expression
+                        )
+                        count = self._literal_index(args[2])
+                        spec = STD_STACKS[name]
+                        path = self.array_path(stack)
+                        control = self.book.control_block(
+                            f"{path}:{spec.family}"
+                        )
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"{name} #{self.array_base(stack)} "
+                                f"{destination_address} {control} {count} 0",
+                            )
+                        )
+                    case "SQO":
+                        file = args[0]
+                        mask = self.value(args[1])
+                        destination_expression = args[2]
+                        assert isinstance(destination_expression, Ref)
+                        destination = self.target_address(
+                            destination_expression
+                        )
+                        count = self._literal_index(args[3])
+                        control = self.book.control_block(
+                            f"{self.array_path(file)}:{name}:"
+                            f"{statement.span.file}:{statement.span.line}:"
+                            f"{statement.span.col}"
+                        )
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"SQO #{self.array_base(file)} {mask} "
+                                f"{destination} {control} {count} 0",
+                            )
+                        )
+                    case "SQC":
+                        file = args[0]
+                        mask = self.value(args[1])
+                        source = self.value(args[2])
+                        found_expression = args[3]
+                        assert (
+                            isinstance(found_expression, Ref)
+                            and found_expression.type is IEC_BOOL
+                        )
+                        found = self.addresses[found_expression.path]
+                        count = self._literal_index(args[4])
+                        control = self.book.control_block(
+                            f"{self.array_path(file)}:{name}:"
+                            f"{statement.span.file}:{statement.span.line}:"
+                            f"{statement.span.col}"
+                        )
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"SQC #{self.array_base(file)} {mask} "
+                                f"{source} {control} {count} 0",
+                            )
+                        )
+                        self.rungs.append(rung(xic(f"{control}/8"), ote(found)))
+                    case "SQL":
+                        file = args[0]
+                        source = self.value(args[1])
+                        count = self._literal_index(args[2])
+                        control = self.book.control_block(
+                            f"{self.array_path(file)}:{name}:"
+                            f"{statement.span.file}:{statement.span.line}:"
+                            f"{statement.span.col}"
+                        )
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"SQL #{self.array_base(file)} {source} "
+                                f"{control} {count} 0",
+                            )
+                        )
+                    case "BSL" | "BSR":
+                        bits = args[0]
+                        bit_input = args[1]
+                        count = self._literal_index(args[2])
+                        shift_control = self.book.control_block(
+                            f"{self.array_path(bits)}:{name}:"
+                            f"{statement.span.file}:{statement.span.line}:"
+                            f"{statement.span.col}"
+                        )
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"{name} #{self.bit_array_base(bits)} "
+                                f"{shift_control} {self.address(bit_input)} "
+                                f"{count}",
+                            )
+                        )
+                    case "SUS":
+                        suspend_id = self._literal_index(args[0])
+                        self.rungs.append(
+                            rung(*guard, f"SUS {suspend_id}")
+                        )
+                    case "TND" | "REF":
+                        self.rungs.append(rung(*guard, name))
+                    case "JMP":
+                        label = self._literal_index(args[0])
+                        self.rungs.append(rung(*guard, f"JMP {label}"))
+                    case "LBL":
+                        label = self._literal_index(args[0])
+                        self.rungs.append(
+                            rung(f"LBL {label}", ote(self.label_bit))
+                        )
+                    case "IIM" | "IOM":
+                        mask = self.value(args[0])
+                        slot = "I:0.0" if name == "IIM" else "O:0.0"
+                        self.rungs.append(
+                            rung(*guard, f"{name} {slot} {mask}")
+                        )
+                    case "UID" | "UIE" | "UIF":
+                        interrupt_mask = self._literal_index(args[0])
+                        self.rungs.append(
+                            rung(*guard, f"{name} {interrupt_mask}")
+                        )
+                    case "SVC":
+                        channels = self._literal_index(args[0])
+                        self.rungs.append(rung(*guard, f"SVC {channels}"))
+                    case "STS":
+                        self.rungs.append(
+                            rung(*guard, f"STS {self.value(args[0])}")
+                        )
+                    case "MCR":
+                        if args:
+                            self.rungs.append(
+                                rung(*self.condition(args[0]), "MCR")
+                            )
+                        else:
+                            self.rungs.append(rung("MCR"))
+                    case "JSR":
+                        subroutine_name = statement.target
+                        assert subroutine_name is not None
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"JSR {self.subroutine_numbers[subroutine_name]}",
+                            )
+                        )
+                    case "ACI":
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"ACI {self.string_address(args[0])} "
+                                f"{self.destination(args[1])}",
+                            )
+                        )
+                    case "AIC":
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"AIC {self.value(args[0])} "
+                                f"{self.destination(args[1])}",
+                            )
+                        )
+                    case "ACN":
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"ACN {self.string_address(args[0])} "
+                                f"{self.string_address(args[1])} "
+                                f"{self.destination(args[2])}",
+                            )
+                        )
+                    case "AEX":
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"AEX {self.string_address(args[0])} "
+                                f"{self._literal_index(args[1])} "
+                                f"{self._literal_index(args[2])} "
+                                f"{self.destination(args[3])}",
+                            )
+                        )
+                    case "ASC":
+                        self.rungs.append(
+                            rung(
+                                *guard,
+                                f"ASC {self.string_address(args[0])} "
+                                f"{self._literal_index(args[1])} "
+                                f"{self.string_address(args[2])} "
+                                f"{self.destination(args[3])}",
+                            )
+                        )
+                    case _:
+                        raise AssertionError(
+                            f"validated but uncompiled instruction: {name!r}"
+                        )
             case _:
                 raise AssertionError(f"validated but uncompiled: {statement!r}")
+
+    def divide(
+        self,
+        left: str,
+        right: str,
+        destination: str,
+        guard: tuple[str, ...] = (),
+    ) -> None:
+        """IEC truncating division on an instruction that rounds.
+
+        SLC integer DIV rounds the quotient to nearest in the destination and
+        leaves the unrounded quotient in the math register's high word (S:14).
+        A following rung copies S:14 over the destination, restoring the DSL's
+        truncation toward zero; no math instruction runs between the two, so
+        the register is intact. The two instructions cannot share a rung —
+        Starter Lite rejects a second output instruction there. ``%`` uses this
+        same quotient.
+        """
+        self.rungs.append(rung(*guard, div(left, right, destination)))
+        self.rungs.append(rung(*guard, mov("S:14", destination)))
 
     def modulo(
         self,
@@ -1197,10 +3067,10 @@ class _Compiler:
         destination: str,
         guard: tuple[str, ...] = (),
     ) -> None:
-        """IEC MOD as ``a - (a / b) * b``; DIV truncating toward zero keeps the sign."""
+        """IEC MOD as ``a - (a / b) * b``, using the truncated quotient."""
         quotient = self.temp_int()
         product = self.temp_int()
-        self.rungs.append(rung(div(left, right, quotient)))
+        self.divide(left, right, quotient)
         self.rungs.append(rung(mul(quotient, right, product)))
         self.rungs.append(rung(*guard, sub(left, product, destination)))
 
@@ -1260,6 +3130,35 @@ class _Compiler:
                 self.rungs.append(rung(*self.condition(args[0]), ote(selector)))
                 self.rungs.append(rung(*guard, xic(selector), mov(when_true, destination)))
                 self.rungs.append(rung(*guard, xio(selector), mov(when_false, destination)))
+            case "SCL":
+                source = self.value(args[0])
+                rate = self.value(args[1])
+                offset = self.value(args[2])
+                self.rungs.append(
+                    rung(*guard, f"SCL {source} {rate} {offset} {destination}")
+                )
+            case "SCP":
+                operands = " ".join(self.value(argument) for argument in args)
+                self.rungs.append(rung(*guard, f"SCP {operands} {destination}"))
+            case "MVM":
+                source = self.value(args[0])
+                mask = self.value(args[1])
+                previous = self.value(args[2])
+                # The instruction keeps the destination's unmasked bits, so the
+                # destination must first hold the third argument's value. When
+                # the assignment target is that value's own tag, it already does.
+                if previous != destination:
+                    self.rungs.append(rung(*guard, mov(previous, destination)))
+                self.rungs.append(
+                    rung(*guard, f"MVM {source} {mask} {destination}")
+                )
+            case "SWP":
+                source = self.value(args[0])
+                self.rungs.append(rung(*guard, mov(source, destination)))
+                self.rungs.append(rung(*guard, f"SWP {destination} 1"))
+            case "DCD" | "ENC" | "TOD" | "FRD" | "GCD":
+                source = self.value(args[0])
+                self.rungs.append(rung(*guard, f"{func} {source} {destination}"))
             case _:
                 raise AssertionError(f"validated but uncompiled function: {func}")
 
@@ -1286,17 +3185,50 @@ class _Compiler:
         return str(self._counter_preset(path))
 
     def compile(self) -> Ladder:
+        subroutine_routines = [
+            routine
+            for pou in self.project.pous
+            for routine in pou.routines
+            if routine.subroutine
+        ]
+        for index, routine in enumerate(subroutine_routines):
+            self.subroutine_numbers[routine.name] = 3 + index
+
         for pou in self.project.pous:
             for routine in pou.routines:
+                if routine.subroutine:
+                    continue
                 self._returns.clear()
                 with contextlib.suppress(_RoutineDoneError):
                     self.block(routine.body, ())
+
+        for routine in subroutine_routines:
+            self._returns.clear()
+            main_rungs = self.rungs
+            # RSLogix 500 treats SBR as an input instruction, so a rung holding
+            # only SBR fails Verify with "Output missing on rung!". A spare-bit
+            # OTE is the conventional unconditional output on that first rung.
+            sbr_bit = self.book.bit(f"__SBR_{routine.name}")
+            self.rungs = [rung("SBR", ote(sbr_bit))]
+            with contextlib.suppress(_RoutineDoneError):
+                self.block(routine.body, ())
+            self.rungs.append(rung("RET"))
+            self.subroutines.append(
+                SubroutineFile(
+                    self.subroutine_numbers[routine.name],
+                    routine.name,
+                    tuple(self.rungs),
+                )
+            )
+            self.rungs = main_rungs
+
         rungs = (*self.seeds, *self.rungs)
         return Ladder(
             rungs,
             tuple(self.symbols),
             self.book.data_files(),
             tuple(self.notes),
+            subroutines=tuple(self.subroutines),
         )
 
 

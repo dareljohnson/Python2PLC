@@ -9,16 +9,26 @@ from __future__ import annotations
 
 from .emulate import open_in_emulate
 from .errors import EmulateError, RockwellError, StarterLiteError
-from .ladder import artifact_data_files, artifact_database_csv, artifact_rungs
+from .ladder import (
+    SUBROUTINE_HEADING,
+    artifact_data_files,
+    artifact_database_csv,
+    artifact_has_subroutines,
+    artifact_rungs,
+    artifact_subroutines,
+)
 from .starter_lite import export_project
 
 __all__ = [
+    "SUBROUTINE_HEADING",
     "EmulateError",
     "RockwellError",
     "StarterLiteError",
     "artifact_data_files",
     "artifact_database_csv",
+    "artifact_has_subroutines",
     "artifact_rungs",
+    "artifact_subroutines",
     "export_project",
     "open_in_emulate",
 ]

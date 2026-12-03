@@ -63,6 +63,20 @@ class Ref:
 
 
 @dataclass(frozen=True, slots=True)
+class Index:
+    """One element of an array tag, e.g. ``self.words[0]``.
+
+    The base is always a tag, never an arbitrary expression: a PLC addresses an
+    array element from its own storage, and the index is a scalar expression.
+    """
+
+    base: Ref
+    index: Expr
+    type: IecType
+    span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
 class Lit:
     value: bool | int | float | str
     type: IecType
@@ -115,7 +129,7 @@ class Call:
     span: SourceSpan
 
 
-type Expr = Ref | Lit | TimeLit | Unary | Binary | Member | Call
+type Expr = Ref | Index | Lit | TimeLit | Unary | Binary | Member | Call
 
 
 # ── Statements ──
@@ -123,7 +137,7 @@ type Expr = Ref | Lit | TimeLit | Unary | Binary | Member | Call
 
 @dataclass(frozen=True, slots=True)
 class Assign:
-    target: Ref
+    target: Ref | Index
     value: Expr
     span: SourceSpan
 
@@ -136,6 +150,23 @@ class FbInvoke:
     fb_name: str
     args: tuple[tuple[str, Expr], ...]
     span: SourceSpan
+
+
+@dataclass(frozen=True, slots=True)
+class Instruction:
+    """A vendor instruction used as a statement, e.g. ``COP(...)``.
+
+    Its arguments follow the instruction's own order. An argument may be a
+    ``Ref`` whose type is an ``ArrayType``: a file instruction takes a whole
+    array, which is not a scalar value anywhere else in the language.
+    """
+
+    name: str
+    args: tuple[Expr, ...]
+    span: SourceSpan
+    # A routine name for JSR, kept out of `args` so it is not mistaken for a
+    # STRING literal the target would have to spell.
+    target: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +203,7 @@ class Return:
     span: SourceSpan
 
 
-type Stmt = Assign | FbInvoke | If | For | Return
+type Stmt = Assign | FbInvoke | Instruction | If | For | Return
 
 
 def walk(statements: Sequence[Stmt]) -> tuple[Stmt | Expr, ...]:
@@ -198,6 +229,9 @@ def walk(statements: Sequence[Stmt]) -> tuple[Stmt | Expr, ...]:
     def visit_expr(expr: Expr) -> None:
         found.append(expr)
         match expr:
+            case Index(base=base, index=index):
+                visit_expr(base)
+                visit_expr(index)
             case Unary(operand=operand):
                 visit_expr(operand)
             case Binary(left=left, right=right):
@@ -222,6 +256,9 @@ def walk(statements: Sequence[Stmt]) -> tuple[Stmt | Expr, ...]:
             case FbInvoke(instance=instance, args=args):
                 visit_expr(instance)
                 for _, value in args:
+                    visit_expr(value)
+            case Instruction(args=args):
+                for value in args:
                     visit_expr(value)
             case If(branches=branches, orelse=orelse):
                 for branch in branches:

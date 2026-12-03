@@ -11,6 +11,7 @@ from p2plc.frontend.symbols import (
     routine_header,
 )
 from p2plc.ir.program import CounterPreset, IoKind, Language, Scope, TagKind, TimerPreset
+from p2plc.ir.types import IEC_INT, ArrayType, BoolType
 
 EXAMPLE = """
 from p2plc import (
@@ -179,8 +180,9 @@ def test_routine_header_reads_language_and_doc() -> None:
     fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef))
     result = routine_header(fn, SpanFactory("ex.py"))
     assert isinstance(result, Ok)
-    name, language, doc = result.value
+    name, language, doc, subroutine = result.value
     assert name == "latch"
+    assert subroutine is False
     assert language is Language.ST
     assert doc == "Seal-in latch"
 
@@ -308,6 +310,93 @@ def test_a_reserved_word_as_a_pou_name_is_rejected() -> None:
                 ...
         """
     )
+
+
+ARRAY_PROGRAM = """
+from p2plc import ARRAY, INT, INTERNAL, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    values: ARRAY[INT, 4] = INTERNAL(initial=(1, 2, 3, 4))
+
+    @routine(language=ST)
+    def run(self):
+        self.values[0] = 1
+"""
+
+
+def test_an_array_tag_carries_its_element_type_length_and_initial() -> None:
+    (tag,) = collect(ARRAY_PROGRAM).pous[0].tags
+    assert isinstance(tag.type, ArrayType)
+    assert tag.type.element is IEC_INT
+    assert tag.type.length == 4
+    assert tag.initial == (1, 2, 3, 4)
+
+
+def test_a_bool_array_holds_bits() -> None:
+    source = (
+        ARRAY_PROGRAM.replace("ARRAY[INT, 4]", "ARRAY[BOOL, 4]")
+        .replace("initial=(1, 2, 3, 4)", "initial=(True, False, True, False)")
+        .replace("self.values[0] = 1", "self.values[0] = True")
+    )
+    (tag,) = collect(source).pous[0].tags
+    assert isinstance(tag.type, ArrayType)
+    assert isinstance(tag.type.element, BoolType)
+    assert tag.initial == (True, False, True, False)
+
+
+def test_a_bool_array_may_be_longer_than_a_word_file() -> None:
+    source = (
+        ARRAY_PROGRAM.replace("ARRAY[INT, 4]", "ARRAY[BOOL, 300]")
+        .replace("initial=(1, 2, 3, 4)", "")
+        .replace("self.values[0] = 1", "self.values[0] = True")
+    )
+    (tag,) = collect(source).pous[0].tags
+    assert isinstance(tag.type, ArrayType)
+    assert tag.type.length == 300
+
+
+def test_an_array_element_cannot_be_a_real() -> None:
+    assert "E-TYP-042" in failures(
+        ARRAY_PROGRAM.replace("ARRAY[INT, 4]", "ARRAY[REAL, 4]")
+    )
+
+
+def test_an_array_initial_must_have_one_value_per_element() -> None:
+    assert "E-TYP-041" in failures(
+        ARRAY_PROGRAM.replace("(1, 2, 3, 4)", "(1, 2, 3)")
+    )
+
+
+def test_an_array_length_must_be_positive() -> None:
+    assert "E-TYP-042" in failures(
+        ARRAY_PROGRAM.replace("ARRAY[INT, 4]", "ARRAY[INT, 0]")
+    )
+
+
+def test_an_array_tag_cannot_be_an_input_point() -> None:
+    assert "E-TYP-043" in failures(
+        ARRAY_PROGRAM.replace("INTERNAL(initial=(1, 2, 3, 4))", "INPUT(di=0)")
+    )
+
+
+def test_routine_header_reads_the_subroutine_flag() -> None:
+    tree = ast.parse(
+        textwrap.dedent(
+            """
+            @plc_program(name="P")
+            class P:
+                @routine(language=ST, subroutine=True)
+                def sub(self):
+                    ...
+            """
+        )
+    )
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef))
+    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef))
+    result = routine_header(fn, SpanFactory("ex.py"))
+    assert isinstance(result, Ok)
+    assert result.value[3] is True
 
 
 def test_routine_language_defaults_to_st_when_the_decorator_omits_it() -> None:

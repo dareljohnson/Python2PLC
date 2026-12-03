@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from ..diagnostics import CompileResult, Ok
+from ..diagnostics import CompileResult, DiagnosticSet, Err, Ok, error
 from ..dsl.stdlib import STD_FUNCTION_RESULTS
 from ..ir.nodes import (
     Assign,
@@ -24,6 +24,8 @@ from ..ir.nodes import (
     FbInvoke,
     For,
     If,
+    Index,
+    Instruction,
     Lit,
     Member,
     Ref,
@@ -33,6 +35,7 @@ from ..ir.nodes import (
     Unary,
     UnaryOp,
     referenced_paths,
+    walk,
 )
 from ..ir.program import (
     CounterPreset,
@@ -46,7 +49,7 @@ from ..ir.program import (
     TagKind,
     TimerPreset,
 )
-from ..ir.types import FbInstanceType, NumType, TimeType
+from ..ir.types import ArrayType, FbInstanceType, IecType, NumType, TimeType
 from .base import Artifact
 from .dialect import IEC, Dialect, comment, format_time, literal
 
@@ -99,15 +102,44 @@ class StGenerator:
     """Emits one POU as IEC 61131-3 Structured Text.
 
     Stateless: `emit` builds an `_Emitter` for the POU it was handed, so one
-    instance emits every POU in a project in any order. This generator cannot
-    fail — ST expresses everything the IR can hold — but it returns a
-    `CompileResult` like every other generator, so the registry, the CLI and the
-    GUI do not have to treat it as a special case.
+    instance emits every POU in a project in any order. It returns a
+    `CompileResult` because one IR statement has no IEC spelling: a vendor file
+    instruction such as `COP`, which only a ladder target can express.
     """
 
     language: ClassVar[Language] = Language.ST
 
     def emit(self, project: Project, pou: Pou) -> CompileResult[Artifact]:
+        for routine in pou.routines:
+            if routine.subroutine:
+                return Err(
+                    DiagnosticSet(
+                        (
+                            error(
+                                "E-CAP-003",
+                                f"subroutine routine '{routine.name}' has no "
+                                f"IEC Structured Text spelling",
+                                routine.span,
+                                "build for the MicroLogix ladder target instead",
+                            ),
+                        )
+                    )
+                )
+            for node in walk(routine.body):
+                if isinstance(node, Instruction):
+                    return Err(
+                        DiagnosticSet(
+                            (
+                                error(
+                                    "E-CAP-003",
+                                    f"{node.name} is a MicroLogix file instruction "
+                                    f"with no IEC Structured Text spelling",
+                                    node.span,
+                                    "build for the MicroLogix ladder target instead",
+                                ),
+                            )
+                        )
+                    )
         return Ok(_Emitter(project, pou, IEC).artifact())
 
     def emit_routine(
@@ -189,6 +221,18 @@ class _Emitter:
                 presets.append(f"PT := {format_time(ns)}")
             case CounterPreset(value=value):
                 presets.append(f"PV := {value}")
+            case tuple() as values if isinstance(tag.type, ArrayType):
+                elements = ", ".join(
+                    self._element_literal(tag.type.element, value) for value in values
+                )
+                line += f" := [{elements}]"
+            case list() as values if isinstance(tag.type, ArrayType):
+                # A hand-built IR may carry a list; the DSL's declaration pass
+                # produces a tuple.
+                elements = ", ".join(
+                    self._element_literal(tag.type.element, value) for value in values
+                )
+                line += f" := [{elements}]"
             case int() as ns if isinstance(tag.type, TimeType):
                 # The IR holds a TIME as nanoseconds, and a bare integer is not a
                 # TIME literal: `t : TIME := 250000000;` declares a value no IEC
@@ -226,9 +270,12 @@ class _Emitter:
         pad = "    " * depth
         match statement:
             case Assign(target=target, value=value):
-                return [
-                    f"{pad}{self._local(target.path)} := {self._assigned(target, value)};"
-                ]
+                destination = (
+                    self._expression(target)
+                    if isinstance(target, Index)
+                    else self._local(target.path)
+                )
+                return [f"{pad}{destination} := {self._assigned(target, value)};"]
             case FbInvoke(instance=instance, fb_name=fb_name, args=args):
                 passed = tuple((name, self._expression(value)) for name, value in args)
                 local = self._local(instance.path)
@@ -311,7 +358,15 @@ class _Emitter:
 
     # ── Expressions ──
 
-    def _assigned(self, target: Ref, value: Expr) -> str:
+    def _element_literal(self, iec: IecType, value: object) -> str:
+        """One element of an array's initial value."""
+        if isinstance(iec, TimeType) and isinstance(value, int) and not isinstance(value, bool):
+            return format_time(value)
+        if isinstance(value, (bool, int, float, str)):
+            return literal(value)
+        raise AssertionError(f"unhandled array element {value!r}")
+
+    def _assigned(self, target: Ref | Index, value: Expr) -> str:
         """A right-hand side, spelled for the variable it is written into.
 
         An integer literal widens to a real implicitly in the IR, so the literal
@@ -349,6 +404,8 @@ class _Emitter:
                 return self.dialect.time_literal(ns)
             case Member(base=base, name=name):
                 return self._member(base, name)
+            case Index(base=base, index=index):
+                return f"{self._expression(base)}[{self._expression(index)}]"
             case Unary(op=UnaryOp.NOT, operand=operand):
                 return f"NOT {self._expression(operand)}"
             case Unary(op=UnaryOp.NEG, operand=operand):

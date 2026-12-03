@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from ..targets.micrologix.ladder import DataFile
+from ..targets.micrologix.ladder import DataFile, SubroutineFile
 from .errors import RockwellError, StarterLiteError
 from .paths import find_starter_lite
 from .ui import (
@@ -27,6 +27,7 @@ from .ui import (
     press,
     set_edit,
     status_text,
+    tree_view,
     visible_dialogs,
 )
 from .win import exclusive_open_ok, require_elevated, require_windows, wait_for
@@ -38,7 +39,9 @@ _CREATE_TYPES = {
     "N": "Integer",
     "T": "Timer",
     "C": "Counter",
+    "R": "Control",
     "PD": "PID",
+    "ST": "String",
 }
 
 
@@ -49,15 +52,19 @@ def export_project(
     project_name: str = "P2PLC",
     data_files: Sequence[DataFile] = (),
     database_csv: str = "",
+    subroutines: Sequence[SubroutineFile] = (),
 ) -> Path:
     """Create a new ML1100 project, enter ``rungs``, verify, and save a compiled .RSS.
 
     ``data_files`` is the artifact's data-file plan; any file that is missing is
     created, and any file that is too small is grown, before the first rung is
     entered. ``database_csv`` is the RSLogix 500 13-field address/symbol CSV;
-    it is imported into the project's documentation database. The save must come
-    *after* Verify Project: Emulate 500 rejects a project whose compiled image was
-    never written. Starter Lite is left on a blank workspace when the step succeeds.
+    it is imported into the project's documentation database. ``subroutines`` are
+    the artifact's LAD 3-and-up program files; each is created before the main
+    rungs so that their ``JSR`` targets exist, then its ``SBR``/body/``RET`` rungs
+    are entered after LAD 2. The save must come *after* Verify Project: Emulate 500
+    rejects a project whose compiled image was never written. Starter Lite is left
+    on a blank workspace when the step succeeds.
     """
     require_windows()
     require_elevated()
@@ -70,6 +77,12 @@ def export_project(
             f"{target} already exists. Delete it or choose another path; "
             "the export does not overwrite a controller project."
         )
+    names = [_program_file_name(subroutine.name) for subroutine in subroutines]
+    if len(set(names)) != len(names):
+        raise StarterLiteError(
+            "Two subroutine names shorten to the same eight-character "
+            f"program-file name: {', '.join(names)}. Rename one."
+        )
 
     executable = find_starter_lite()
     app, window = connect_or_start(executable, r".*RSLogix Micro Starter Lite.*")
@@ -77,9 +90,18 @@ def export_project(
     _require_blank_workspace(window)
     _new_project(app, window, project_name)
     _ensure_data_files(app, window, data_files)
+    for subroutine in subroutines:
+        _create_program_file(app, window, subroutine)
     _import_database(app, window, database_csv)
     _dismiss_search_prompt(app)
     _enter_rungs(app, window, entered)
+    for subroutine in subroutines:
+        _enter_rungs(
+            app,
+            window,
+            subroutine.rungs,
+            file_title=f"LAD {subroutine.number}",
+        )
     _verify(app, window)
     _save_as(app, window, target)
     _close_project(app, window)
@@ -202,7 +224,8 @@ def _ensure_data_file(
     rows: dict[tuple[str, int], tuple[int, int]],
     item: DataFile,
 ) -> None:
-    letter = "PD" if item.address.upper().startswith("PD") else item.address[:1].upper()
+    address = item.address.upper()
+    letter = "PD" if address.startswith("PD") else "ST" if address.startswith("ST") else address[:1]
     number_text = item.address[len(letter) :]
     if letter not in _CREATE_TYPES or not number_text.isdigit():
         raise StarterLiteError(f"Unsupported data file {item.address!r}.")
@@ -302,6 +325,147 @@ def _wait_dialog_closed(app: Any, needle: str, *, timeout: float = 5.0) -> None:
     raise StarterLiteError(f"{needle} did not close: {' '.join(texts) or '<no message>'}")
 
 
+def _create_program_file(app: Any, window: Any, subroutine: SubroutineFile) -> None:
+    """Create one LAD 3+ program file through File -> Program Files..."""
+    try:
+        window.menu_select("File->Program Files...")
+    except Exception as exc:
+        raise StarterLiteError(f"Could not open the Program Files dialog: {exc}") from exc
+    dialog = find_dialog(app, "Select Program File", timeout=10)
+    if dialog is None:
+        raise StarterLiteError("Starter Lite did not show the Select Program File dialog.")
+    try:
+        if not click(dialog, ("create new",)):
+            raise StarterLiteError("Could not open Create Program File.")
+        create = find_dialog(app, "Create Program File", timeout=10)
+        if create is None:
+            raise StarterLiteError("Starter Lite did not show the Create Program File dialog.")
+        _fill_program_file(create, subroutine)
+        if not click(create, ("ok",)):
+            raise StarterLiteError(f"Could not create program file LAD {subroutine.number}.")
+        _wait_dialog_closed(app, "Create Program File")
+    finally:
+        click(dialog, ("close",))
+    _open_program_file(window, subroutine.number)
+
+
+def _fill_program_file(create: Any, subroutine: SubroutineFile) -> None:
+    number_edit = _edit_for_label(create, "Number:")
+    if number_edit is None:
+        number_edit = _edit_by_id(create, 1036)
+    if number_edit is None:
+        raise StarterLiteError("The Number field was not found in Create Program File.")
+    set_edit(number_edit, str(subroutine.number))
+    actual = str(number_edit.window_text()).strip()
+    if actual != str(subroutine.number):
+        raise StarterLiteError(
+            f"The Number field shows {actual!r}, not {subroutine.number}; "
+            "refusing to create the wrong program file."
+        )
+
+    name_edit = _edit_for_label(create, "Name:")
+    if name_edit is None:
+        name_edit = _edit_by_id(create, 1037)
+    if name_edit is None:
+        raise StarterLiteError("The Name field was not found in Create Program File.")
+    name = _program_file_name(subroutine.name)
+    set_edit(name_edit, name)
+    actual = str(name_edit.window_text()).strip()
+    if actual.upper() != name.upper():
+        raise StarterLiteError(
+            f"The Name field shows {actual!r}, not {name!r}; "
+            "refusing to create the wrong program file."
+        )
+
+
+def _program_file_name(raw: str) -> str:
+    """A program-file name Starter Lite accepts: 8 characters, letters/digits/_."""
+    text = "".join(ch for ch in raw.upper() if ch.isalnum() or ch == "_")
+    return (text or "SUB")[:8]
+
+
+def _edit_by_id(control: Any, control_id: int) -> Any | None:
+    for child in children(control):
+        try:
+            if child_class(child) == "Edit" and child.control_id() == control_id:
+                return child
+        except Exception:
+            continue
+    return None
+
+
+def _open_program_file(window: Any, number: int) -> Any:
+    """Bring the new program file's ladder editor up, from the tree if needed."""
+    title = f"LAD {number}"
+    ladder = _ladder_editor(window, title, timeout=3)
+    if ladder is not None:
+        return ladder
+    item = _tree_item(window, title)
+    if item is None:
+        raise StarterLiteError(
+            f"Program file {title} was created but its tree item was not found."
+        )
+    try:
+        item.click_input(double=True)
+    except Exception as exc:
+        raise StarterLiteError(f"Could not open the {title} editor: {exc}") from exc
+    ladder = _ladder_editor(window, title, timeout=10)
+    if ladder is None:
+        raise StarterLiteError(f"The {title} editor did not open.")
+    return ladder
+
+
+def _ladder_editor(window: Any, title: str, *, timeout: float = 10.0) -> Any | None:
+    """The MDI ladder editor titled ``title``.
+
+    A program file with a name (a subroutine) is titled ``LAD 3 -- INC``, not just
+    ``LAD 3``, so the title is matched as a prefix rather than exactly.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        for child in children(window):
+            try:
+                text = str(child.window_text())
+            except Exception:
+                continue
+            if text == title or text.startswith(title + " "):
+                return child
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.25)
+
+
+def _tree_item(window: Any, prefix: str) -> Any | None:
+    handle = next(
+        (
+            child.handle
+            for child in children(window)
+            if child_class(child) == "SysTreeView32"
+        ),
+        None,
+    )
+    if handle is None:
+        try:
+            descendants = window.descendants(class_name="SysTreeView32")
+        except Exception:
+            descendants = []
+        handle = descendants[0].handle if descendants else None
+    if handle is None:
+        return None
+    tree = tree_view(handle)
+    pending = list(tree.roots())
+    while pending:
+        item = pending.pop(0)
+        try:
+            text = str(item.text())
+            if text == prefix or text.startswith(prefix + " "):
+                return item
+            pending.extend(item.children())
+        except Exception:
+            continue
+    return None
+
+
 def _import_database(app: Any, window: Any, csv_text: str) -> None:
     """Import the artifact's address/symbol rows into the project database."""
     if not csv_text.strip():
@@ -376,20 +540,30 @@ def _open_rung_editor(app: Any, window: Any, ladder: Any) -> Any:
         ladder.type_keys("{ENTER}")
         time.sleep(0.6)
         try:
-            return main_edit(window)
+            return main_edit(ladder)
         except RockwellError:
-            press(window.handle, "{ESC}")
-            time.sleep(0.3)
-            with contextlib.suppress(Exception):
-                ladder.click_input()
-            time.sleep(0.3)
+            try:
+                return main_edit(window)
+            except RockwellError:
+                press(window.handle, "{ESC}")
+                time.sleep(0.3)
+                with contextlib.suppress(Exception):
+                    ladder.click_input()
+                time.sleep(0.3)
     raise StarterLiteError("Starter Lite did not open the rung editor.")
 
 
-def _enter_rungs(app: Any, window: Any, rungs: Sequence[str]) -> None:
-    ladder = mdi_child(window, "LAD 2", timeout=10)
-    if ladder is None:
-        raise StarterLiteError("The LAD 2 editor was not found.")
+def _enter_rungs(
+    app: Any,
+    window: Any,
+    rungs: Sequence[str],
+    *,
+    file_title: str = "LAD 2",
+) -> None:
+    # RSLogix keeps one program-file editor open at a time: opening the new
+    # subroutine file closes LAD 2, so the main editor must be reopened from the
+    # project tree before its rungs can be typed.
+    ladder = _open_program_file(window, int(file_title.split()[1]))
     try:
         ladder.set_focus()
     except Exception as exc:

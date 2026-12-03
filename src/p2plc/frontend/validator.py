@@ -231,6 +231,23 @@ def decorator_name(node: ast.expr) -> str | None:
     return None
 
 
+def _is_array_annotation(node: ast.Subscript) -> bool:
+    """Whether an annotation has the ``ARRAY[NAME, LENGTH]`` shape.
+
+    This is the syntactic half only: the element name and the length's value are
+    checked by the declaration pass, which has the type table.
+    """
+    return (
+        decorator_name(node.value) == "ARRAY"
+        and isinstance(node.slice, ast.Tuple)
+        and len(node.slice.elts) == 2
+        and isinstance(node.slice.elts[0], ast.Name)
+        and isinstance(node.slice.elts[1], ast.Constant)
+        and isinstance(node.slice.elts[1].value, int)
+        and not isinstance(node.slice.elts[1].value, bool)
+    )
+
+
 def is_docstring(node: ast.stmt) -> bool:
     return (
         isinstance(node, ast.Expr)
@@ -438,13 +455,16 @@ class _SubsetValidator(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        if isinstance(node.annotation, ast.Subscript):
+        if isinstance(node.annotation, ast.Subscript) and not _is_array_annotation(
+            node.annotation
+        ):
             self._diags.append(
                 error(
                     "E-SYN-017",
-                    "array types are not supported in this cycle",
-                    self._spans.span(node),
-                    "declare one tag per element for now",
+                    "an array annotation is ARRAY[ELEMENT, LENGTH]",
+                    self._spans.span(node.annotation),
+                    "write 'values: ARRAY[INT, 4] = INTERNAL(...)', or use a "
+                    "scalar IEC type",
                 )
             )
             return

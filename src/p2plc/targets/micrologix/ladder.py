@@ -173,6 +173,15 @@ class DataFile:
     size: int
 
 
+@dataclass(frozen=True, slots=True)
+class SubroutineFile:
+    """One subroutine program file: LAD 3 and up, with SBR/body/RET."""
+
+    number: int
+    name: str
+    rungs: tuple[str, ...]
+
+
 @dataclass(slots=True)
 class AddressBook:
     """Allocate data-table addresses in the order the program declares tags.
@@ -189,8 +198,13 @@ class AddressBook:
     bit_index: int = 0
     int_file: int = 7
     int_index: int = 0
+    # ST files may only be numbered 9 to 255, so the first string allocation
+    # takes the next free file; 0 means no ST file has been opened yet.
+    string_file: int = 0
+    string_index: int = 0
     timer_index: int = 0
     counter_index: int = 0
+    control_index: int = 0
     next_file: int = 9
     _bits: dict[str, str] = field(default_factory=dict)
     _integers: dict[str, str] = field(default_factory=dict)
@@ -199,6 +213,10 @@ class AddressBook:
     _bit_sizes: dict[int, int] = field(default_factory=dict)
     _int_sizes: dict[int, int] = field(default_factory=dict)
     _pid_sizes: dict[int, int] = field(default_factory=dict)
+    _arrays: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    _controls: dict[str, str] = field(default_factory=dict)
+    _strings: dict[str, str] = field(default_factory=dict)
+    _string_sizes: dict[int, int] = field(default_factory=dict)
 
     def bit(self, name: str) -> str:
         """A named BOOL address, allocated once and remembered."""
@@ -235,6 +253,37 @@ class AddressBook:
             self.int_file = self._next_file()
         return address
 
+    def integer_array(self, name: str, length: int) -> tuple[str, ...]:
+        """A contiguous run of N-file words, allocated once and remembered.
+
+        A run never crosses a file boundary: 256 words is the whole of an N
+        file, so an array that would not fit starts a new one. The same
+        declaration order always produces the same addresses.
+        """
+        remembered = self._arrays.get(name)
+        if remembered is not None:
+            return remembered
+        if length <= 0:
+            raise ValueError("an array has at least one element")
+        if length > 256:
+            raise ValueError("an array fits in one 256-word data file")
+        if self.int_index + length > 256:
+            self.int_index = 0
+            self.int_file = self._next_file()
+        start = self.int_index
+        addresses = tuple(
+            f"N{self.int_file}:{start + offset}" for offset in range(length)
+        )
+        self.int_index += length
+        self._int_sizes[self.int_file] = max(
+            self._int_sizes.get(self.int_file, 0), self.int_index
+        )
+        if self.int_index == 256:
+            self.int_index = 0
+            self.int_file = self._next_file()
+        self._arrays[name] = addresses
+        return addresses
+
     def _next_file(self) -> int:
         number = self.next_file
         self.next_file += 1
@@ -256,6 +305,79 @@ class AddressBook:
         address = f"C5:{self.counter_index}"
         self.counter_index += 1
         self._counters[name] = address
+        return address
+
+    def bit_array(self, name: str, length: int) -> tuple[str, ...]:
+        """A contiguous run of bits, aligned to a 16-bit element boundary.
+
+        The bit file is a sequence of 16-bit words; a bit array must start at
+        bit 0 of a word, and its words cannot straddle the 256-word file. Bits
+        after ``length`` in the last word are unusable, as the instruction help
+        says.
+        """
+        remembered = self._arrays.get(name)
+        if remembered is not None:
+            return remembered
+        if length <= 0:
+            raise ValueError("an array has at least one element")
+        if length > 4096:
+            raise ValueError("a BOOL array fits in one 4096-bit file")
+        words = (length + 15) // 16
+        if self.bit_index != 0:
+            self.bit_index = 0
+            self.bit_word += 1
+            if self.bit_word == 256:
+                self.bit_file = self._next_file()
+                self.bit_word = 0
+        if self.bit_word + words > 256:
+            self.bit_file = self._next_file()
+            self.bit_word = 0
+        start = self.bit_word
+        addresses = tuple(
+            f"B{self.bit_file}:{start + offset // 16}/{offset % 16}"
+            for offset in range(length)
+        )
+        self.bit_word += words
+        self.bit_index = 0
+        self._bit_sizes[self.bit_file] = max(
+            self._bit_sizes.get(self.bit_file, 0), self.bit_word
+        )
+        if self.bit_word == 256:
+            self.bit_word = 0
+            self.bit_file = self._next_file()
+        self._arrays[name] = addresses
+        return addresses
+
+    def string(self, name: str) -> str:
+        """One ST element, allocated once and remembered.
+
+        A string element is 42 words: ``.LEN`` and 41 ``.DATA`` words holding 82
+        characters. ST files start at file 9 and hold at most 256 elements.
+        """
+        remembered = self._strings.get(name)
+        if remembered is not None:
+            return remembered
+        if self.string_file == 0:
+            self.string_file = self._next_file()
+        address = f"ST{self.string_file}:{self.string_index}"
+        self._strings[name] = address
+        self._string_sizes[self.string_file] = max(
+            self._string_sizes.get(self.string_file, 0), self.string_index + 1
+        )
+        self.string_index += 1
+        if self.string_index == 256:
+            self.string_index = 0
+            self.string_file = 0
+        return address
+
+    def control_block(self, name: str) -> str:
+        """One R6 control element, allocated once per stack and remembered."""
+        remembered = self._controls.get(name)
+        if remembered is not None:
+            return remembered
+        address = f"R6:{self.control_index}"
+        self.control_index += 1
+        self._controls[name] = address
         return address
 
     def pid_block(self, size: int) -> str:
@@ -283,8 +405,14 @@ class AddressBook:
             DataFile(f"PD{number}", size)
             for number, size in sorted(self._pid_sizes.items())
         )
+        files.extend(
+            DataFile(f"ST{number}", size)
+            for number, size in sorted(self._string_sizes.items())
+        )
         if self.timer_index:
             files.append(DataFile("T4", self.timer_index))
         if self.counter_index:
             files.append(DataFile("C5", self.counter_index))
+        if self.control_index:
+            files.append(DataFile("R6", self.control_index))
         return tuple(files)

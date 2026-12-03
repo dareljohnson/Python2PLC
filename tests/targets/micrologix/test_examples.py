@@ -21,6 +21,7 @@ CASES = (
     ("bottling_line.py", "ml1100"),
     ("flow_meter.py", "ml1100"),
     ("compressor.py", "ml1100"),
+    ("water_treatment_pid.py", "ml1100"),
     ("water_treatment_pid.py", "ml1400"),
 )
 

@@ -162,9 +162,13 @@ def test_match_is_rejected_in_favour_of_if_elif() -> None:
     )
 
 
-def test_array_annotations_are_rejected_in_this_cycle() -> None:
-    """A subscripted annotation is how a user would try to spell ARRAY."""
+def test_a_malformed_array_annotation_is_rejected() -> None:
+    """The array spelling is ``ARRAY[ELEMENT, LENGTH]``, not a bare subscript."""
     assert "E-SYN-017" in codes("x: ARRAY[0] = INTERNAL()\n")
+
+
+def test_a_well_formed_array_annotation_reaches_the_declaration_pass() -> None:
+    assert codes("from p2plc import ARRAY, INT\nx: ARRAY[INT, 4] = INTERNAL()\n") == []
 
 
 def test_a_placeholder_body_is_allowed_and_left_for_the_builder() -> None:

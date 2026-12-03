@@ -27,6 +27,7 @@ from ..ir.nodes import (
     BinaryOp,
     Call,
     Expr,
+    Index,
     Lit,
     Member,
     Ref,
@@ -38,10 +39,12 @@ from ..ir.nodes import (
 from ..ir.program import Tag
 from ..ir.types import (
     IEC_BOOL,
+    IEC_INT,
     IEC_LREAL,
     IEC_REAL,
     IEC_STRING,
     IEC_TIME,
+    ArrayType,
     FbInstanceType,
     IecType,
     NumType,
@@ -225,13 +228,21 @@ class Elaborator:
                 return None
 
     def _reference(self, tag: Tag, path: str, node: ast.expr) -> Expr | None:
-        """A tag used as a value. An instance is not a value."""
+        """A tag used as a value. An instance and an array are not scalars."""
         if isinstance(tag.type, FbInstanceType):
             self._fail(
                 "E-TYP-051",
                 f"'{path}' is a {tag.type.fb_name} instance, not a value",
                 node,
                 f"read one of its outputs: {_members_of(tag.type.fb_name)}",
+            )
+            return None
+        if isinstance(tag.type, ArrayType):
+            self._fail(
+                "E-TYP-074",
+                f"'{path}' is an array, not a scalar value",
+                node,
+                f"index one of its elements, e.g. '{path}[0]'",
             )
             return None
         return Ref(path, tag.type, self._spans.span(node))
@@ -305,6 +316,77 @@ class Elaborator:
             "only 'self.tag' and 'self.instance.Member' are readable",
         )
         return None
+
+    def _subscript(self, node: ast.Subscript) -> Expr | None:
+        """One array element, indexed by an INT expression."""
+        resolved = self._array_operand(node.value)
+        if resolved is None:
+            return None
+        base, array_type = resolved
+        index = self.elaborate(node.slice)
+        if index is None:
+            return None
+        if index.type is not IEC_INT:
+            self._fail(
+                "E-TYP-072",
+                f"an array index must be an INT, not {index.type.name}",
+                node.slice,
+                "declare the index tag as INT",
+            )
+            return None
+        position = (
+            index.value
+            if isinstance(index, Lit) and isinstance(index.value, int)
+            else None
+        )
+        if position is not None and not 0 <= position < array_type.length:
+            self._fail(
+                "E-TYP-073",
+                f"array index {position} is outside 0..{array_type.length - 1}",
+                node.slice,
+                "a controller's indirect address has no bounds check; a "
+                "literal is checked here",
+            )
+            return None
+        return Index(base, index, array_type.element, self._spans.span(node))
+
+    def _array_operand(self, node: ast.expr) -> tuple[Ref, ArrayType] | None:
+        """The array tag a subscript reads, without treating it as a scalar."""
+        if isinstance(node, ast.Name):
+            tag = self._symbols.lookup_global(node.id)
+            path = node.id
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "self"
+        ):
+            tag = self._symbols.lookup_local(node.attr)
+            path = f"{self._symbols.pou_name}.{node.attr}"
+        else:
+            self._fail(
+                "E-TYP-072",
+                f"'{_dotted(node)}' is not an array tag",
+                node,
+                "index a declared array tag",
+            )
+            return None
+        if tag is None:
+            self._fail(
+                "E-TYP-052",
+                f"unknown tag '{path}'",
+                node,
+                "declare it before reading an element",
+            )
+            return None
+        if not isinstance(tag.type, ArrayType):
+            self._fail(
+                "E-TYP-072",
+                f"'{path}' is a {tag.type.name}, not an array",
+                node,
+                "only an ARRAY tag can be indexed",
+            )
+            return None
+        return Ref(path, tag.type, self._spans.span(node)), tag.type
 
     # ── Operators ──
 
@@ -639,6 +721,7 @@ _DISPATCH: dict[type[ast.expr], Callable[[Elaborator, Any], Expr | None]] = {
     ast.Constant: Elaborator._constant,
     ast.Name: Elaborator._name,
     ast.Attribute: Elaborator._attribute,
+    ast.Subscript: Elaborator._subscript,
     ast.BinOp: Elaborator._binop,
     ast.Compare: Elaborator._comparison,
     ast.UnaryOp: Elaborator._unary,

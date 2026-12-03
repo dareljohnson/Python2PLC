@@ -132,6 +132,8 @@ uses:
   **Open…** / **Save program** with a native file dialog and a persisted list of
   recent programs;
 - choose **IEC 61131-3 (Structured Text)** or **Studio 5000 (.L5X)**;
+  **Capabilities** beside the selector explains what the chosen target supports
+  and refuses before you write against it;
 - press **Translate** to see the emitted file and every diagnostic the frontend
   and the target produced; clicking a diagnostic selects its span in the editor,
   and the same diagnostics mark the gutter;
@@ -178,10 +180,11 @@ The build is deliberately narrow, and this list is what it does not do:
 - **`.L5X` for Studio 5000 only, and only for what that target can spell.**
   `build --target l5x` writes a Rockwell Studio 5000 project. Timers, counters
   and edge triggers are mapped to the Logix instructions their manuals document
-  (`TONR`, `TOFR`, `CTUD`, `OSRI`, `OSFI`); the pack still refuses `TP`, `CTD`,
-  `CTUD`, `SR`, `RS`, the conversion functions and `MIN`/`MAX`/`LIMIT`/`SEL`,
-  because no page in the manuals in hand settles them. `p2plc targets` lists the
-  current set. The CCW/Micro800 target is not here yet.
+  (`TONR`, `TOFR`, `CTUD`, `OSRI`, `OSFI`); it refuses `TP`, `CTD`, `CTUD`,
+  `SR`, `RS`, the conversion/compare/scaling/move functions it has no mapping
+  for, and every vendor instruction the DSL cannot yet express, with the
+  reason. `p2plc targets` lists the current set. The CCW/Micro800 target is not
+  here yet.
 - **MicroLogix 1100/1400: first ladder slice.** `build --target ml1100` or
   `--target ml1400` writes a rung listing (`SOR … EOR`), a minimum data-file size
   plan, and a 13-field address/symbol CSV for RSLogix Micro's ASCII editor and
@@ -192,8 +195,20 @@ The build is deliberately narrow, and this list is what it does not do:
   `TON`/`TOF`/`TP`/`RTO`, `CTU`/`CTD`/`CTUD`, `R_TRIG`, `F_TRIG`, `SR`/`RS`, integer
   arithmetic (`ADD`/`SUB`/`MUL`/`DIV`, `%` and unary minus, including nested
   expressions and comparisons; temporaries are `N7` words), and the `INT`
-  standard functions `ABS`/`MIN`/`MAX`/`LIMIT`/`SEL`, plus `TO_INT(SQRT(x))`
-  (the SQR instruction) and `TO_INT(timer.ET)` (milliseconds); a block call
+  standard functions `ABS`/`MIN`/`MAX`/`LIMIT`/`SEL`, the Rockwell compare,
+  scaling and move instructions `MEQ`/`SCL`/`SCP`/`MVM`/`SWP`, the
+  conversions `DCD`/`ENC`/`TOD`/`FRD`/`GCD`, one-dimensional `ARRAY[INT, n]`
+  and `ARRAY[BOOL, n]` tags with element indices, the file instructions
+  `COP`/`CPW`/`FLL` and the multi-word `SWP`, the bit shifts `BSL`/`BSR`, the
+  FIFO/LIFO instructions `FFL`/`FFU`/`LFL`/`LFU`, the sequencer instructions
+  `SQC`/`SQO`/`SQL`, the program-control instructions
+  `TND`/`SUS`/`JMP`/`LBL`/`REF`/`IIM`/`IOM`/`MCR`, the interrupt controls
+  `UID`/`UIE`/`UIF`/`STS`, `SVC` communications servicing, subroutines
+  (`@routine(..., subroutine=True)` with `JSR`),
+  and `STRING` tags with the ASCII instructions `ACI`/`AIC`/`ACN`/`AEX`/`ASC`/
+  `ASR`, plus
+  `TO_INT(SQRT(x))` (the SQR instruction) and `TO_INT(timer.ET)`
+  (milliseconds); a block call
   inside a branch or loop or after a return, a for loop that is not
   statically unrollable, division or modulo by a literal zero, analog I/O,
   TIME tags, an explicit `PT=`/`PV=`, a bare `SQRT` and the other conversions
@@ -202,13 +217,15 @@ The build is deliberately narrow, and this list is what it does not do:
   bottling line, a flow meter and a compressor — that compile to this target.
   The 1100 can use the free Starter Lite edition; the 1400 needs the paid full
   edition. The optional Windows GUI buttons can enter the
-  listing in Starter Lite, create or grow its data files, import its
-  address/symbol database, and save a compiled `.RSS`; the target itself still
-  writes text, and the `.RSS` writer through the full product remains future
-  work. `PID` is 1400-only: the 1100 has no PID instruction, so `ml1100`
-  refuses it. File/sequencer, string and `MSG` instructions need DSL
-  constructs the dialect does not have yet; the coverage table in
-  `docs/micrologix.md` is the boundary.
+  listing in Starter Lite, create or grow its data files, create and fill its
+  LAD 3+ subroutine program files, import its address/symbol database, and save
+  a compiled `.RSS`; the target itself still writes text, and the `.RSS` writer
+  through the full product remains future work. `PID` is supported by both models: the 1100 reference manual
+  (1763-RM001D-EN-P) documents the same 23-word PD control block, even though
+  the installed Starter Lite help page omits the 1100. Serial-channel ASCII,
+  `MSG` and the configuration/function-file instructions need DSL constructs
+  the dialect does not have yet; the coverage table in `docs/micrologix.md` is
+  the boundary.
 - **The GUI is an editor and a soft PLC.** `p2plc gui` opens and saves `.py`
   programs, compiles, shows the artifact with clickable diagnostics and gutter
   markers, and runs the soft-PLC scan in its Simulate tab with a per-scan I/O

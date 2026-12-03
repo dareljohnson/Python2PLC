@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from ...diagnostics import DiagnosticSet
+from ...diagnostics import DiagnosticSet, error
 from ...generators.base import Artifact
 from ...generators.dialect import Dialect
 from ...ir.program import Language, Project
@@ -40,14 +40,27 @@ class L5xTarget:
 
     capabilities: Capabilities = CAPABILITIES
     dialect: Dialect = LOGIX
+    uses_texts = True
 
     def identifier(self, raw: str) -> str:
         """The pack's identifier rule. The same function `LOGIX.name` is."""
         return identifier(raw)
 
     def validate(self, project: Project) -> DiagnosticSet:
-        """Nothing beyond the capability table: the L5X pack spells every statement."""
-        return DiagnosticSet()
+        """A subroutine routine is a MicroLogix program-file construct."""
+        problems = [
+            error(
+                "E-CAP-003",
+                f"target 'l5x' cannot express subroutine routine "
+                f"'{routine.name}'",
+                routine.span,
+                "subroutine program files are a MicroLogix ladder feature",
+            )
+            for pou in project.pous
+            for routine in pou.routines
+            if routine.subroutine
+        ]
+        return DiagnosticSet(tuple(problems))
 
     def write(
         self,

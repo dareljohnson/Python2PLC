@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ..targets.micrologix.ladder import DataFile
+import re
+
+from ..targets.micrologix.ladder import DataFile, SubroutineFile
 from .errors import StarterLiteError
 
 ASCII_HEADING = "ASCII Edit Mode (paste one line per rung):"
@@ -34,6 +36,52 @@ def artifact_rungs(text: str) -> tuple[str, ...]:
     if not rungs:
         raise StarterLiteError("The ladder artifact has no rungs to enter.")
     return tuple(rungs)
+
+
+SUBROUTINE_HEADING = "Subroutine program files"
+_LAD_HEADING = re.compile(r"^LAD (\d+) \((.+)\):$")
+
+
+def artifact_has_subroutines(text: str) -> bool:
+    """Whether the artifact carries subroutine program files beyond LAD 2."""
+    return any(line.startswith(SUBROUTINE_HEADING) for line in text.splitlines())
+
+
+def artifact_subroutines(text: str) -> tuple[SubroutineFile, ...]:
+    """The subroutine program files out of a ``.LAD.txt`` artifact.
+
+    Each file starts at a ``LAD <number> (<name>):`` line and its rungs follow,
+    one per line, up to the next heading. An artifact without the section returns
+    an empty tuple, so a program that has no subroutines still exports.
+    """
+    lines = text.splitlines()
+    try:
+        start = next(
+            index
+            for index, line in enumerate(lines)
+            if line.startswith(SUBROUTINE_HEADING)
+        )
+    except StopIteration:
+        return ()
+
+    subroutines: list[SubroutineFile] = []
+    number: int | None = None
+    name = ""
+    rungs: list[str] = []
+    for line in lines[start + 1 :]:
+        stripped = line.strip()
+        match = _LAD_HEADING.match(stripped)
+        if match is not None:
+            if number is not None:
+                subroutines.append(SubroutineFile(number, name, tuple(rungs)))
+            number = int(match.group(1))
+            name = match.group(2)
+            rungs = []
+        elif number is not None and stripped:
+            rungs.append(stripped)
+    if number is not None:
+        subroutines.append(SubroutineFile(number, name, tuple(rungs)))
+    return tuple(subroutines)
 
 
 def artifact_data_files(text: str) -> tuple[DataFile, ...]:

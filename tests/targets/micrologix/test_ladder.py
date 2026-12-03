@@ -91,6 +91,29 @@ def test_bit_files_hold_256_words_each() -> None:
     assert book.data_files() == (DataFile("B3", 256), DataFile("B9", 1))
 
 
+def test_an_integer_array_is_one_contiguous_remembered_run() -> None:
+    book = AddressBook()
+    assert book.integer("before") == "N7:0"
+    values = ("N7:1", "N7:2", "N7:3", "N7:4")
+    assert book.integer_array("values", 4) == values
+    assert book.integer_array("values", 4) == values
+    assert book.integer("after") == "N7:5"
+    assert book.data_files() == (DataFile("N7", 6),)
+
+
+def test_an_array_that_would_cross_a_file_boundary_starts_a_new_file() -> None:
+    book = AddressBook()
+    for index in range(255):
+        book.integer(f"n{index}")
+    assert book.integer_array("values", 4) == (
+        "N9:0",
+        "N9:1",
+        "N9:2",
+        "N9:3",
+    )
+    assert book.data_files() == (DataFile("N7", 255), DataFile("N9", 4))
+
+
 def test_the_address_book_is_stable_and_sequential() -> None:
     book = AddressBook()
     assert book.bit("sealed") == "B3:0/0"

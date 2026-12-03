@@ -44,9 +44,10 @@ class Capabilities:
     `E-CAP-003` refuse a preset past the range without the negotiation knowing
     any vendor's word width.
 
-    `refusals` maps a name that appears in neither `blocks` nor `functions` to the
-    reason it is absent, so `E-CAP-003`'s help line comes from the pack rather
-    than from the negotiation, which knows nothing of a vendor's instruction set.
+    `refusals` maps a name that appears in none of `blocks`, `functions` or
+    `instructions` to the reason it is absent, so `E-CAP-003`'s help line comes
+    from the pack rather than from the negotiation, which knows nothing of a
+    vendor's instruction set.
     """
 
     languages: frozenset[Language]
@@ -60,6 +61,7 @@ class Capabilities:
     refusals: Mapping[str, str]
     unspellable_literals: frozenset[LiteralKind]
     time_limit_ns: int | None
+    instructions: frozenset[str] = frozenset()
 
 
 def quantize(ns: int, base_ns: int) -> int:
@@ -102,6 +104,9 @@ class Target(Protocol):
     name: str
     capabilities: Capabilities
     dialect: Dialect
+    # Whether `build_target` must render the ST routine bodies for this target.
+    # A ladder target ignores them, and some statements have no ST spelling.
+    uses_texts: bool
 
     def identifier(self, raw: str) -> str:
         """A declared name as this target requires it to be spelled.
