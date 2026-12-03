@@ -7,12 +7,15 @@ from pathlib import Path
 from p2plc.diagnostics import Err, Ok
 from p2plc.gui.controller import SAMPLE_PROGRAM
 from p2plc.gui.simulator import (
+    PLAYBACK_BASE_SECONDS,
+    Playback,
     start,
     trace_csv,
     trace_text,
     waveform_lanes,
     write_trace,
 )
+from p2plc.gui.waveform import snapshot_from_payload, snapshot_payload
 from p2plc.sim import Frame, Trace
 
 DIVIDER = '''
@@ -235,6 +238,45 @@ def test_waveform_lanes_are_named_and_capped() -> None:
     assert waveform_lanes(Trace()) == ()
 
 
+def test_waveform_lanes_keep_every_traced_column_by_default() -> None:
+    columns = tuple(f"tag{index}" for index in range(25))
+    frame = Frame(0, {path: index for index, path in enumerate(columns)})
+    trace = Trace(frames=(frame,), columns=columns)
+    lanes = waveform_lanes(trace)
+    assert len(lanes) == 25
+    assert lanes[-1].label == "tag24"
+
+
+def test_playback_advances_a_frozen_trace_and_stops_at_the_end() -> None:
+    trace = Trace(
+        frames=(
+            Frame(0, {"a": False}),
+            Frame(1, {"a": True}),
+            Frame(2, {"a": True}),
+        ),
+        columns=("a",),
+    )
+    playback = Playback(trace)
+    assert playback.frame is not None and playback.frame.scan == 0
+    assert playback.start()
+    assert playback.playing
+    assert playback.advance()
+    assert playback.frame is not None and playback.frame.scan == 1
+    assert playback.advance()
+    assert playback.frame is not None and playback.frame.scan == 2
+    assert not playback.advance()
+    assert not playback.playing
+
+    assert playback.start()
+    assert playback.index == 0
+    playback.speed = 2.0
+    assert playback.delay_seconds == PLAYBACK_BASE_SECONDS / 2
+    playback.seek(99)
+    assert playback.index == 2
+    playback.seek(-1)
+    assert playback.index == 0
+
+
 def test_a_trace_exports_as_csv_with_qualified_tags() -> None:
     trace = Trace(
         frames=(
@@ -244,6 +286,30 @@ def test_a_trace_exports_as_csv_with_qualified_tags() -> None:
         columns=("pou.a", "pou.n"),
     )
     assert trace_csv(trace) == "scan,pou.a,pou.n\n0,True,3\n1,False,4\n"
+
+
+def test_a_waveform_snapshot_round_trips() -> None:
+    trace = Trace(
+        frames=(
+            Frame(0, {"pou.a": True, "pou.n": 3}),
+            Frame(1, {"pou.a": False, "pou.n": 4}),
+        ),
+        columns=("pou.a", "pou.n"),
+    )
+    payload = snapshot_payload(
+        trace,
+        labels=("a", "n"),
+        inputs={"pou.a"},
+        outputs={"pou.n"},
+        speed=2.0,
+        title="Line waveform",
+    )
+    restored, labels, inputs, outputs, speed = snapshot_from_payload(payload)
+    assert restored == trace
+    assert labels == ("a", "n")
+    assert inputs == frozenset({"pou.a"})
+    assert outputs == frozenset({"pou.n"})
+    assert speed == 2.0
 
 
 def test_writing_a_trace_adds_csv_and_uses_lf(tmp_path: Path) -> None:

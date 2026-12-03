@@ -10,7 +10,10 @@ GUI's behaviour can be tested without a desktop client (see
 from __future__ import annotations
 
 import asyncio
+import json
+import subprocess
 import sys
+import tempfile
 import threading
 from pathlib import Path
 
@@ -30,7 +33,7 @@ from ..rockwell import (
     export_project,
     open_in_emulate,
 )
-from ..sim import Fault
+from ..sim import Fault, Trace
 from ..targets.micrologix.ladder import DataFile, SubroutineFile
 from .controller import (
     SAMPLE_PROGRAM,
@@ -51,22 +54,22 @@ from .controller import (
     write_program,
 )
 from .simulator import (
+    PLAYBACK_SPEEDS,
     TRACE_DISPLAY,
     WAVE_FRAMES,
+    Playback,
     Simulation,
     format_value,
     trace_text,
-    waveform_lanes,
     write_trace,
 )
 from .simulator import (
     start as start_simulation,
 )
+from .waveform import WavePane, draw_waveform, snapshot_payload
 
 MONO = ft.TextStyle(font_family="Consolas", size=12)
 
-WAVE_LABEL_WIDTH = 170
-WAVE_AXIS_HEIGHT = 18
 
 # The DSL's own vocabulary, offered by the editor's completion popup. The
 # package has no IEC grammar, so these are completed as plain words.
@@ -220,11 +223,44 @@ def main(page: ft.Page) -> None:
         read_only=True,
         text_style=MONO,
         min_lines=6,
-        expand=2,
+        height=260,
         visible=False,
     )
-    wave_canvas = cv.Canvas(shapes=[], expand=2)
-    wave_size = {"width": 900.0, "height": 180.0}
+    wave_canvas = cv.Canvas(shapes=[])
+    play_button = ft.OutlinedButton(content=ft.Text("Play"), disabled=True)
+    playback_speed = ft.Dropdown(
+        options=[
+            ft.DropdownOption(key=f"{speed:g}", text=f"{speed:g}x")
+            for speed in PLAYBACK_SPEEDS
+        ],
+        value="1",
+        width=100,
+        dense=True,
+        label="Speed",
+    )
+    live_button = ft.TextButton(content=ft.Text("Live"), disabled=True)
+    detach_button = ft.OutlinedButton(content=ft.Text("Detach"), disabled=True)
+    playback_status = ft.Text("Live", size=12, color=ft.Colors.GREY_600)
+    wave_pane = WavePane(
+        wave_canvas,
+        viewport_height=360.0,
+        controls={
+            "play": play_button,
+            "speed": playback_speed,
+            "live": live_button,
+            "status": playback_status,
+        },
+    )
+    wave_viewport = ft.Container(
+        content=ft.Column(
+            [wave_canvas],
+            scroll=ft.ScrollMode.AUTO,
+            horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            expand=True,
+        ),
+        height=360,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+    )
     trace_mode = ft.SegmentedButton(
         segments=[
             ft.Segment(value="wave", label="Waveform"),
@@ -232,6 +268,7 @@ def main(page: ft.Page) -> None:
         ],
         selected=["wave"],
     )
+
     sim_status = ft.Text(
         "Start the simulation to compile the Program source, then drive its inputs.",
         selectable=True,
@@ -239,25 +276,20 @@ def main(page: ft.Page) -> None:
     sim_inputs = ft.Column([], spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
     sim_outputs = ft.Column([], spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
     output_values: dict[str, ft.Text] = {}
-    sim_watch = ft.DataTable(
-        columns=[
-            ft.DataColumn(label=ft.Text("Tag")),
-            ft.DataColumn(label=ft.Text("Type")),
-            ft.DataColumn(label=ft.Text("Value")),
-            ft.DataColumn(label=ft.Text("Documentation")),
-        ],
-        rows=[],
-        heading_text_style=ft.TextStyle(weight=ft.FontWeight.BOLD),
-        column_spacing=24,
-        data_row_min_height=30,
-        data_row_max_height=30,
-    )
+    sim_watch = ft.ListView([], spacing=2, height=180, padding=0)
     simulation: dict[str, Simulation | None] = {"value": None}
     watch_values: dict[str, ft.Text] = {}
     running = threading.Event()
     # Why the scan loop was asked to stop, so its exit message does not overwrite
     # a Reset or a new Start with "Paused".
     stopped = {"reason": "pause"}
+
+    playback: dict[str, Playback | None] = {"value": None}
+    playback_speed_value = {"value": 1.0}
+    playback_task = {"running": False}
+    wave_window_process: dict[str, subprocess.Popen[bytes] | None] = {
+        "process": None
+    }
 
     # The last successful translation, so Save writes what the window is showing
     # rather than compiling a second time and possibly a different program.
@@ -518,20 +550,28 @@ def main(page: ft.Page) -> None:
         page.update()
 
     def build_watch(sim: Simulation) -> None:
-        """Lay the watch table out once; `refresh_sim` only changes the values."""
+        """Lay the watch list out once; `refresh_sim` only changes the values."""
         watch_values.clear()
-        sim_watch.rows.clear()
+        sim_watch.controls.clear()
         for tag in sim.watches:
-            value = ft.Text("")
+            value = ft.Text("", size=13, font_family="Consolas")
             watch_values[tag.path] = value
-            sim_watch.rows.append(
-                ft.DataRow(
-                    cells=[
-                        ft.DataCell(ft.Text(tag.path)),
-                        ft.DataCell(ft.Text(tag.type_name)),
-                        ft.DataCell(value),
-                        ft.DataCell(ft.Text(tag.doc or "")),
-                    ]
+            sim_watch.controls.append(
+                ft.Row(
+                    [
+                        ft.Text(
+                            tag.path,
+                            width=180,
+                            size=12,
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            tooltip=tag.doc,
+                        ),
+                        ft.Text(tag.type_name, width=56, size=12),
+                        value,
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 )
             )
 
@@ -557,114 +597,29 @@ def main(page: ft.Page) -> None:
                 )
             )
 
-    def render_wave() -> None:
-        """Draw the traced tags as lanes on the canvas, oldest to newest."""
+    def _wave_trace(sim: Simulation) -> Trace:
+        """The frames the waveform shows: the frozen playback or the live tail."""
+        state = playback["value"]
+        if state is not None:
+            return state.trace
+        return Trace(sim.trace.frames[-WAVE_FRAMES:], sim.trace.columns)
+
+    def draw_wave(pane: WavePane) -> None:
         sim = simulation["value"]
-        if sim is None or not wave_canvas.visible:
-            wave_canvas.shapes = []
+        if sim is None or not pane.canvas.visible:
+            pane.canvas.shapes = []
             return
-        lanes = waveform_lanes(sim.trace, labels=sim.trace_labels)
-        width = wave_size["width"]
-        height = wave_size["height"]
-        if not lanes or width < WAVE_LABEL_WIDTH + 40 or height < 60:
-            wave_canvas.shapes = []
-            return
-        input_paths = {tag.path for tag in sim.inputs}
-        output_paths = {tag.path for tag in sim.outputs}
-        label_style = ft.TextStyle(
-            size=11, color=ft.Colors.GREY_400, font_family="Consolas"
+        draw_waveform(
+            pane,
+            _wave_trace(sim),
+            labels=sim.trace_labels,
+            inputs={tag.path for tag in sim.inputs},
+            outputs={tag.path for tag in sim.outputs},
+            playback=playback["value"],
         )
-        axis_style = ft.TextStyle(
-            size=10, color=ft.Colors.GREY_500, font_family="Consolas"
-        )
-        grid_paint = ft.Paint(
-            color=ft.Colors.with_opacity(0.18, ft.Colors.GREY_500),
-            stroke_width=1,
-        )
-        top_pad = 8.0
-        lane_height = (height - WAVE_AXIS_HEIGHT - top_pad) / len(lanes)
-        wave_x = float(WAVE_LABEL_WIDTH)
-        wave_width = width - wave_x - 14
-        shapes: list[cv.Shape] = []
-        for index, lane in enumerate(lanes):
-            top = top_pad + index * lane_height
-            middle = top + lane_height / 2
-            if lane.path in output_paths:
-                colour = ft.Colors.GREEN_400
-            elif lane.path in input_paths:
-                colour = ft.Colors.BLUE_300
-            else:
-                colour = ft.Colors.AMBER_300
-            shapes.append(
-                cv.Line(
-                    x1=0,
-                    y1=top + lane_height,
-                    x2=width,
-                    y2=top + lane_height,
-                    paint=grid_paint,
-                )
-            )
-            shapes.append(
-                cv.Text(
-                    x=6,
-                    y=middle - 9,
-                    value=f"{lane.label} = {lane.last}",
-                    style=label_style,
-                    max_lines=1,
-                    max_width=WAVE_LABEL_WIDTH - 12,
-                    ellipsis="…",
-                )
-            )
-            paint = ft.Paint(
-                color=colour,
-                stroke_width=1.6,
-                style=ft.PaintingStyle.STROKE,
-            )
-            pad = min(max(lane_height * 0.18, 2.0), 6.0)
-            low = top + lane_height - pad
-            high = top + pad
-            points = [
-                (wave_x + x * wave_width, low + (high - low) * y)
-                for x, y in lane.points
-            ]
-            if len(points) == 1:
-                shapes.append(
-                    cv.Circle(
-                        x=points[0][0],
-                        y=points[0][1],
-                        radius=2.2,
-                        paint=ft.Paint(
-                            color=colour, style=ft.PaintingStyle.FILL
-                        ),
-                    )
-                )
-            else:
-                elements: list[cv.Path.PathElement] = [
-                    cv.Path.MoveTo(points[0][0], points[0][1])
-                ]
-                elements.extend(
-                    cv.Path.LineTo(x, y) for x, y in points[1:]
-                )
-                shapes.append(cv.Path(elements=elements, paint=paint))
-        frames = sim.trace.frames[-WAVE_FRAMES:]
-        if frames:
-            shapes.append(
-                cv.Text(
-                    x=wave_x,
-                    y=height - 15,
-                    value=str(frames[0].scan),
-                    style=axis_style,
-                )
-            )
-            shapes.append(
-                cv.Text(
-                    x=width - 60,
-                    y=height - 15,
-                    value=str(frames[-1].scan),
-                    style=axis_style,
-                )
-            )
-        wave_canvas.shapes = shapes
+
+    def render_waves() -> None:
+        draw_wave(wave_pane)
 
     def refresh_sim() -> None:
         """Write the runtime's current memory image into the tables."""
@@ -711,20 +666,261 @@ def main(page: ft.Page) -> None:
             else:
                 trace_status.value = "0 frames." if sim.recording else "Recording off."
                 trace_status.color = ft.Colors.GREY_600
-        render_wave()
+        render_waves()
+        sync_playback_ui()
         page.update()
 
     def on_wave_resize(event: cv.CanvasResizeEvent) -> None:
-        wave_size["width"] = float(event.width)
-        wave_size["height"] = float(event.height)
-        render_wave()
+        wave_pane.width = float(event.width)
+        render_waves()
         page.update()
 
     def on_trace_mode(_: object) -> None:
         wave = "wave" in (trace_mode.selected or [])
         wave_canvas.visible = wave
+        wave_viewport.visible = wave
         trace_view.visible = not wave
+        state = playback["value"]
+        if not wave and state is not None and state.playing:
+            state.stop()
         refresh_sim()
+
+    def speed_from_key(key: str | None) -> float:
+        try:
+            speed = float(key or "1")
+        except ValueError:
+            return 1.0
+        return speed if speed in PLAYBACK_SPEEDS else 1.0
+
+    def speed_key(speed: float) -> str:
+        return f"{speed:g}"
+
+    def playback_text() -> str:
+        state = playback["value"]
+        if state is None:
+            return "Live"
+        frame = state.frame
+        if frame is None:
+            return "Playback"
+        verb = "Playing" if state.playing else "Paused"
+        return f"{verb} {state.index + 1}/{len(state.frames)} · scan {frame.scan}"
+
+    def sync_playback_ui() -> None:
+        """Keep the embedded and detached playback controls on one state."""
+        sim = simulation["value"]
+        state = playback["value"]
+        ready = state is not None or (sim is not None and bool(sim.trace))
+        busy = running.is_set()
+        for pane in (wave_pane,):
+            if pane.controls is None:
+                continue
+            controls = pane.controls
+            play = controls["play"]
+            play.content = ft.Text(
+                "Pause" if state is not None and state.playing else "Play"
+            )
+            play.disabled = not ready or busy
+            position = controls.get("position")
+            if position is not None:
+                position.disabled = state is None or not state.frames
+                position.max = (
+                    max(1, len(state.frames) - 1) if state is not None else 1
+                )
+                position.value = state.index if state is not None else 0
+            controls["live"].disabled = state is None
+            controls["speed"].value = speed_key(playback_speed_value["value"])
+            controls["status"].value = playback_text()
+            controls["status"].color = (
+                ft.Colors.BLUE_400
+                if state is not None and state.playing
+                else ft.Colors.ORANGE_400
+                if state is not None
+                else ft.Colors.GREY_600
+            )
+        detach_button.disabled = not ready
+
+    def clear_playback() -> None:
+        state = playback["value"]
+        if state is not None:
+            state.stop()
+        playback["value"] = None
+        render_waves()
+        sync_playback_ui()
+
+    def on_speed(event: object) -> None:
+        control = getattr(event, "control", None)
+        speed = speed_from_key(getattr(control, "value", None))
+        playback_speed_value["value"] = speed
+        state = playback["value"]
+        if state is not None:
+            state.speed = speed
+        sync_playback_ui()
+        page.update()
+
+    def on_seek_start(_: object) -> None:
+        state = playback["value"]
+        if state is not None and state.playing:
+            state.stop()
+            sync_playback_ui()
+            page.update()
+
+    def on_seek(event: object) -> None:
+        state = playback["value"]
+        if state is None:
+            return
+        control = getattr(event, "control", None)
+        state.seek(int(getattr(control, "value", 0) or 0))
+        render_waves()
+        sync_playback_ui()
+        page.update()
+
+    def on_play(_: object) -> None:
+        sim = simulation["value"]
+        state = playback["value"]
+        if state is not None and state.playing:
+            state.stop()
+            sync_playback_ui()
+            page.update()
+            return
+        if running.is_set():
+            sim_set_status(
+                "Pause the simulation before playing back the trace.",
+                ft.Colors.ORANGE_400,
+            )
+            return
+        if "wave" not in (trace_mode.selected or []):
+            sim_set_status(
+                "Switch to Waveform to play back the trace.",
+                ft.Colors.ORANGE_400,
+            )
+            return
+        if state is None:
+            if sim is None or not sim.trace:
+                sim_set_status(
+                    "Record a trace before pressing Play.", ft.Colors.ORANGE_400
+                )
+                return
+            state = Playback(
+                Trace(sim.trace.frames[-WAVE_FRAMES:], sim.trace.columns),
+                speed=playback_speed_value["value"],
+            )
+            playback["value"] = state
+        if not state.start():
+            playback["value"] = None
+            sim_set_status(
+                "The trace has no frames to play.", ft.Colors.ORANGE_400
+            )
+            sync_playback_ui()
+            page.update()
+            return
+        render_waves()
+        sync_playback_ui()
+        page.update()
+        if not playback_task["running"]:
+            playback_task["running"] = True
+            page.run_task(playback_loop)
+
+    def on_live(_: object) -> None:
+        clear_playback()
+        page.update()
+
+    async def playback_loop() -> None:
+        playback_task["running"] = True
+        try:
+            while True:
+                state = playback["value"]
+                if state is None or not state.playing:
+                    break
+                await asyncio.sleep(state.delay_seconds)
+                state = playback["value"]
+                if state is None or not state.playing:
+                    break
+                state.advance()
+                render_waves()
+                sync_playback_ui()
+                page.update()
+                if not state.playing:
+                    break
+        finally:
+            playback_task["running"] = False
+            sync_playback_ui()
+            page.update()
+
+    def on_detach(_: object) -> None:
+        """Open a real, movable OS window with a snapshot of the current trace.
+
+        Flet 1.0 has one window per process, so the detached view is a second
+        process running the waveform viewer. Closing that window is the snap
+        back; the embedded waveform stays where it was.
+        """
+        sim = simulation["value"]
+        state = playback["value"]
+        if sim is None and state is None:
+            sim_set_status(
+                "Start the simulation before detaching the waveform.",
+                ft.Colors.ORANGE_400,
+            )
+            return
+        if state is not None:
+            trace = state.trace
+            speed = state.speed
+        else:
+            assert sim is not None
+            trace = Trace(sim.trace.frames[-WAVE_FRAMES:], sim.trace.columns)
+            speed = playback_speed_value["value"]
+        if not trace.frames:
+            sim_set_status(
+                "Record a trace before detaching the waveform.",
+                ft.Colors.ORANGE_400,
+            )
+            return
+        process = wave_window_process["process"]
+        if process is not None and process.poll() is None:
+            sim_set_status(
+                "The waveform window is already open.", ft.Colors.BLUE_400
+            )
+            return
+        labels = sim.trace_labels if sim is not None else trace.columns
+        inputs = {tag.path for tag in sim.inputs} if sim is not None else set()
+        outputs = {tag.path for tag in sim.outputs} if sim is not None else set()
+        payload = snapshot_payload(
+            trace,
+            labels=labels,
+            inputs=inputs,
+            outputs=outputs,
+            speed=speed,
+            title=f"{project.value or 'Program'} waveform",
+        )
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            suffix=".json",
+            prefix="p2plc_wave_",
+            delete=False,
+        ) as handle:
+            json.dump(payload, handle)
+            path = Path(handle.name)
+        try:
+            child = subprocess.Popen(
+                [sys.executable, "-m", "p2plc.gui.wave_window", str(path)]
+            )
+        except OSError as exc:
+            path.unlink(missing_ok=True)
+            sim_set_status(
+                f"Could not open the waveform window: {exc}",
+                ft.Colors.RED_400,
+            )
+            return
+        wave_window_process["process"] = child
+        sim_set_status(
+            "Waveform window opened; move it anywhere and close it to snap back.",
+            ft.Colors.GREEN_400,
+        )
+
+    def close_wave_window() -> None:
+        process = wave_window_process["process"]
+        if process is not None and process.poll() is None:
+            process.terminate()
 
     def drive_bool(path: str, value: bool) -> None:
         sim = simulation["value"]
@@ -811,6 +1007,7 @@ def main(page: ft.Page) -> None:
         if sim is None:
             return
         sim.clear_trace()
+        clear_playback()
         refresh_sim()
 
     async def on_save_trace(_: object) -> None:
@@ -855,6 +1052,7 @@ def main(page: ft.Page) -> None:
         sim = simulation["value"]
         if sim is None:
             return
+        clear_playback()
         fault = sim.step()
         refresh_sim()
         if fault is None:
@@ -907,6 +1105,7 @@ def main(page: ft.Page) -> None:
         if sim.faulted is not None:
             sim_set_status("Reset the fault before running.", ft.Colors.ORANGE_400)
             return
+        clear_playback()
         running.set()
         sim_run_button.content = ft.Text("Pause")
         sim_step_button.disabled = True
@@ -921,6 +1120,7 @@ def main(page: ft.Page) -> None:
             return
         stopped["reason"] = "reset"
         running.clear()
+        clear_playback()
         sim.reset()
         sim_run_button.content = ft.Text("Run")
         sim_step_button.disabled = False
@@ -933,6 +1133,7 @@ def main(page: ft.Page) -> None:
     def on_sim_start(_: object) -> None:
         stopped["reason"] = "start"
         running.clear()
+        clear_playback()
         try:
             scan_ms = int((sim_scan.value or "10").strip())
         except ValueError:
@@ -955,7 +1156,7 @@ def main(page: ft.Page) -> None:
             sim_outputs.controls.clear()
             output_values.clear()
             watch_values.clear()
-            sim_watch.rows.clear()
+            sim_watch.controls.clear()
             refresh_sim()
             sim_step_button.disabled = True
             sim_run_button.disabled = True
@@ -1163,7 +1364,15 @@ def main(page: ft.Page) -> None:
     save_trace_button.on_click = on_save_trace
     trace_mode.on_change = on_trace_mode
     wave_canvas.on_resize = on_wave_resize
-    page.on_disconnect = lambda _: running.clear()
+    play_button.on_click = on_play
+    playback_speed.on_select = on_speed
+    live_button.on_click = on_live
+    detach_button.on_click = on_detach
+    def on_disconnect(_: object) -> None:
+        running.clear()
+        close_wave_window()
+
+    page.on_disconnect = on_disconnect
 
     translate_view = ft.Column(
         [
@@ -1256,6 +1465,9 @@ def main(page: ft.Page) -> None:
                     sim_step_button,
                     sim_run_button,
                     sim_reset_button,
+                    play_button,
+                    playback_speed,
+                    live_button,
                 ],
                 wrap=True,
                 spacing=12,
@@ -1267,30 +1479,33 @@ def main(page: ft.Page) -> None:
                     ft.Column(
                         [
                             ft.Text("Inputs", weight=ft.FontWeight.BOLD),
-                            sim_inputs,
+                            ft.Container(
+                                sim_inputs,
+                                height=150,
+                                clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                            ),
                         ],
                         expand=1,
                     ),
                     ft.Column(
                         [
                             ft.Text("Outputs", weight=ft.FontWeight.BOLD),
-                            sim_outputs,
+                            ft.Container(
+                                sim_outputs,
+                                height=150,
+                                clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                            ),
                         ],
                         expand=1,
                     ),
                     ft.Column(
                         [
                             ft.Text("Tags", weight=ft.FontWeight.BOLD),
-                            ft.Column(
-                                [sim_watch],
-                                scroll=ft.ScrollMode.AUTO,
-                                expand=True,
-                            ),
+                            sim_watch,
                         ],
                         expand=2,
                     ),
                 ],
-                expand=3,
                 spacing=24,
                 vertical_alignment=ft.CrossAxisAlignment.START,
             ),
@@ -1302,19 +1517,21 @@ def main(page: ft.Page) -> None:
                     clear_trace_button,
                     save_trace_button,
                     trace_mode,
+                    playback_status,
+                    detach_button,
                 ],
                 spacing=12,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             trace_view,
-            wave_canvas,
+            wave_viewport,
         ],
         expand=True,
         spacing=14,
+        scroll=ft.ScrollMode.AUTO,
     )
 
-    page.add(
-        ft.Column(
+    main_view = ft.Column(
             [
                 ft.Row(
                     [
@@ -1353,7 +1570,7 @@ def main(page: ft.Page) -> None:
             expand=True,
             spacing=10,
         )
-    )
+    page.add(main_view)
     # Send the initial tree (which mounts the picker and preferences services)
     # before asking the client for the persisted recent-program list.
     page.update()

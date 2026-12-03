@@ -73,10 +73,23 @@ window). It is a soft PLC in the window, not a connection to RSLogix Emulate.
   most 1000 frames while the panel shows the last 100; a program with no I/O
   falls back to every watchable tag.
 - The trace has two views. **Table** is an aligned text table with the newest
-  scan first. **Waveform** draws one lane per tag, inputs in blue, outputs in
-  green and other tags in amber; BOOL lanes step at their transitions and
-  numeric lanes are scaled to their own min..max, so mixed units stay readable.
-  The waveform runs oldest on the left to newest on the right.
+  scan first. **Waveform** draws one lane per traced tag, inputs in blue,
+  outputs in green and other tags in amber; BOOL lanes step at their
+  transitions and numeric lanes are scaled to their own min..max, so mixed
+  units stay readable. The waveform runs oldest on the left to newest on the
+  right. Every traced tag gets a lane: there is no ten-lane cap, and when the
+  lanes do not fit the waveform pane scrolls vertically at a minimum lane
+  height instead of squeezing the labels together.
+- **Playback** replays the recorded window without touching the controller:
+  **Play**/**Pause**, a speed from 0.25x to 4x, and **Live** to return to the
+  newest scan. A playhead marks the current frame and each lane's label shows
+  its value at that frame. Playback is available once the simulation is paused
+  and the waveform is selected; stepping, running or resetting returns to live.
+- **Detach** opens the waveform in a separate OS window that can be moved
+  anywhere on the desktop, resized, and played back independently. Flet 1.0
+  supports one window per process, so the window is a second process showing a
+  snapshot of the last 100 frames; its **Snap back** button (or the window's
+  close button) returns to the embedded waveform, whose state is unchanged.
 - **Save trace…** writes the whole recording — every frame kept, not just the
   100 on screen — as CSV through the native file dialog. The header uses
   qualified tag paths (`Conveyor.start_btn`) so two POUs with the same tag name
