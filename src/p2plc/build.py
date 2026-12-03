@@ -71,7 +71,8 @@ def build_target(
     1. resolve the target by name (`E-CAP-004` if there is no such target);
     2. `negotiate` the program's requirement against its capabilities, and stop
        if there is anything fatal;
-    3. render the routines and let the target write the document.
+    3. render the routines, when the target uses them, and let it write the
+       document.
 
     A pass returns the frontend's diagnostics *and* the target's, in that order,
     because that is the order the user would meet them in: their own program's
@@ -100,11 +101,10 @@ def build_target(
     if diagnostics.has_errors():
         return Err(compiled.diagnostics + diagnostics)
 
-    artifact = selected.write(
-        compiled.project,
-        routine_texts(compiled.project, selected),
-        selected_facts,
+    texts = (
+        routine_texts(compiled.project, selected) if selected.uses_texts else {}
     )
+    artifact = selected.write(compiled.project, texts, selected_facts)
     return Ok(
         BuildResult(
             artifact=artifact,

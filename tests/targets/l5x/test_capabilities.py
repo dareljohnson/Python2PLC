@@ -5,19 +5,59 @@ DSL vocabulary, which is the form §13.5 asks for; this one fails first and
 closer to the table when a name is forgotten.
 """
 
-from p2plc.dsl.stdlib import FB_PARAMS, STD_FUNCTIONS
+from p2plc.dsl.stdlib import (
+    FB_PARAMS,
+    REFUSED_INSTRUCTIONS,
+    STD_CONTROLS,
+    STD_FUNCTIONS,
+    STD_INSTRUCTIONS,
+    STD_INTERRUPTS,
+    STD_IO,
+    STD_JSR,
+    STD_JUMPS,
+    STD_MCR,
+    STD_SEQUENCERS,
+    STD_SERVICE,
+    STD_SHIFTS,
+    STD_STACKS,
+    STD_STI,
+    STD_STRINGS,
+)
 from p2plc.ir.program import Language
 from p2plc.ir.types import IEC_BOOL, IEC_DINT, IEC_TIME
 from p2plc.targets.base import IoModel
 from p2plc.targets.l5x.capabilities import CAPABILITIES, REFUSALS
 
-EXPRESSED = CAPABILITIES.blocks | CAPABILITIES.functions
+EXPRESSED = (
+    CAPABILITIES.blocks | CAPABILITIES.functions | CAPABILITIES.instructions
+)
 
 
 def test_a_name_is_either_expressed_or_refused() -> None:
     """No name may be silently absent: the negotiation would then say nothing at
     all about a block the program calls, and silence reads as permission."""
-    missing = sorted((set(FB_PARAMS) | set(STD_FUNCTIONS)) - EXPRESSED - set(REFUSALS))
+    missing = sorted(
+        (
+            set(FB_PARAMS)
+            | set(STD_FUNCTIONS)
+            | set(STD_INSTRUCTIONS)
+            | set(STD_STRINGS)
+            | set(STD_STACKS)
+            | set(STD_SEQUENCERS)
+            | set(STD_SERVICE)
+            | set(STD_SHIFTS)
+            | set(STD_CONTROLS)
+            | set(STD_INTERRUPTS)
+            | set(STD_STI)
+            | set(STD_JUMPS)
+            | set(REFUSED_INSTRUCTIONS)
+            | set(STD_IO)
+            | set(STD_JSR)
+            | set(STD_MCR)
+        )
+        - EXPRESSED
+        - set(REFUSALS)
+    )
     assert not missing, f"neither expressible nor refused: {missing}"
 
 

@@ -40,11 +40,14 @@ def routine(
     *,
     language: Language = ST,
     doc: str | None = None,
+    subroutine: bool = False,
 ) -> Callable[[Any], Any]:
     def decorate(fn: Any) -> Any:
         fn.__plc_routine_language__ = language
         if doc is not None:
             fn.__plc_routine_doc__ = doc
+        if subroutine:
+            fn.__plc_routine_subroutine__ = True
         return fn
 
     return decorate

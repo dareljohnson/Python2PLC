@@ -20,7 +20,7 @@ from ..diagnostics import CompileResult, Err, Ok
 from ..dsl.stdlib import FB_MEMBERS
 from ..frontend.compiler import compile_source
 from ..ir.program import IoKind, Project, Tag
-from ..ir.types import BoolType, FbInstanceType
+from ..ir.types import ArrayType, BoolType, FbInstanceType
 from ..sim import Fault, ScanRuntime, Trace, TraceRecorder
 
 TRACE_LIMIT = 1000
@@ -228,6 +228,10 @@ class Simulation:
         self.runtime.store.drive(path, value)
 
     def step(self) -> Fault | None:
+        if self.runtime.suspended:
+            # A suspended controller is not scanning; recording repeated
+            # no-op frames would fill the trace without showing anything new.
+            return self.runtime.step()
         recorder = self._recorder
         if (
             self._recording
@@ -307,6 +311,21 @@ def _tags_of(project: Project) -> tuple[SimTag, ...]:
                         is_input=False,
                         is_output=False,
                         is_bool=isinstance(iec, BoolType),
+                    )
+                )
+        elif isinstance(tag.type, ArrayType):
+            # The store flattens an array to one snapshot entry per element, so
+            # the panel watches those paths rather than the array tag itself.
+            for index in range(tag.type.length):
+                tags.append(
+                    SimTag(
+                        path=f"{path}[{index}]",
+                        name=f"{tag.name}[{index}]",
+                        type_name=tag.type.element.name,
+                        doc=None,
+                        is_input=False,
+                        is_output=False,
+                        is_bool=isinstance(tag.type.element, BoolType),
                     )
                 )
         else:

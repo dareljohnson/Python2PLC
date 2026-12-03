@@ -43,7 +43,7 @@ def _build_pous(decls: Declarations, spans: SpanFactory) -> CompileResult[tuple[
             header = routine_header(statement, spans)
             if isinstance(header, Err):
                 return header
-            name, language, doc = header.value
+            name, language, doc, subroutine = header.value
             if name in seen_routines:
                 return Err(
                     DiagnosticSet(
@@ -82,6 +82,7 @@ def _build_pous(decls: Declarations, spans: SpanFactory) -> CompileResult[tuple[
                     body=body.value,
                     doc=doc,
                     span=spans.span(statement),
+                    subroutine=subroutine,
                 )
             )
         pous.append(

@@ -5,14 +5,28 @@ from p2plc.diagnostics import CompileResult, Err, Ok
 from p2plc.frontend.builder import build_routine_body
 from p2plc.frontend.loader import SpanFactory
 from p2plc.frontend.symbols import SymbolTable, collect_declarations
-from p2plc.ir.nodes import Assign, Binary, BinaryOp, FbInvoke, For, If, Lit, Member, Ref, Stmt
+from p2plc.ir.nodes import (
+    Assign,
+    Binary,
+    BinaryOp,
+    Call,
+    FbInvoke,
+    For,
+    If,
+    Index,
+    Instruction,
+    Lit,
+    Member,
+    Ref,
+    Stmt,
+)
 from p2plc.ir.types import IEC_DINT
 
 SPANS = SpanFactory("ex.py")
 
 PROGRAM = """
 from p2plc import (
-    BOOL, INT, DINT, SINT, UINT, TIME, TON, R_TRIG, TIMER,
+    ARRAY, BOOL, INT, DINT, SINT, STRING, UINT, TIME, TON, R_TRIG, TIMER,
     INPUT, OUTPUT, INTERNAL, plc_program, routine, ST
 )
 
@@ -28,8 +42,14 @@ class P:
     unsigned: UINT = INTERNAL(initial=0)
     sealed: BOOL = INTERNAL(initial=False)
     wide: DINT = INTERNAL(initial=0)
+    text: STRING = INTERNAL(initial="ABC")
+    other_text: STRING = INTERNAL(initial="")
     edge: R_TRIG = INSTANCE()
     jam: TON = TIMER(preset=TIME(s=5))
+    values: ARRAY[INT, 4] = INTERNAL(initial=(1, 2, 3, 4))
+    other_values: ARRAY[INT, 4] = INTERNAL(initial=(0, 0, 0, 0))
+    wide_values: ARRAY[DINT, 4] = INTERNAL(initial=(0, 0, 0, 0))
+    bits: ARRAY[BOOL, 16] = INTERNAL()
 
     @routine(language=ST)
     def {name}(self):
@@ -69,6 +89,303 @@ def failure(name: str, body: str) -> str:
     result = build(name, body)
     assert isinstance(result, Err), result
     return result.diagnostics.errors[0].code
+
+
+def test_file_instructions_are_statement_nodes() -> None:
+    (copy,) = built("run", "COP(self.values, self.other_values, 4)")
+    assert isinstance(copy, Instruction)
+    assert copy.name == "COP"
+    assert isinstance(copy.args[0], Ref) and isinstance(copy.args[1], Ref)
+    assert isinstance(copy.args[2], Lit) and copy.args[2].value == 4
+
+    (fill,) = built("run", "FLL(7, self.values, 2)")
+    assert isinstance(fill, Instruction) and fill.name == "FLL"
+    assert isinstance(fill.args[0], Lit)
+
+    (swap,) = built("run", "SWP(self.values, 4)")
+    assert isinstance(swap, Instruction) and swap.name == "SWP"
+
+
+def test_string_instructions_are_statement_nodes_with_writable_destinations() -> None:
+    (aci,) = built("run", "ACI(self.text, self.tally)")
+    assert isinstance(aci, Instruction) and aci.name == "ACI"
+    assert isinstance(aci.args[0], Ref) and isinstance(aci.args[1], Ref)
+
+    (aic,) = built("run", "AIC(self.tally, self.text)")
+    assert isinstance(aic, Instruction) and aic.name == "AIC"
+    assert isinstance(aic.args[1], Ref)
+
+    (acn,) = built("run", "ACN(self.text, self.other_text, self.text)")
+    assert isinstance(acn, Instruction) and acn.name == "ACN"
+    assert len(acn.args) == 3
+
+    (aex,) = built("run", "AEX(self.text, 1, 3, self.other_text)")
+    assert isinstance(aex, Instruction) and aex.name == "AEX"
+    assert isinstance(aex.args[1], Lit) and aex.args[1].value == 1
+    assert isinstance(aex.args[2], Lit) and aex.args[2].value == 3
+
+    (asc,) = built("run", "ASC(self.text, 2, self.other_text, self.tally)")
+    assert isinstance(asc, Instruction) and asc.name == "ASC"
+    assert isinstance(asc.args[1], Lit) and asc.args[1].value == 2
+
+
+def test_the_string_instruction_operands_are_checked() -> None:
+    assert failure("run", "ACI(self.tally, self.tally)") == "E-TYP-101"
+    assert failure("run", "ACI(self.text, self.text)") == "E-TYP-103"
+    assert failure("run", "AIC(self.text, self.text)") == "E-TYP-101"
+    assert failure("run", "AIC(self.tally, self.tally)") == "E-TYP-103"
+    assert failure("run", "ACN(self.text, self.tally, self.text)") == "E-TYP-101"
+    assert failure("run", "AEX(self.text, 0, 3, self.text)") == "E-TYP-102"
+    assert failure("run", "AEX(self.text, 1, 83, self.text)") == "E-TYP-102"
+    assert failure("run", "ASC(self.tally, 1, self.text, self.tally)") == "E-TYP-101"
+
+
+def test_asr_is_a_boolean_expression() -> None:
+    (statement,) = built("run", "self.sealed = ASR(self.text, self.other_text)")
+    assert isinstance(statement, Assign)
+    assert isinstance(statement.value, Call) and statement.value.func == "ASR"
+
+
+def test_stack_instructions_are_statement_nodes_with_a_default_length() -> None:
+    (load,) = built("run", "FFL(self.tally, self.values)")
+    assert isinstance(load, Instruction) and load.name == "FFL"
+    assert isinstance(load.args[2], Lit) and load.args[2].value == 4
+
+    (unload,) = built("run", "FFU(self.values, self.tally)")
+    assert isinstance(unload, Instruction) and unload.name == "FFU"
+
+    (limited,) = built("run", "LFL(self.tally, self.values, 2)")
+    assert isinstance(limited, Instruction)
+    assert isinstance(limited.args[2], Lit) and limited.args[2].value == 2
+
+
+def test_sequencer_instructions_are_statement_nodes_with_a_default_length() -> None:
+    (output,) = built("run", "SQO(self.values, -1, self.tally)")
+    assert isinstance(output, Instruction) and output.name == "SQO"
+    assert isinstance(output.args[3], Lit) and output.args[3].value == 3
+
+    masked = built("run", "SQO(self.values, 65535, self.tally)")[0]
+    assert isinstance(masked, Instruction)
+    assert isinstance(masked.args[1], Lit) and masked.args[1].value == 65535
+
+    (compare,) = built("run", "SQC(self.values, 255, self.tally, self.sealed)")
+    assert isinstance(compare, Instruction) and compare.name == "SQC"
+
+    (load,) = built("run", "SQL(self.values, self.tally)")
+    assert isinstance(load, Instruction) and load.name == "SQL"
+
+
+def test_bit_shift_instructions_are_statement_nodes_with_a_default_length() -> None:
+    (left,) = built("run", "BSL(self.bits, self.start)")
+    assert isinstance(left, Instruction) and left.name == "BSL"
+    assert isinstance(left.args[2], Lit) and left.args[2].value == 16
+
+    (right,) = built("run", "BSR(self.bits, self.start, 8)")
+    assert isinstance(right, Instruction) and right.name == "BSR"
+    assert isinstance(right.args[2], Lit) and right.args[2].value == 8
+
+
+def test_immediate_io_instructions_take_a_mask() -> None:
+    (read,) = built("run", "IIM(255)")
+    assert isinstance(read, Instruction) and read.name == "IIM"
+    assert isinstance(read.args[0], Lit) and read.args[0].value == 255
+
+    (write,) = built("run", "IOM(-1)")
+    assert isinstance(write, Instruction) and write.name == "IOM"
+    assert isinstance(write.args[0], Lit) and write.args[0].value == -1
+
+
+def test_immediate_io_masks_are_checked() -> None:
+    assert failure("run", "IIM(70000)") == "E-TYP-085"
+    assert failure("run", "IOM(self.sealed)") == "E-TYP-085"
+    assert failure("run", "IIM()") == "E-TYP-068"
+
+
+def test_jsr_takes_a_routine_name() -> None:
+    (call,) = built("run", 'JSR("sub")')
+    assert isinstance(call, Instruction)
+    assert call.name == "JSR"
+    assert call.target == "sub"
+    assert call.args == ()
+
+
+def test_jsr_refuses_a_non_string_name() -> None:
+    assert failure("run", "JSR(self.start)") == "E-TYP-085"
+    assert failure("run", "JSR()") == "E-TYP-068"
+
+
+def test_interrupt_control_is_a_literal_mask() -> None:
+    (enable,) = built("run", "UIE(36)")
+    assert isinstance(enable, Instruction) and enable.name == "UIE"
+    assert isinstance(enable.args[0], Lit) and enable.args[0].value == 36
+
+    assert failure("run", "UID()") == "E-TYP-068"
+    assert failure("run", "UID(self.tally)") == "E-TYP-104"
+    assert failure("run", "UID(128)") == "E-TYP-104"
+
+
+def test_service_communications_takes_a_channel_mask() -> None:
+    (service,) = built("run", "SVC(1)")
+    assert isinstance(service, Instruction) and service.name == "SVC"
+    assert isinstance(service.args[0], Lit) and service.args[0].value == 1
+
+    assert failure("run", "SVC()") == "E-TYP-068"
+    assert failure("run", "SVC(4)") == "E-TYP-105"
+    assert failure("run", "SVC(self.tally)") == "E-TYP-105"
+
+
+def test_selectable_timed_start_takes_milliseconds() -> None:
+    (immediate,) = built("run", "STS(500)")
+    assert isinstance(immediate, Instruction) and immediate.name == "STS"
+    assert isinstance(immediate.args[0], Lit) and immediate.args[0].value == 500
+
+    (word,) = built("run", "STS(self.tally)")
+    assert isinstance(word.args[0], Ref)
+
+    assert failure("run", "STS()") == "E-TYP-068"
+    assert failure("run", "STS(65536)") == "E-TYP-106"
+    assert failure("run", "STS(self.sealed)") == "E-TYP-106"
+
+
+def test_mcr_start_and_end_are_statement_nodes() -> None:
+    (start,) = built("run", "MCR(self.start)")
+    assert isinstance(start, Instruction) and start.name == "MCR"
+    assert len(start.args) == 1
+    assert isinstance(start.args[0], Ref)
+
+    (end,) = built("run", "MCR()")
+    assert isinstance(end, Instruction) and end.name == "MCR"
+    assert end.args == ()
+
+
+def test_mcr_enable_must_be_bool() -> None:
+    assert failure("run", "MCR(self.tally)") == "E-TYP-085"
+    assert failure("run", "MCR(True, False)") == "E-TYP-068"
+
+
+def test_control_instructions_are_statement_nodes() -> None:
+    (temporary_end,) = built("run", "TND()")
+    assert isinstance(temporary_end, Instruction)
+    assert temporary_end.name == "TND"
+    assert temporary_end.args == ()
+
+    (refresh,) = built("run", "REF()")
+    assert isinstance(refresh, Instruction)
+    assert refresh.name == "REF"
+    assert refresh.args == ()
+
+    (suspend,) = built("run", "SUS(7)")
+    assert isinstance(suspend, Instruction) and suspend.name == "SUS"
+    assert isinstance(suspend.args[0], Lit) and suspend.args[0].value == 7
+
+
+def test_jump_and_label_instructions_are_statement_nodes() -> None:
+    (jump,) = built("run", "JMP(10)")
+    assert isinstance(jump, Instruction) and jump.name == "JMP"
+    assert isinstance(jump.args[0], Lit) and jump.args[0].value == 10
+
+    (label,) = built("run", "LBL(10)")
+    assert isinstance(label, Instruction) and label.name == "LBL"
+
+
+def test_a_known_but_unimplemented_instruction_is_refused_with_its_reason() -> None:
+    result = build("run", "MSG(1)")
+    assert isinstance(result, Err)
+    assert any(
+        diagnostic.code == "E-CAP-003"
+        and "configuration" in (diagnostic.help or "")
+        for diagnostic in result.diagnostics.errors
+    )
+
+
+def test_jump_labels_are_checked() -> None:
+    assert failure("run", "JMP(1000)") == "E-TYP-085"
+    assert failure("run", "JMP(-1)") == "E-TYP-085"
+    assert failure("run", "JMP(self.tally)") == "E-TYP-085"
+    assert failure("run", "LBL()") == "E-TYP-068"
+
+
+def test_control_instruction_operands_are_checked() -> None:
+    assert failure("run", "TND(1)") == "E-TYP-068"
+    assert failure("run", "SUS()") == "E-TYP-068"
+    assert failure("run", "SUS(40000)") == "E-TYP-085"
+    assert failure("run", "SUS(-32769)") == "E-TYP-085"
+    assert failure("run", "SUS(self.tally)") == "E-TYP-085"
+
+
+def test_bit_shift_operands_are_checked() -> None:
+    assert failure("run", "BSL(self.values, self.start)") == "E-TYP-085"
+    assert failure("run", "BSL(self.bits, self.tally)") == "E-TYP-085"
+    assert (
+        failure("run", "BSL(self.bits, self.start & self.sealed)") == "E-TYP-085"
+    )
+    assert failure("run", "BSL(self.bits, self.start, 17)") == "E-TYP-099"
+    assert failure("run", "BSL(self.bits, self.start, self.tally)") == "E-TYP-098"
+
+
+def test_sequencer_instruction_operands_are_checked() -> None:
+    assert failure("run", "SQO(self.values, 70000, self.tally)") == "E-TYP-085"
+    assert failure("run", "SQO(self.values, -1, self.sealed)") == "E-TYP-085"
+    assert (
+        failure("run", "SQC(self.values, 255, self.tally, self.tally)")
+        == "E-TYP-085"
+    )
+    assert failure("run", "SQL(self.values, self.wide)") == "E-TYP-085"
+    assert failure("run", "SQL(self.values, self.tally, 4)") == "E-TYP-099"
+    assert failure("run", "SQL(self.values, self.tally, self.tally)") == "E-TYP-098"
+    assert failure("run", "SQL(self.start, self.tally)") == "E-TYP-072"
+
+
+def test_stack_instruction_operands_are_checked() -> None:
+    assert failure("run", "FFL(self.wide, self.values)") == "E-TYP-085"
+    assert failure("run", "FFU(self.values, self.wide)") == "E-TYP-085"
+    assert failure("run", "FFU(self.values, self.values[0])") == "E-TYP-085"
+    assert failure("run", "FFL(self.tally, self.values, 5)") == "E-TYP-099"
+    assert failure("run", "FFL(self.tally, self.values, self.tally)") == "E-TYP-098"
+
+
+def test_file_instruction_operands_are_checked() -> None:
+    assert (
+        failure("run", "COP(self.values, self.other_values, self.tally)")
+        == "E-TYP-098"
+    )
+    assert failure("run", "COP(self.values, self.other_values, 5)") == "E-TYP-099"
+    assert failure("run", "COP(self.values, self.values, 4)") == "E-TYP-100"
+    assert (
+        failure("run", "COP(self.values, self.wide_values, 4)") == "E-TYP-085"
+    )
+    assert failure("run", "FLL(self.wide, self.values, 4)") == "E-TYP-085"
+    assert (
+        failure("run", "COP(self.start, self.other_values, 4)") == "E-TYP-072"
+    )
+
+
+def test_an_array_element_is_a_writable_target() -> None:
+    (statement,) = built("run", "self.values[1] = 9")
+    assert isinstance(statement, Assign)
+    assert isinstance(statement.target, Index)
+    assert statement.target.base.path == "P.values"
+    assert isinstance(statement.target.index, Lit)
+    assert statement.target.index.value == 1
+
+
+def test_an_array_target_may_be_indexed_by_an_int_tag() -> None:
+    (statement,) = built("run", "self.values[self.index] = 9")
+    assert isinstance(statement, Assign)
+    assert isinstance(statement.target, Index)
+    assert isinstance(statement.target.index, Ref)
+
+
+def test_an_array_target_needs_an_int_index_in_range() -> None:
+    assert failure("run", "self.values[self.wide] = 9") == "E-TYP-072"
+    assert failure("run", "self.values[4] = 9") == "E-TYP-073"
+
+
+def test_an_array_element_cannot_be_a_for_counter() -> None:
+    assert (
+        failure("run", "for self.values[0] in range(0, 4):\n    self.tally = 1")
+        == "E-TYP-093"
+    )
 
 
 def test_a_docstring_produces_no_statement() -> None:

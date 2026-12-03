@@ -9,14 +9,39 @@ from p2plc.dsl.stdlib import (
     FB_MEMBERS,
     FB_PARAM_TYPES,
     FB_PARAMS,
+    STD_CONTROLS,
     STD_EXTENSIBLE,
     STD_FUNCTION_RESULTS,
     STD_FUNCTIONS,
+    STD_INSTRUCTIONS,
+    STD_INTERRUPTS,
+    STD_IO,
+    STD_JSR,
+    STD_JUMPS,
+    STD_MCR,
+    STD_SEQUENCERS,
+    STD_SERVICE,
+    STD_SHIFTS,
+    STD_STACKS,
+    STD_STI,
 )
 from p2plc.dsl.types import TYPE_BY_NAME
-from p2plc.dsl.vocabulary import BLOCK_NAMES, FUNCTION_NAMES, block, function
+from p2plc.dsl.vocabulary import (
+    BLOCK_NAMES,
+    FUNCTION_NAMES,
+    INSTRUCTION_NAMES,
+    REFUSED_INSTRUCTION_NAMES,
+    block,
+    function,
+)
 from p2plc.ir.program import IoKind, Language, TagKind
 from p2plc.ir.types import IEC_BOOL, IEC_INT, IEC_REAL, IEC_TIME
+
+
+def test_array_annotation_names_its_element_and_length() -> None:
+    annotation = dsl.ARRAY[dsl.INT, 4]
+    assert annotation.element is IEC_INT
+    assert annotation.length == 4
 
 
 def test_annotation_classes_carry_their_iec_type() -> None:
@@ -106,8 +131,16 @@ def test_inputs_and_outputs_partition_each_instance() -> None:
         assert inputs.isdisjoint(outputs), fb
 
 
-def test_only_conversions_pin_their_result_type() -> None:
+def test_non_derived_results_pin_their_result_type() -> None:
+    """A conversion's result is not a function of its argument, MEQ's is a BOOL
+    contact, and the scaling instructions produce an INT; the arithmetic
+    functions take their result from their operands and are absent."""
     assert STD_FUNCTION_RESULTS["TO_REAL"] is IEC_REAL
+    assert STD_FUNCTION_RESULTS["MEQ"] is IEC_BOOL
+    assert STD_FUNCTION_RESULTS["SCL"] is IEC_INT
+    assert STD_FUNCTION_RESULTS["SCP"] is IEC_INT
+    assert STD_FUNCTION_RESULTS["MVM"] is IEC_INT
+    assert STD_FUNCTION_RESULTS["SWP"] is IEC_INT
     assert "ABS" not in STD_FUNCTION_RESULTS
     assert "MIN" not in STD_FUNCTION_RESULTS
 
@@ -223,6 +256,17 @@ def test_every_standard_function_pins_its_arity() -> None:
         "MAX": (2,),
         "LIMIT": (3,),
         "SEL": (3,),
+        "MEQ": (3,),
+        "SCL": (3,),
+        "SCP": (5,),
+        "MVM": (3,),
+        "SWP": (1,),
+        "DCD": (1,),
+        "ENC": (1,),
+        "TOD": (1,),
+        "FRD": (1,),
+        "GCD": (1,),
+        "ASR": (2,),
     }
     assert frozenset({"MIN", "MAX"}) == STD_EXTENSIBLE
 
@@ -235,7 +279,98 @@ def test_every_conversion_pins_its_result_type() -> None:
         "TO_SINT": "SINT",
         "TO_REAL": "REAL",
         "TO_LREAL": "LREAL",
+        "MEQ": "BOOL",
+        "SCL": "INT",
+        "SCP": "INT",
+        "MVM": "INT",
+        "SWP": "INT",
+        "DCD": "INT",
+        "ENC": "INT",
+        "TOD": "INT",
+        "FRD": "INT",
+        "GCD": "INT",
+        "ASR": "BOOL",
     }
+
+
+def test_file_instructions_pin_their_parameters_and_operand_kinds() -> None:
+    assert STD_INSTRUCTIONS["COP"].params == ("source", "destination", "length")
+    assert STD_INSTRUCTIONS["COP"].arrays == frozenset({"source", "destination"})
+    assert STD_INSTRUCTIONS["COP"].literals == frozenset({"length"})
+    assert STD_INSTRUCTIONS["FLL"].arrays == frozenset({"destination"})
+    assert STD_INSTRUCTIONS["SWP"].params == ("source", "length")
+
+
+def test_string_instructions_pin_their_operand_kinds() -> None:
+    assert stdlib.STD_STRINGS["ACI"].params == (
+        ("source", "string"),
+        ("destination", "int_destination"),
+    )
+    assert stdlib.STD_STRINGS["AIC"].params == (
+        ("source", "int"),
+        ("destination", "string_destination"),
+    )
+    assert stdlib.STD_STRINGS["ACN"].params == (
+        ("source_a", "string"),
+        ("source_b", "string"),
+        ("destination", "string_destination"),
+    )
+    assert stdlib.STD_STRINGS["AEX"].params[1] == ("index", "literal")
+    assert stdlib.STD_STRINGS["ASC"].params[2] == ("search", "string")
+
+
+def test_stack_instructions_pin_their_family_and_operands() -> None:
+    assert STD_STACKS["FFL"].family == "FIFO"
+    assert STD_STACKS["FFL"].source is True
+    assert STD_STACKS["FFL"].destination is False
+    assert STD_STACKS["FFU"].source is False
+    assert STD_STACKS["FFU"].destination is True
+    assert STD_STACKS["LFL"].family == "LIFO"
+    assert STD_STACKS["LFU"].family == "LIFO"
+
+
+def test_jsr_instruction_name_is_declared() -> None:
+    assert frozenset({"JSR"}) == STD_JSR
+
+
+def test_mcr_instruction_name_is_declared() -> None:
+    assert frozenset({"MCR"}) == STD_MCR
+
+
+def test_interrupt_control_names_are_declared() -> None:
+    assert frozenset({"UID", "UIE", "UIF"}) == STD_INTERRUPTS
+
+
+def test_service_instruction_name_is_declared() -> None:
+    assert frozenset({"SVC"}) == STD_SERVICE
+
+
+def test_selectable_timed_start_name_is_declared() -> None:
+    assert frozenset({"STS"}) == STD_STI
+
+
+def test_immediate_io_instruction_names_are_declared() -> None:
+    assert frozenset({"IIM", "IOM"}) == STD_IO
+
+
+def test_jump_instruction_names_are_declared() -> None:
+    assert frozenset({"JMP", "LBL"}) == STD_JUMPS
+
+
+def test_control_instructions_pin_their_parameter() -> None:
+    assert STD_CONTROLS["SUS"].parameter == "suspend_id"
+    assert STD_CONTROLS["TND"].parameter is None
+
+
+def test_bit_shift_instructions_pin_their_direction() -> None:
+    assert STD_SHIFTS["BSL"] == "left"
+    assert STD_SHIFTS["BSR"] == "right"
+
+
+def test_sequencer_instructions_pin_their_step_limits() -> None:
+    assert STD_SEQUENCERS["SQO"].length_limit == 104
+    assert STD_SEQUENCERS["SQC"].length_limit == 255
+    assert STD_SEQUENCERS["SQL"].length_limit == 104
 
 
 def test_marker_decorators_record_their_keyword_arguments() -> None:
@@ -278,10 +413,29 @@ def test_every_function_name_is_bound() -> None:
     assert set(FUNCTION_NAMES) == set(stdlib.STD_FUNCTIONS)
 
 
+def test_every_instruction_name_is_bound() -> None:
+    assert set(INSTRUCTION_NAMES) == (
+        set(stdlib.STD_INSTRUCTIONS)
+        | set(stdlib.STD_STRINGS)
+        | set(stdlib.STD_STACKS)
+        | set(stdlib.STD_SEQUENCERS)
+        | set(stdlib.STD_SHIFTS)
+        | set(stdlib.STD_CONTROLS)
+        | set(stdlib.STD_INTERRUPTS)
+        | set(stdlib.STD_SERVICE)
+        | set(stdlib.STD_STI)
+        | set(stdlib.STD_JUMPS)
+        | set(stdlib.STD_IO)
+        | set(stdlib.STD_JSR)
+        | set(stdlib.STD_MCR)
+        | set(REFUSED_INSTRUCTION_NAMES)
+    )
+
+
 def test_every_bound_name_is_a_real_attribute() -> None:
     import p2plc.dsl.vocabulary as vocabulary
 
-    for name in (*BLOCK_NAMES, *FUNCTION_NAMES):
+    for name in (*BLOCK_NAMES, *FUNCTION_NAMES, *INSTRUCTION_NAMES):
         assert getattr(vocabulary, name, None) is not None, name
 
 
@@ -293,7 +447,7 @@ def test_the_stub_declares_every_name() -> None:
         for node in ast.parse(STUB.read_text(encoding="utf-8")).body
         if isinstance(node, (ast.ClassDef, ast.FunctionDef))
     }
-    missing = (set(BLOCK_NAMES) | set(FUNCTION_NAMES)) - declared
+    missing = (set(BLOCK_NAMES) | set(FUNCTION_NAMES) | set(INSTRUCTION_NAMES)) - declared
     assert not missing, f"the stub does not declare: {sorted(missing)}"
 
 
@@ -309,7 +463,11 @@ def test_the_stub_declares_nothing_the_tables_do_not_know() -> None:
     # `_Block` is the helper base class the block classes inherit, so it is a
     # declaration for the checker rather than a vocabulary name — measured, it is
     # the one entry this reports without the exclusion.
-    unknown = declared - (set(BLOCK_NAMES) | set(FUNCTION_NAMES)) - {"_Block"}
+    unknown = (
+        declared
+        - (set(BLOCK_NAMES) | set(FUNCTION_NAMES) | set(INSTRUCTION_NAMES))
+        - {"_Block"}
+    )
     assert not unknown, f"the stub declares names the vocabulary does not have: {sorted(unknown)}"
 
 
@@ -426,7 +584,7 @@ def test_the_public_package_exports_the_vocabulary() -> None:
     """The gap, as one assertion: this is the line that used to raise."""
     import p2plc
 
-    for name in (*BLOCK_NAMES, *FUNCTION_NAMES):
+    for name in (*BLOCK_NAMES, *FUNCTION_NAMES, *INSTRUCTION_NAMES):
         assert hasattr(p2plc, name), f"from p2plc import {name} does not resolve"
     for name in ("BOOL", "TIME", "TIMER", "COUNTER", "INPUT", "OUTPUT", "routine", "plc_program"):
         assert hasattr(p2plc, name), name

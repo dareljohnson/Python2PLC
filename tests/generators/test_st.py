@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from p2plc.diagnostics import Ok
+from p2plc.diagnostics import Err, Ok
 from p2plc.frontend.compiler import compile_source
 from p2plc.generators import available_languages, generator_for
 from p2plc.generators.dialect import IEC, IecDialect, format_time
@@ -12,7 +12,7 @@ from p2plc.generators.st import StGenerator
 from p2plc.ir.program import Language, Project
 
 IMPORTS = (
-    "from p2plc import BOOL, INT, REAL, STRING, TIME, TON, CTU, R_TRIG, "
+    "from p2plc import ARRAY, BOOL, INT, REAL, STRING, TIME, TON, CTU, R_TRIG, "
     "TIMER, COUNTER, INSTANCE, INPUT, OUTPUT, INTERNAL, RETAIN, "
     "plc_program, routine, ST, LD\n"
 )
@@ -101,6 +101,34 @@ def test_the_program_block_wraps_the_declarations_and_the_body() -> None:
         + BODY
         + "running := ready;\n"
         + TAIL
+    )
+
+
+def test_an_array_tag_declares_its_initial_values_and_indexing() -> None:
+    tags = (
+        "    values: ARRAY[INT, 4] = INTERNAL(initial=(1, 2, 3, 4))\n"
+        "    total: INT = INTERNAL(initial=0)\n"
+    )
+    text = emitted(
+        "self.total = self.values[0] + self.values[3]\nself.values[1] = 9",
+        tags,
+    )
+    assert "values : ARRAY[0..3] OF INT := [1, 2, 3, 4];" in text
+    assert "total := (values[0] + values[3]);" in text
+    assert "values[1] := 9;" in text
+
+
+def test_a_file_instruction_has_no_structured_text_spelling() -> None:
+    tags = (
+        "    values: ARRAY[INT, 4] = INTERNAL(initial=(1, 2, 3, 4))\n"
+        "    other: ARRAY[INT, 4] = INTERNAL(initial=(0, 0, 0, 0))\n"
+    )
+    project = compile_program(one_pou("COP(self.values, self.other, 4)", tags))
+    artifact = StGenerator().emit(project, project.pous[0])
+    assert isinstance(artifact, Err)
+    assert any(
+        "no IEC Structured Text spelling" in diagnostic.message
+        for diagnostic in artifact.diagnostics.errors
     )
 
 

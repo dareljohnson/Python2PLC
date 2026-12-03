@@ -13,16 +13,17 @@ import re
 from collections.abc import Mapping
 
 from ...diagnostics import DiagnosticSet
-from ...dsl.stdlib import FB_PARAMS, STD_FUNCTIONS
+from ...dsl.stdlib import FB_PARAMS, REFUSED_INSTRUCTIONS, STD_FUNCTIONS
 from ...generators.base import Artifact
 from ...generators.dialect import IEC, Dialect
 from ...ir.needs import LiteralKind
 from ...ir.program import Language, Project
-from ...ir.types import IEC_BOOL, IEC_INT
+from ...ir.types import IEC_BOOL, IEC_INT, IEC_STRING
 from ..base import Capabilities, ControllerFacts, IoModel
 from .compile import (
     SUPPORTED_BLOCKS,
     SUPPORTED_FUNCTIONS,
+    SUPPORTED_INSTRUCTIONS,
     compile_project,
     validate_project,
 )
@@ -49,35 +50,17 @@ _REFUSALS.update(
         if name not in SUPPORTED_BLOCKS and name not in _REFUSALS
     }
 )
+_REFUSALS.update(REFUSED_INSTRUCTIONS)
 
-# The 1100 has no PID instruction; the installed RSLogix Micro help lists PID
-# for the 1200, 1400 and 1500, and Starter Lite's 1100 project rejects a PID
-# rung. The 1400 uses the 23-word PD control block, so PID is 1400-only here.
-_REFUSALS_1100: dict[str, str] = {
-    **_REFUSALS,
-    "PID": (
-        "the MicroLogix 1100 has no PID instruction; the 1400 implements it "
-        "with a 23-word PD control block"
-    ),
-}
-
+# Both processors implement PID with the same 23-word PD control block. The
+# installed RSLogix Micro Starter Lite help page lists only the 1200/1400/1500;
+# the MicroLogix 1100 reference manual (1763-RM001D-EN-P, ch. 19 and appendix A)
+# lists PID for the 1100 with a PD9-PD255 file, so the manual wins. Keep the two
+# names separate: the models already differ in I/O capacity, and a later slice
+# may add another difference.
 CAPABILITIES = Capabilities(
     languages=frozenset({Language.ST, Language.LD}),
-    types=frozenset({IEC_BOOL, IEC_INT}),
-    time_base_ns=10_000_000,
-    io_model=IoModel.DATA_TABLE,
-    supports_retain=True,
-    vendor_packs=frozenset({"micrologix"}),
-    blocks=frozenset(SUPPORTED_BLOCKS - {"PID"}),
-    functions=SUPPORTED_FUNCTIONS,
-    refusals=_REFUSALS_1100,
-    unspellable_literals=frozenset({LiteralKind.TIME, LiteralKind.STRING, LiteralKind.REAL}),
-    time_limit_ns=32_767 * 10_000_000,
-)
-
-CAPABILITIES_1400 = Capabilities(
-    languages=frozenset({Language.ST, Language.LD}),
-    types=frozenset({IEC_BOOL, IEC_INT}),
+    types=frozenset({IEC_BOOL, IEC_INT, IEC_STRING}),
     time_base_ns=10_000_000,
     io_model=IoModel.DATA_TABLE,
     supports_retain=True,
@@ -85,9 +68,12 @@ CAPABILITIES_1400 = Capabilities(
     blocks=SUPPORTED_BLOCKS,
     functions=SUPPORTED_FUNCTIONS,
     refusals=_REFUSALS,
-    unspellable_literals=frozenset({LiteralKind.TIME, LiteralKind.STRING, LiteralKind.REAL}),
+    unspellable_literals=frozenset({LiteralKind.TIME, LiteralKind.REAL}),
     time_limit_ns=32_767 * 10_000_000,
+    instructions=SUPPORTED_INSTRUCTIONS,
 )
+
+CAPABILITIES_1400 = CAPABILITIES
 
 
 def identifier(raw: str) -> str:
@@ -107,6 +93,7 @@ class MicroLogixTarget:
     """
 
     dialect: Dialect = IEC
+    uses_texts = False
 
     def __init__(self, name: str) -> None:
         self.name = name

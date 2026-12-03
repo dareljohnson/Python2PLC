@@ -70,7 +70,9 @@ class CounterPreset:
     value: int
 
 
-type InitialValue = bool | int | float | str | TimerPreset | CounterPreset
+type InitialValue = (
+    bool | int | float | str | TimerPreset | CounterPreset | tuple[bool | int | float | str, ...]
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +94,7 @@ class Routine:
     body: tuple[Stmt, ...]
     doc: str | None
     span: SourceSpan
+    subroutine: bool = False
 
 
 @dataclass(frozen=True, slots=True)

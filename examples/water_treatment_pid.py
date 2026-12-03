@@ -5,8 +5,9 @@ scaled word). The PID drives a VFD's speed reference; high and low level
 switches cut the pump out and raise an alarm. The SLC PID control block is a
 23-word PD file, so the target allocates PD9:0 and records SP and the tuning
 in the artifact's PID setup section for the instruction's Setup Screen; the
-help permits no other ladder writes to the block. This is the ml1400-only
-example: the 1100 has no PID instruction.
+instruction owns the rest of the block. Both the 1100 and 1400 implement PID
+with this PD file; the installed Starter Lite help page that omits the 1100 is
+stale (1763-RM001D-EN-P documents it).
 """
 
 from p2plc import (

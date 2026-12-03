@@ -70,6 +70,31 @@ def test_the_counter_value_is_in_the_watch_table() -> None:
     assert simulation.snapshot()["Conveyor.part_count"] == 1
 
 
+ARRAY_PROGRAM = '''
+from p2plc import ARRAY, INT, INTERNAL, plc_program, routine, ST
+
+
+@plc_program(name="Arrays")
+class Arrays:
+    values: ARRAY[INT, 4] = INTERNAL(initial=(1, 2, 3, 4))
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.total = self.values[0] + self.values[3]
+        self.values[1] = 9
+'''
+
+
+def test_array_elements_are_watched_individually() -> None:
+    result = start(ARRAY_PROGRAM)
+    assert isinstance(result, Ok), result.diagnostics.items
+    watched = {tag.path: tag for tag in result.value.watches}
+    assert watched["Arrays.values[0]"].name == "values[0]"
+    assert watched["Arrays.values[3]"].type_name == "INT"
+    assert "Arrays.values" not in watched
+
+
 def test_instance_members_are_watchable() -> None:
     result = start(SAMPLE_PROGRAM)
     assert isinstance(result, Ok), result.diagnostics.items

@@ -7,6 +7,8 @@ from p2plc.ir.nodes import (
     FbInvoke,
     For,
     If,
+    Index,
+    Instruction,
     Lit,
     Member,
     Ref,
@@ -15,7 +17,7 @@ from p2plc.ir.nodes import (
     TimeLit,
     referenced_paths,
 )
-from p2plc.ir.types import IEC_BOOL, IEC_INT, IEC_TIME, FbInstanceType
+from p2plc.ir.types import IEC_BOOL, IEC_INT, IEC_TIME, ArrayType, FbInstanceType
 
 
 def span() -> SourceSpan:
@@ -113,6 +115,22 @@ def test_referenced_paths_reports_a_loop_bounds_and_counter() -> None:
         span(),
     )
     assert referenced_paths((stmt,)) == frozenset({"P.i", "P.first", "P.last"})
+
+
+def test_referenced_paths_reaches_instruction_array_operands() -> None:
+    source = Ref("P.values", ArrayType(IEC_INT, 4), span())
+    destination = Ref("P.copied", ArrayType(IEC_INT, 4), span())
+    statement = Instruction(
+        "COP", (source, destination, Lit(4, IEC_INT, span())), span()
+    )
+    assert referenced_paths((statement,)) == frozenset({"P.values", "P.copied"})
+
+
+def test_referenced_paths_reaches_an_array_element_and_its_index() -> None:
+    base = Ref("P.values", ArrayType(IEC_INT, 4), span())
+    element = Index(base, Lit(1, IEC_INT, span()), IEC_INT, span())
+    statement = Assign(element, Lit(9, IEC_INT, span()), span())
+    assert referenced_paths((statement,)) == frozenset({"P.values"})
 
 
 def test_referenced_paths_reaches_through_a_member_access() -> None:

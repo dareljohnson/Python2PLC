@@ -15,6 +15,7 @@ class Stub:
 
     def __init__(self, name: str = "stub") -> None:
         self.name = name
+        self.uses_texts = True
         self.capabilities = Capabilities(
             languages=frozenset({Language.ST}),
             types=frozenset(),

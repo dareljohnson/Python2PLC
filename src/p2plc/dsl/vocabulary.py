@@ -6,9 +6,9 @@ never imports it. That is a deliberate property of the compiler — see
 program's source cannot resolve a name that only exists in a table.
 
 So this module binds them. Every block name becomes a class carrying its
-parameters and members as annotations, and every standard function becomes a
-callable — the shapes the tables already describe, so there is one definition and
-not two.
+parameters and members as annotations, and every standard function and
+statement instruction becomes a callable — the shapes the tables already
+describe, so there is one definition and not two.
 
 **None of it runs.** Every object here raises if it is called. A block instance
 in a real program is a piece of controller state with a scan between writes,
@@ -22,7 +22,26 @@ from __future__ import annotations
 
 from typing import Any
 
-from .stdlib import FB_MEMBERS, FB_PARAM_TYPES, FB_PARAMS, STD_FUNCTIONS
+from .stdlib import (
+    FB_MEMBERS,
+    FB_PARAM_TYPES,
+    FB_PARAMS,
+    REFUSED_INSTRUCTIONS,
+    STD_CONTROLS,
+    STD_FUNCTIONS,
+    STD_INSTRUCTIONS,
+    STD_INTERRUPTS,
+    STD_IO,
+    STD_JSR,
+    STD_JUMPS,
+    STD_MCR,
+    STD_SEQUENCERS,
+    STD_SERVICE,
+    STD_SHIFTS,
+    STD_STACKS,
+    STD_STI,
+    STD_STRINGS,
+)
 
 _REFUSAL = (
     "{name} is vocabulary, not a runtime object: a PLC-Python program is translated, "
@@ -62,10 +81,30 @@ def _block_class(name: str) -> type:
 
 BLOCK_NAMES: tuple[str, ...] = tuple(FB_PARAMS)
 FUNCTION_NAMES: tuple[str, ...] = tuple(STD_FUNCTIONS)
+REFUSED_INSTRUCTION_NAMES: tuple[str, ...] = tuple(REFUSED_INSTRUCTIONS)
+INSTRUCTION_NAMES: tuple[str, ...] = (
+    tuple(STD_INSTRUCTIONS)
+    + tuple(STD_STRINGS)
+    + tuple(STD_STACKS)
+    + tuple(STD_SEQUENCERS)
+    + tuple(STD_SHIFTS)
+    + tuple(STD_CONTROLS)
+    + tuple(STD_INTERRUPTS)
+    + tuple(STD_SERVICE)
+    + tuple(STD_STI)
+    + tuple(STD_JUMPS)
+    + tuple(STD_IO)
+    + tuple(STD_JSR)
+    + tuple(STD_MCR)
+    + REFUSED_INSTRUCTION_NAMES
+)
 
 _BLOCKS: dict[str, type] = {name: _block_class(name) for name in BLOCK_NAMES}
 _FUNCTIONS: dict[str, Any] = {
     name: _refuse(name) for name in FUNCTION_NAMES
+}
+_INSTRUCTIONS: dict[str, Any] = {
+    name: _refuse(name) for name in INSTRUCTION_NAMES
 }
 
 
@@ -86,5 +125,16 @@ def function(name: str) -> Any:
 # truth: a name added to FB_PARAMS appears here without an edit.
 globals().update(_BLOCKS)
 globals().update(_FUNCTIONS)
+globals().update(_INSTRUCTIONS)
 
-__all__ = [*BLOCK_NAMES, *FUNCTION_NAMES, "BLOCK_NAMES", "FUNCTION_NAMES", "block", "function"]
+__all__ = [
+    *BLOCK_NAMES,
+    *FUNCTION_NAMES,
+    *INSTRUCTION_NAMES,
+    "BLOCK_NAMES",
+    "FUNCTION_NAMES",
+    "INSTRUCTION_NAMES",
+    "REFUSED_INSTRUCTION_NAMES",
+    "block",
+    "function",
+]

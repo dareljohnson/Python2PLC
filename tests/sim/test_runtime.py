@@ -463,3 +463,646 @@ def test_drive_writes_an_unwired_tag_to_the_program_image() -> None:
     rt = conveyor()
     rt.store.drive("Conveyor.sealed", True)
     assert rt.store.value("Conveyor.sealed") is True
+
+
+ARRAY_PROGRAM = """
+from p2plc import ARRAY, INT, INTERNAL, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    values: ARRAY[INT, 4] = INTERNAL(initial=(1, 2, 3, 4))
+    total: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.total = self.values[0] + self.values[3]
+        self.values[1] = 9
+"""
+
+
+def test_an_array_is_seeded_and_an_element_assignment_updates_it() -> None:
+    rt = runtime_for(ARRAY_PROGRAM)
+    assert rt.store.value("P.values") == [1, 2, 3, 4]
+    scan(rt)
+    assert rt.store.value("P.total") == 5
+    assert rt.store.snapshot()["P.values[1]"] == 9
+
+
+FILE_PROGRAM = """
+from p2plc import ARRAY, COP, CPW, FLL, INT, INTERNAL, SWP, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    source: ARRAY[INT, 4] = INTERNAL(initial=(1, 2, 3, 4))
+    copied: ARRAY[INT, 4] = INTERNAL(initial=(0, 0, 0, 0))
+    filled: ARRAY[INT, 4] = INTERNAL(initial=(0, 0, 0, 0))
+    swapped: ARRAY[INT, 4] = INTERNAL(initial=(0, 0, 0, 0))
+    scalar: INT = INTERNAL(initial=7)
+
+    @routine(language=ST)
+    def run(self):
+        COP(self.source, self.copied, 4)
+        CPW(self.source, self.swapped, 4)
+        FLL(self.scalar, self.filled, 4)
+        SWP(self.copied, 4)
+"""
+
+
+INDIRECT_PROGRAM = """
+from p2plc import ARRAY, INT, INTERNAL, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    values: ARRAY[INT, 4] = INTERNAL(initial=(1, 2, 3, 4))
+    total: INT = INTERNAL(initial=0)
+    index: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.total = 0
+        for self.index in range(0, 4):
+            self.total = self.total + self.values[self.index]
+"""
+
+
+STACK_PROGRAM = """
+from p2plc import (
+    ARRAY, BOOL, FFL, FFU, INT, INPUT, INTERNAL, LFL, LFU,
+    plc_program, routine, ST,
+)
+
+@plc_program(name="P")
+class P:
+    push: BOOL = INPUT(di=0)
+    pop: BOOL = INPUT(di=1)
+    value: INT = INTERNAL(initial=42)
+    fifo: ARRAY[INT, 4] = INTERNAL(initial=(0, 0, 0, 0))
+    lifo: ARRAY[INT, 4] = INTERNAL(initial=(0, 0, 0, 0))
+    fifo_out: INT = INTERNAL(initial=0)
+    lifo_out: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        if self.push:
+            FFL(self.value, self.fifo)
+            LFL(self.value, self.lifo)
+        if self.pop:
+            FFU(self.fifo, self.fifo_out)
+            LFU(self.lifo, self.lifo_out)
+"""
+
+
+SEQUENCER_PROGRAM = """
+from p2plc import (
+    ARRAY, BOOL, INPUT, INT, INTERNAL, SQC, SQL, SQO,
+    plc_program, routine, ST,
+)
+
+@plc_program(name="P")
+class P:
+    step: BOOL = INPUT(di=0)
+    steps: ARRAY[INT, 5] = INTERNAL(initial=(0, 1, 2, 3, 4))
+    source: INT = INTERNAL(initial=2)
+    output: INT = INTERNAL(initial=0)
+    found: BOOL = INTERNAL(initial=False)
+    loaded: ARRAY[INT, 5] = INTERNAL(initial=(0, 0, 0, 0, 0))
+
+    @routine(language=ST)
+    def run(self):
+        if self.step:
+            SQO(self.steps, -1, self.output)
+            SQC(self.steps, 255, self.source, self.found)
+            SQL(self.loaded, self.source)
+"""
+
+
+SHIFT_PROGRAM = """
+from p2plc import ARRAY, BSL, BSR, BOOL, INPUT, INTERNAL, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    trigger: BOOL = INPUT(di=0)
+    data: BOOL = INPUT(di=1)
+    bits: ARRAY[BOOL, 4] = INTERNAL()
+    mirror: ARRAY[BOOL, 4] = INTERNAL()
+
+    @routine(language=ST)
+    def run(self):
+        if self.trigger:
+            BSL(self.bits, self.data)
+            BSR(self.mirror, self.data)
+"""
+
+
+TND_PROGRAM = """
+from p2plc import BOOL, INPUT, INT, INTERNAL, TND, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    stop_early: BOOL = INPUT(di=0)
+    first: INT = INTERNAL(initial=0)
+    second: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.first = 1
+        if self.stop_early:
+            TND()
+        self.second = 2
+"""
+
+
+JUMP_PROGRAM = """
+from p2plc import BOOL, INPUT, INT, INTERNAL, JMP, LBL, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    skip: BOOL = INPUT(di=0)
+    first: INT = INTERNAL(initial=0)
+    second: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.first = 1
+        if self.skip:
+            JMP(10)
+        self.second = 2
+        LBL(10)
+"""
+
+
+def test_a_forward_jump_skips_to_its_label() -> None:
+    rt = runtime_for(JUMP_PROGRAM)
+    rt.store.drive("P.skip", True)
+    scan(rt)
+    snapshot = rt.store.snapshot()
+    assert snapshot["P.first"] == 1
+    assert snapshot["P.second"] == 0
+
+    rt.store.drive("P.skip", False)
+    scan(rt)
+    assert rt.store.snapshot()["P.second"] == 2
+
+
+def test_a_temporary_end_stops_the_rest_of_the_scan() -> None:
+    rt = runtime_for(TND_PROGRAM)
+    rt.store.drive("P.stop_early", True)
+    scan(rt)
+    snapshot = rt.store.snapshot()
+    assert snapshot["P.first"] == 1
+    assert snapshot["P.second"] == 0
+
+    rt.store.drive("P.stop_early", False)
+    scan(rt)
+    assert rt.store.snapshot()["P.second"] == 2
+
+
+SUS_PROGRAM = """
+from p2plc import BOOL, INPUT, OUTPUT, SUS, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    suspend: BOOL = INPUT(di=0)
+    out: BOOL = OUTPUT(do=0)
+
+    @routine(language=ST)
+    def run(self):
+        self.out = True
+        if self.suspend:
+            SUS(7)
+"""
+
+
+MASK_PROGRAM = """
+from p2plc import BOOL, INPUT, OUTPUT, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    a: BOOL = INPUT(di=0)
+    b: BOOL = INPUT(di=1)
+    out: BOOL = OUTPUT(do=0)
+    out2: BOOL = OUTPUT(do=1)
+
+    @routine(language=ST)
+    def run(self):
+        self.out = self.a
+        self.out2 = self.b
+"""
+
+
+MCR_PROGRAM = """
+from p2plc import BOOL, INPUT, INT, INTERNAL, MCR, OUTPUT, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    run_zone: BOOL = INPUT(di=0)
+    out: BOOL = OUTPUT(do=0)
+    after: BOOL = OUTPUT(do=1)
+    count: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        MCR(self.run_zone)
+        self.out = True
+        self.count = self.count + 1
+        MCR()
+        self.after = True
+"""
+
+
+SUBS_PROGRAM = """
+from p2plc import BOOL, INPUT, INT, INTERNAL, JSR, OUTPUT, plc_program, routine, ST
+
+@plc_program(name="P")
+class P:
+    go: BOOL = INPUT(di=0)
+    out: BOOL = OUTPUT(do=0)
+    count: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def main(self):
+        if self.go:
+            JSR("inc")
+
+    @routine(language=ST, subroutine=True)
+    def inc(self):
+        self.count = self.count + 1
+        self.out = True
+"""
+
+
+def test_jsr_calls_a_subroutine_and_skips_it_in_the_main_scan() -> None:
+    rt = runtime_for(SUBS_PROGRAM)
+    scan(rt)
+    assert rt.store.snapshot()["P.count"] == 0
+
+    rt.store.drive("P.go", True)
+    scan(rt)
+    assert rt.store.snapshot()["P.count"] == 1
+    assert rt.store.hardware_output("P.out") is True
+
+    rt.store.drive("P.go", False)
+    scan(rt)
+    assert rt.store.snapshot()["P.count"] == 1
+    assert rt.store.hardware_output("P.out") is True
+
+
+STRINGS_PROGRAM = """
+from p2plc import (
+    ACI, ACN, AEX, AIC, ASC, ASR, BOOL, INPUT, INT, INTERNAL, STRING,
+    plc_program, routine, ST,
+)
+
+
+@plc_program(name="P")
+class P:
+    go: BOOL = INPUT(di=0)
+    text: STRING = INTERNAL(initial="ABC 123")
+    dest: STRING = INTERNAL(initial="")
+    left: STRING = INTERNAL(initial="HELLO")
+    right: STRING = INTERNAL(initial="WORLD")
+    number: INT = INTERNAL(initial=0)
+    found: INT = INTERNAL(initial=0)
+    equal: BOOL = INTERNAL(initial=False)
+
+    @routine(language=ST)
+    def run(self):
+        ACI(self.text, self.number)
+        AIC(self.number, self.dest)
+        ACN(self.left, self.right, self.dest)
+        AEX(self.left, 1, 3, self.dest)
+        ASC(self.right, 1, self.left, self.found)
+        self.equal = ASR(self.left, self.right)
+        if self.go:
+            self.dest = self.left
+        if self.left == "HELLO":
+            self.equal = True
+"""
+
+
+def test_the_string_instructions_run_in_the_simulator() -> None:
+    rt = runtime_for(STRINGS_PROGRAM)
+    scan(rt)
+    assert rt.store.snapshot()["P.number"] == 123
+    # ACN then AEX both write dest; AEX is last, so it holds the first three
+    # characters of the source.
+    assert rt.store.snapshot()["P.dest"] == "HEL"
+    assert rt.store.snapshot()["P.found"] == 0
+    assert rt.store.snapshot()["P.equal"] is True
+
+
+def test_a_string_assignment_copies_the_source() -> None:
+    rt = runtime_for(STRINGS_PROGRAM)
+    rt.store.drive("P.go", True)
+    scan(rt)
+    assert rt.store.snapshot()["P.dest"] == "HELLO"
+
+
+def test_aci_finds_the_first_number_and_keeps_a_sign() -> None:
+    program = """
+from p2plc import ACI, INT, INTERNAL, STRING, plc_program, routine, ST
+
+
+@plc_program(name="P")
+class P:
+    text: STRING = INTERNAL(initial="x-12,345y")
+    value: INT = INTERNAL(initial=7)
+
+    @routine(language=ST)
+    def run(self):
+        ACI(self.text, self.value)
+"""
+    rt = runtime_for(program)
+    scan(rt)
+    assert rt.store.snapshot()["P.value"] == -12345
+
+
+def test_aci_leaves_the_destination_alone_when_there_is_no_digit() -> None:
+    program = """
+from p2plc import ACI, INT, INTERNAL, STRING, plc_program, routine, ST
+
+
+@plc_program(name="P")
+class P:
+    text: STRING = INTERNAL(initial="abc")
+    value: INT = INTERNAL(initial=7)
+
+    @routine(language=ST)
+    def run(self):
+        ACI(self.text, self.value)
+"""
+    rt = runtime_for(program)
+    scan(rt)
+    assert rt.store.snapshot()["P.value"] == 7
+
+
+def test_asc_reports_a_one_based_position_and_aex_takes_the_tail() -> None:
+    program = """
+from p2plc import AEX, ASC, INT, INTERNAL, STRING, plc_program, routine, ST
+
+
+@plc_program(name="P")
+class P:
+    text: STRING = INTERNAL(initial="ABCDEF")
+    needle: STRING = INTERNAL(initial="CDE")
+    dest: STRING = INTERNAL(initial="")
+    found: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        ASC(self.needle, 1, self.text, self.found)
+        AEX(self.text, 3, 10, self.dest)
+"""
+    rt = runtime_for(program)
+    scan(rt)
+    assert rt.store.snapshot()["P.found"] == 3
+    assert rt.store.snapshot()["P.dest"] == "CDEF"
+
+
+INTERRUPTS_PROGRAM = """
+from p2plc import BOOL, INPUT, UID, UIE, UIF, plc_program, routine, ST
+
+
+@plc_program(name="P")
+class P:
+    run: BOOL = INPUT(di=0)
+
+    @routine(language=ST)
+    def main(self):
+        if self.run:
+            UIE(36)
+            UID(4)
+            UIF(1)
+"""
+
+
+def test_interrupt_control_tracks_the_enabled_mask() -> None:
+    rt = runtime_for(INTERRUPTS_PROGRAM)
+    scan(rt)
+    assert rt.interrupts_enabled == 0
+
+    rt.store.drive("P.run", True)
+    scan(rt)
+    # 36 selects bits 5 and 2; UID(4) clears bit 2, and UIF has no pending
+    # interrupt to flush because no source is modeled.
+    assert rt.interrupts_enabled == 32
+
+    rt.store.drive("P.run", False)
+    scan(rt)
+    assert rt.interrupts_enabled == 32
+
+
+def test_svc_counts_a_service_opportunity() -> None:
+    program = """
+from p2plc import BOOL, INPUT, SVC, plc_program, routine, ST
+
+
+@plc_program(name="P")
+class P:
+    service: BOOL = INPUT(di=0)
+
+    @routine(language=ST)
+    def main(self):
+        if self.service:
+            SVC(1)
+"""
+    rt = runtime_for(program)
+    scan(rt, 2)
+    assert rt.comms_service_calls == 0
+
+    rt.store.drive("P.service", True)
+    scan(rt, 2)
+    assert rt.comms_service_calls == 2
+
+
+def test_sts_writes_the_sti_setpoint() -> None:
+    program = """
+from p2plc import BOOL, INPUT, INT, INTERNAL, STS, plc_program, routine, ST
+
+
+@plc_program(name="P")
+class P:
+    go: BOOL = INPUT(di=0)
+    milliseconds: INT = INTERNAL(initial=0)
+
+    @routine(language=ST)
+    def run(self):
+        if self.go:
+            STS(self.milliseconds)
+"""
+    rt = runtime_for(program)
+    scan(rt)
+    assert rt.sti_setpoint == 0
+
+    rt.store.drive("P.go", True)
+    rt.store.drive("P.milliseconds", 500)
+    scan(rt)
+    assert rt.sti_setpoint == 500
+
+    rt.store.drive("P.milliseconds", 0)
+    scan(rt)
+    assert rt.sti_setpoint == 0
+
+
+def test_a_disabled_mcr_zone_skips_its_body_and_disables_its_outputs() -> None:
+    rt = runtime_for(MCR_PROGRAM)
+    rt.store.drive("P.run_zone", True)
+    scan(rt)
+    assert rt.store.hardware_output("P.out") is True
+    assert rt.store.snapshot()["P.count"] == 1
+    assert rt.store.hardware_output("P.after") is True
+
+    rt.store.drive("P.run_zone", False)
+    scan(rt)
+    assert rt.store.hardware_output("P.out") is False
+    assert rt.store.snapshot()["P.count"] == 1
+    assert rt.store.hardware_output("P.after") is True
+
+
+def test_masked_io_refresh_touches_only_the_selected_channels() -> None:
+    rt = runtime_for(MASK_PROGRAM)
+    rt.store.set_hardware_input("P.a", True)
+    rt.store.set_hardware_input("P.b", True)
+    rt.store.set("P.a", False)
+    rt.store.set("P.b", False)
+    rt.store.refresh_inputs(0b01)
+    assert rt.store.value("P.a") is True
+    assert rt.store.value("P.b") is False
+
+    rt.store.set("P.out", True)
+    rt.store.set("P.out2", True)
+    rt.store.refresh_outputs(0b10)
+    assert rt.store.hardware_output("P.out") is False
+    assert rt.store.hardware_output("P.out2") is True
+
+
+def test_ref_refreshes_the_hardware_images() -> None:
+    rt = runtime_for(SUS_PROGRAM)
+    rt.store.set_hardware_input("P.suspend", True)
+    rt.store.set("P.suspend", False)
+    rt.store.refresh()
+    assert rt.store.value("P.suspend") is True
+
+    rt.store.set("P.out", True)
+    rt.store.refresh()
+    assert rt.store.hardware_output("P.out") is True
+
+
+def test_suspend_deenergizes_outputs_and_holds_the_controller_idle() -> None:
+    rt = runtime_for(SUS_PROGRAM)
+    rt.store.drive("P.suspend", True)
+    scan(rt)
+    assert rt.suspended is True
+    assert rt.store.hardware_output("P.out") is False
+    scans = rt.scan_count
+
+    rt.store.drive("P.suspend", False)
+    scan(rt)
+    assert rt.scan_count == scans
+    assert rt.store.hardware_output("P.out") is False
+
+    rt.reset()
+    assert rt.suspended is False
+    scan(rt)
+    assert rt.store.hardware_output("P.out") is True
+
+
+def test_bit_shifts_move_the_input_bit_through_a_bool_array() -> None:
+    rt = runtime_for(SHIFT_PROGRAM)
+    rt.store.drive("P.data", True)
+    rt.store.drive("P.trigger", True)
+    scan(rt)
+    rt.store.drive("P.trigger", False)
+    scan(rt)
+    snapshot = rt.store.snapshot()
+    assert [snapshot[f"P.bits[{index}]"] for index in range(4)] == [
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert [snapshot[f"P.mirror[{index}]"] for index in range(4)] == [
+        False,
+        False,
+        False,
+        True,
+    ]
+
+    rt.store.drive("P.data", False)
+    rt.store.drive("P.trigger", True)
+    scan(rt)
+    snapshot = rt.store.snapshot()
+    assert [snapshot[f"P.bits[{index}]"] for index in range(4)] == [
+        False,
+        True,
+        False,
+        False,
+    ]
+    assert [snapshot[f"P.mirror[{index}]"] for index in range(4)] == [
+        False,
+        False,
+        True,
+        False,
+    ]
+
+
+def test_sequencers_advance_on_edges_and_compare_through_the_mask() -> None:
+    rt = runtime_for(SEQUENCER_PROGRAM)
+    for edge in range(1, 5):
+        rt.store.drive("P.step", True)
+        scan(rt)
+        rt.store.drive("P.step", False)
+        scan(rt)
+        snapshot = rt.store.snapshot()
+        assert snapshot["P.output"] == edge
+        assert snapshot["P.found"] is (edge == 2)
+        assert snapshot[f"P.loaded[{edge}]"] == 2
+
+
+def test_fifo_and_lifo_load_and_unload_on_rising_edges() -> None:
+    rt = runtime_for(STACK_PROGRAM)
+    rt.store.drive("P.push", True)
+    scan(rt)
+    snapshot = rt.store.snapshot()
+    assert snapshot["P.fifo[0]"] == 42
+    assert snapshot["P.lifo[0]"] == 42
+
+    rt.store.drive("P.push", False)
+    scan(rt)
+    assert rt.store.snapshot()["P.fifo[1]"] == 0
+
+    rt.store.drive("P.pop", True)
+    scan(rt)
+    snapshot = rt.store.snapshot()
+    assert snapshot["P.fifo_out"] == 42
+    assert snapshot["P.lifo_out"] == 42
+    assert snapshot["P.fifo[0]"] == 0
+    assert snapshot["P.lifo[0]"] == 42
+
+
+def test_a_dynamic_index_reads_the_element_the_tag_names() -> None:
+    rt = runtime_for(INDIRECT_PROGRAM)
+    scan(rt)
+    assert rt.store.value("P.total") == 10
+
+
+def test_file_instructions_copy_fill_and_swap_array_elements() -> None:
+    rt = runtime_for(FILE_PROGRAM)
+    scan(rt)
+    snapshot = rt.store.snapshot()
+    assert [snapshot[f"P.copied[{index}]"] for index in range(4)] == [
+        256,
+        512,
+        768,
+        1024,
+    ]
+    assert [snapshot[f"P.filled[{index}]"] for index in range(4)] == [7, 7, 7, 7]
+    assert [snapshot[f"P.swapped[{index}]"] for index in range(4)] == [1, 2, 3, 4]
+
+
+def test_reset_restores_an_array_s_declared_initial_values() -> None:
+    rt = runtime_for(ARRAY_PROGRAM)
+    scan(rt)
+    assert rt.store.value("P.values")[1] == 9
+    rt.reset()
+    assert rt.store.value("P.values") == [1, 2, 3, 4]

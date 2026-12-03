@@ -115,6 +115,32 @@ class TIME(_Annotation):
         )
 
 
+class ARRAY:
+    """A one-dimensional array annotation: ``ARRAY[INT, 4]``.
+
+    The first subscript is the element type and the second is the number of
+    elements; indices run from 0 to ``length - 1``. The frontend parses this
+    syntax and never executes it; this runtime form exists so the import and an
+    editor's view of the annotation resolve.
+    """
+
+    def __class_getitem__(
+        cls, item: tuple[type[_Annotation], int]
+    ) -> ArrayAnnotation:
+        element, length = item
+        return ArrayAnnotation(element.iec, length)
+
+
+class ArrayAnnotation:
+    """What ``ARRAY[INT, 4]`` evaluates to when a program is imported."""
+
+    __slots__ = ("element", "length")
+
+    def __init__(self, element: IecType, length: int) -> None:
+        self.element = element
+        self.length = length
+
+
 TYPE_BY_NAME: dict[str, IecType] = {
     name: cls.iec
     for name, cls in (

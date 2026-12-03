@@ -8,14 +8,13 @@ document: that is the corpus's job (`tests/golden`), where a diff is readable.
 
 import xml.etree.ElementTree as ET
 from dataclasses import replace
-from typing import cast
 
 import pytest
 
 from p2plc.diagnostics import Ok
 from p2plc.frontend.compiler import compile_source
 from p2plc.generators.st import StGenerator
-from p2plc.ir.program import CounterPreset, InitialValue, TimerPreset
+from p2plc.ir.program import CounterPreset, TimerPreset
 from p2plc.ir.types import ArrayType, NumType, TimeType
 from p2plc.targets.base import ControllerFacts
 from p2plc.targets.l5x.capabilities import identifier
@@ -538,26 +537,19 @@ def test_a_counter_structure_writes_its_preset_unrounded() -> None:
 
 
 def test_an_array_tag_writes_its_dimensions_and_each_element() -> None:
-    """The array branch is unreachable from the frontend today — `grep -rn
-    "ArrayType(" src/` finds only the class definition, so nothing constructs one
-    — and the brief mandates it while carrying no test for it. It is pinned
-    because it is the writer's contract, not because a user can reach it: the
-    `<Array>` shape and its `Dimensions`, the per-element recursion in order, a
-    `TIME` element rounded by `duration_ticks` exactly as a scalar is, and the
-    `AssertionError` that documents the invariant a malformed IR would break.
+    """The array branch renders the frontend's integer arrays and hand-built ones.
 
-    The `cast`s are not test scaffolding. `Tag.initial` is typed
-    `InitialValue = bool | int | float | str | TimerPreset | CounterPreset`,
-    which has **no sequence member**, so no `Tag` can legally carry the value this
-    branch exists to render and `mypy .` rejects the fixture without them. The
-    writer expects a `Sequence` and the IR's own type forbids one; that gap is
-    carried to the final review, and `ir/` is not this task's to change.
+    The `<Array>` shape and its `Dimensions`, the per-element recursion in order,
+    a `TIME` element rounded by `duration_ticks` exactly as a scalar is, and the
+    `AssertionError` that documents the invariant a malformed IR would break.
+    The frontend's array syntax admits integer elements only, so the `TIME`
+    array below remains a hand-built IR case.
     """
     tag = replace(
         PROJECT.pous[0].tags[0],
         name="readings",
         type=ArrayType(element=NumType("DINT", bits=32, signed=True), length=3),
-        initial=cast(InitialValue, [1, 2, 3]),
+        initial=(1, 2, 3),
         io=None,
         doc=None,
     )
@@ -582,7 +574,7 @@ def test_an_array_tag_writes_its_dimensions_and_each_element() -> None:
                 tag,
                 name="durations",
                 type=ArrayType(element=TimeType(), length=2),
-                initial=cast(InitialValue, [250_000_000, 1_500_000]),
+                initial=(250_000_000, 1_500_000),
             )
         )
     )

@@ -113,8 +113,10 @@ def negotiate(
                 )
             )
 
-    for name in sorted(requirement.blocks | requirement.functions):
-        known = capabilities.blocks | capabilities.functions
+    for name in sorted(
+        requirement.blocks | requirement.functions | requirement.instructions
+    ):
+        known = capabilities.blocks | capabilities.functions | capabilities.instructions
         if name in known:
             continue
         problems.append(

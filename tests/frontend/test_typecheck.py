@@ -11,6 +11,7 @@ from p2plc.ir.nodes import (
     BinaryOp,
     Call,
     Expr,
+    Index,
     Lit,
     Member,
     Ref,
@@ -30,6 +31,7 @@ from p2plc.ir.types import (
     IEC_STRING,
     IEC_TIME,
     IEC_UINT,
+    ArrayType,
     FbInstanceType,
     IecType,
 )
@@ -74,6 +76,7 @@ SYMBOLS = SymbolTable(
         "elapsed": tag("elapsed", IEC_TIME, Scope.CONTROLLER),
         "tally": tag("tally", IEC_INT, Scope.CONTROLLER),
         "total": tag("total", IEC_UINT, Scope.CONTROLLER),
+        "words": tag("words", ArrayType(IEC_INT, length=4), Scope.CONTROLLER),
     },
     pou_name="Conveyor",
     pou={
@@ -111,6 +114,38 @@ def test_boolean_literal_is_bool() -> None:
 
 def test_integer_literal_is_int_not_dint() -> None:
     assert value("7").type is IEC_INT
+
+
+def test_an_array_subscript_reads_one_element() -> None:
+    node = value("words[1]")
+    assert isinstance(node, Index)
+    assert node.type is IEC_INT
+    assert isinstance(node.index, Lit)
+    assert node.index.value == 1
+
+
+def test_an_array_index_may_be_an_int_tag() -> None:
+    node = value("words[count]")
+    assert isinstance(node, Index)
+    assert isinstance(node.index, Ref)
+    assert node.type is IEC_INT
+
+
+def test_an_array_index_must_be_int() -> None:
+    assert code("words[big]") == "E-TYP-072"
+
+
+def test_an_array_index_must_be_in_range() -> None:
+    assert code("words[4]") == "E-TYP-073"
+    assert code("words[-1]") == "E-TYP-073"
+
+
+def test_a_bare_array_is_not_a_value() -> None:
+    assert code("words") == "E-TYP-074"
+
+
+def test_subscripting_a_scalar_is_refused() -> None:
+    assert code("count[0]") == "E-TYP-072"
 
 
 def test_a_large_integer_literal_takes_the_type_that_holds_it() -> None:

@@ -11,7 +11,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from .nodes import Call, FbInvoke, Lit, Member, Ref, SourceSpan, Stmt, TimeLit, walk
+from .nodes import (
+    Call,
+    FbInvoke,
+    Instruction,
+    Lit,
+    Member,
+    Ref,
+    SourceSpan,
+    Stmt,
+    TimeLit,
+    walk,
+)
 from .program import (
     CounterPreset,
     InitialValue,
@@ -126,6 +137,7 @@ class Requirement:
     names: tuple[Name, ...]
     texts: tuple[Text, ...]
     headless_pous: tuple[Pou, ...]
+    instructions: frozenset[str] = frozenset()
 
 
 def base_type(iec: IecType) -> IecType:
@@ -163,6 +175,7 @@ def requirement_of(project: Project) -> Requirement:
     retains: list[Tag] = []
     names: list[Name] = []
     texts: list[Text] = []
+    instructions: set[str] = set()
 
     names.append(Name(project.name, NameKind.CONTROLLER, "", None))
     for tag in project.tags:
@@ -187,7 +200,7 @@ def requirement_of(project: Project) -> Requirement:
                 texts.append(Text(routine.doc, f"{pou.name}.{routine.name}", routine.span))
             _take_body(
                 routine.body, f"{pou.name}.{routine.name}", types, blocks, functions,
-                members, time_uses, literals,
+                instructions, members, time_uses, literals,
             )
 
     # A declared FB instance is a block the program needs even before it is called:
@@ -209,6 +222,7 @@ def requirement_of(project: Project) -> Requirement:
         names=tuple(names),
         texts=tuple(texts),
         headless_pous=tuple(headless),
+        instructions=frozenset(instructions),
     )
 
 
@@ -218,6 +232,7 @@ def _take_body(
     types: set[IecType],
     blocks: set[str],
     functions: set[str],
+    instructions: set[str],
     members: list[MemberUse],
     time_uses: list[TimeUse],
     literals: list[LiteralUse],
@@ -229,6 +244,8 @@ def _take_body(
                 blocks.add(fb_name)
             case Call(func=func):
                 functions.add(func)
+            case Instruction(name=name):
+                instructions.add(name)
             case Member(base=Ref(type=FbInstanceType(fb_name=fb_name)), name=name, span=span):
                 members.append(MemberUse(fb_name, name, where, span))
             case TimeLit(ns=ns, span=span):

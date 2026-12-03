@@ -7,6 +7,7 @@ from p2plc.ir.nodes import (
     BinaryOp,
     Call,
     Expr,
+    Index,
     Lit,
     Member,
     Ref,
@@ -15,7 +16,15 @@ from p2plc.ir.nodes import (
     Unary,
     UnaryOp,
 )
-from p2plc.ir.types import IEC_BOOL, IEC_DINT, IEC_INT, IEC_REAL, IEC_TIME, IecType
+from p2plc.ir.types import (
+    IEC_BOOL,
+    IEC_DINT,
+    IEC_INT,
+    IEC_REAL,
+    IEC_TIME,
+    ArrayType,
+    IecType,
+)
 from p2plc.sim.evaluate import Evaluator, UnsupportedExpression
 
 SPAN = SourceSpan("t.py", 1, 1, 1, 2)
@@ -95,6 +104,21 @@ def test_a_time_literal_evaluates_to_nanoseconds() -> None:
 def test_a_reference_reads_through_the_access() -> None:
     access = FakeAccess({"Conveyor.tally": 7})
     assert Evaluator(access).evaluate(ref("Conveyor.tally")) == 7
+
+
+def test_an_array_index_reads_one_element() -> None:
+    access = FakeAccess({"P.values": [10, 20, 30]})
+    base = Ref("P.values", ArrayType(IEC_INT, 3), SPAN)
+    expression = Index(base, lit(1), IEC_INT, SPAN)
+    assert evaluated(expression, access) == 20
+
+
+def test_an_out_of_range_array_index_is_a_runtime_fault() -> None:
+    access = FakeAccess({"P.values": [10, 20, 30]})
+    base = Ref("P.values", ArrayType(IEC_INT, 3), SPAN)
+    expression = Index(base, lit(3), IEC_INT, SPAN)
+    with pytest.raises(ValueError):
+        evaluated(expression, access)
 
 
 def test_a_member_reads_through_the_access() -> None:
@@ -221,6 +245,79 @@ def test_conversions() -> None:
     assert evaluated(Call("TO_DINT", (lit(5),), IEC_DINT, SPAN)) == 5
     assert evaluated(Call("TO_REAL", (lit(5),), IEC_REAL, SPAN)) == 5.0
     assert evaluated(Call("TO_INT", (lit(2.9, IEC_REAL),), IEC_INT, SPAN)) == 2
+
+
+def test_integer_bitwise_operators() -> None:
+    assert evaluated(binary(BinaryOp.AND, lit(6), lit(3))) == 2
+    assert evaluated(binary(BinaryOp.OR, lit(6), lit(3))) == 7
+    assert evaluated(binary(BinaryOp.XOR, lit(6), lit(3))) == 5
+    assert evaluated(unary(UnaryOp.NOT, lit(6))) == -7
+    assert (
+        evaluated(
+            binary(BinaryOp.XOR, lit(False, IEC_BOOL), lit(True, IEC_BOOL), IEC_BOOL)
+        )
+        is True
+    )
+
+
+def test_meq_masks_both_operands() -> None:
+    assert (
+        evaluated(call("MEQ", lit(0x1234), lit(0x00FF), lit(0x0034), iec=IEC_BOOL))
+        is True
+    )
+    assert (
+        evaluated(call("MEQ", lit(0x1234), lit(0x00FF), lit(0x0035), iec=IEC_BOOL))
+        is False
+    )
+
+
+def test_scl_scales_with_a_rounded_quotient_and_offset() -> None:
+    assert evaluated(call("SCL", lit(100), lit(10000), lit(0))) == 100
+    assert evaluated(call("SCL", lit(100), lit(20000), lit(5))) == 205
+    # The manual says only "rounded"; the simulator rounds ties away from zero.
+    assert evaluated(call("SCL", lit(1), lit(5000), lit(0))) == 1
+    assert evaluated(call("SCL", lit(-1), lit(5000), lit(0))) == -1
+
+
+def test_scl_saturates_at_the_destination_type() -> None:
+    assert evaluated(call("SCL", lit(32767), lit(32767), lit(0))) == 32767
+    assert evaluated(call("SCL", lit(-32768), lit(32767), lit(0))) == -32768
+
+
+def test_scp_maps_between_parameters_and_saturates_the_type() -> None:
+    assert evaluated(call("SCP", lit(500), lit(0), lit(1000), lit(0), lit(100))) == 50
+    assert evaluated(call("SCP", lit(500), lit(0), lit(1000), lit(0), lit(101))) == 51
+    assert evaluated(call("SCP", lit(500), lit(1000), lit(0), lit(0), lit(100))) == 50
+    # SCP does not clamp to the scaled range; it only saturates at the type.
+    assert evaluated(call("SCP", lit(2000), lit(0), lit(1000), lit(0), lit(100))) == 200
+    with pytest.raises(ZeroDivisionError):
+        evaluated(call("SCP", lit(0), lit(5), lit(5), lit(0), lit(100)))
+
+
+def test_mvm_keeps_the_destination_bits_the_mask_clears() -> None:
+    # source 0x1234, mask 0x00FF, destination 0x0BCD -> 0x0B34.
+    assert evaluated(call("MVM", lit(0x1234), lit(0x00FF), lit(0x0BCD))) == 0x0B34
+    assert evaluated(call("MVM", lit(0x1234), lit(-1), lit(0x0BCD))) == 0x1234
+    assert evaluated(call("MVM", lit(0x1234), lit(0), lit(0x0BCD))) == 0x0BCD
+
+
+def test_swp_swaps_the_two_bytes_of_a_word() -> None:
+    assert evaluated(call("SWP", lit(0x1234))) == 0x3412
+    assert evaluated(call("SWP", lit(-1))) == -1
+
+
+def test_rockwell_conversion_instructions() -> None:
+    assert evaluated(Call("DCD", (lit(6),), IEC_INT, SPAN)) == 64
+    assert evaluated(Call("DCD", (lit(15),), IEC_INT, SPAN)) == -32768
+    assert evaluated(Call("ENC", (lit(64),), IEC_INT, SPAN)) == 6
+    assert evaluated(Call("ENC", (lit(0),), IEC_INT, SPAN)) == 0
+    assert evaluated(Call("TOD", (lit(1234),), IEC_INT, SPAN)) == 0x1234
+    assert evaluated(Call("TOD", (lit(-1234),), IEC_INT, SPAN)) == 0x1234
+    assert evaluated(Call("FRD", (lit(0x1234),), IEC_INT, SPAN)) == 1234
+    assert evaluated(Call("GCD", (lit(0b110),), IEC_INT, SPAN)) == 0b100
+    assert evaluated(Call("GCD", (lit(0x8000),), IEC_INT, SPAN)) == 32767
+    with pytest.raises(ValueError):
+        evaluated(Call("FRD", (lit(0x1A34),), IEC_INT, SPAN))
 
 
 def test_an_abs_of_the_most_negative_value_wraps_back() -> None:

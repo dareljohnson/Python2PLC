@@ -22,12 +22,20 @@ from ..frontend.compiler import compile_source
 from ..generators import Artifact, emit_project
 from ..ir.nodes import SourceSpan
 from ..ir.program import Language
+from ..targets import TARGETS
 from ..targets.base import ControllerFacts
 
 TARGET_IEC = "iec"
 TARGET_L5X = "l5x"
 TARGET_ML1100 = "ml1100"
 TARGET_ML1400 = "ml1400"
+
+TARGET_LABELS: dict[str, str] = {
+    TARGET_IEC: "IEC 61131-3 (Structured Text)",
+    TARGET_L5X: "Studio 5000 (.L5X)",
+    TARGET_ML1100: "MicroLogix 1100 (Starter Lite)",
+    TARGET_ML1400: "MicroLogix 1400 (full RSLogix Micro)",
+}
 
 # A complete program rather than a fragment: it is the README's quick start, and
 # every construct in it is one the L5X target now maps (R_TRIG -> OSRI, CTU ->
@@ -230,6 +238,91 @@ def remember_recent(recent: Sequence[str], path: str, limit: int = 5) -> list[st
     return [path, *(item for item in recent if item != path)][:limit]
 
 
+# ── Target capabilities ──
+
+
+def capability_hint(target: str) -> str:
+    """One line beside the target selector: its size and what it refuses."""
+    if target == TARGET_IEC:
+        return "Structured Text output; no controller-specific refusals."
+    found = TARGETS.get(target)
+    if found is None:
+        return "This build does not register that target."
+    capabilities = found.capabilities
+    counts = f"{len(capabilities.blocks)} blocks, {len(capabilities.functions)} functions"
+    if capabilities.instructions:
+        counts += f", {len(capabilities.instructions)} instructions"
+    refused = sorted(capabilities.refusals)
+    if not refused:
+        return f"{counts}; refuses nothing."
+    shown = ", ".join(refused[:3])
+    more = f" (+{len(refused) - 3} more)" if len(refused) > 3 else ""
+    return f"{counts}; refuses {shown}{more}."
+
+
+def capability_report(target: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """A title and ``(heading, body)`` sections for the capability dialog.
+
+    The IEC choice is a generator, not a controller pack, so it has no refusal
+    table; the report says that rather than pretending to have one. Controller
+    refusals carry long manual evidence in the registry; the report shortens
+    each to its first sentence, since a dialog is a summary and the full text
+    is in `p2plc targets` and the target's own docs.
+    """
+    title = TARGET_LABELS.get(target, target)
+    if target == TARGET_IEC:
+        return (
+            title,
+            (
+                ("Languages", "Structured Text"),
+                (
+                    "Constructs",
+                    "every block, function and control-flow form the frontend accepts",
+                ),
+                (
+                    "Refusals",
+                    "none at the target level; the ST generator refuses the "
+                    "ladder-only file instructions",
+                ),
+            ),
+        )
+    found = TARGETS.get(target)
+    if found is None:
+        return (title, (("Target", "this build does not register that target"),))
+    capabilities = found.capabilities
+    languages = ", ".join(
+        sorted(language.value for language in capabilities.languages)
+    )
+    refusals = "\n".join(
+        f"{name} - {_short_reason(reason)}"
+        for name, reason in sorted(capabilities.refusals.items())
+    )
+    return (
+        title,
+        (
+            ("Languages", languages or "none"),
+            ("Blocks", ", ".join(sorted(capabilities.blocks)) or "none"),
+            ("Functions", ", ".join(sorted(capabilities.functions)) or "none"),
+            (
+                "Instructions",
+                ", ".join(sorted(capabilities.instructions)) or "none",
+            ),
+            ("Refuses", refusals or "nothing"),
+        ),
+    )
+
+
+def _short_reason(reason: str, limit: int = 150) -> str:
+    """The first sentence of a refusal reason, truncated to fit a dialog."""
+    first = reason.split(". ", 1)[0].strip()
+    if not first.endswith("."):
+        first += "."
+    if len(first) <= limit:
+        return first
+    clipped = first[:limit].rsplit(" ", 1)[0]
+    return f"{clipped}…"
+
+
 def default_rss_path(directory: Path, translation: Translation) -> Path:
     """The compiled-project path beside the ladder artifact, for Starter Lite.
 
@@ -267,9 +360,12 @@ __all__: Sequence[str] = (
     "SAMPLE_PROGRAM",
     "TARGET_IEC",
     "TARGET_L5X",
+    "TARGET_LABELS",
     "TARGET_ML1100",
     "TARGET_ML1400",
     "Translation",
+    "capability_hint",
+    "capability_report",
     "default_rss_path",
     "diagnostics_text",
     "first_error_message",
