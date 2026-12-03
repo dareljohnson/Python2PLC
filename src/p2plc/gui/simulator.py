@@ -21,7 +21,7 @@ from ..dsl.stdlib import FB_MEMBERS
 from ..frontend.compiler import compile_source
 from ..ir.program import IoKind, Project, Tag
 from ..ir.types import ArrayType, BoolType, FbInstanceType
-from ..sim import Fault, ScanRuntime, Trace, TraceRecorder
+from ..sim import Fault, Frame, ScanRuntime, Trace, TraceRecorder
 
 TRACE_LIMIT = 1000
 """Most frames a GUI simulation records before it stops appending."""
@@ -31,6 +31,12 @@ TRACE_DISPLAY = 100
 
 WAVE_FRAMES = 100
 """Most frames drawn in the waveform view."""
+
+PLAYBACK_BASE_SECONDS = 0.12
+"""Seconds per frame at 1x playback."""
+
+PLAYBACK_SPEEDS = (0.25, 0.5, 1.0, 2.0, 4.0)
+"""The speeds the playback control offers."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,9 +60,13 @@ def waveform_lanes(
     *,
     labels: Sequence[str] | None = None,
     limit: int = WAVE_FRAMES,
-    max_lanes: int = 10,
+    max_lanes: int | None = None,
 ) -> tuple[WaveLane, ...]:
     """Normalized step or line points for the traced tags, one lane each.
+
+    Every traced column becomes a lane by default. ``max_lanes`` caps the list
+    for a caller that wants a shorter chart; ``limit`` caps the frame window.
+    The window scrolls vertically when there are more lanes than fit.
 
     Numeric lanes are scaled to their own min..max over the window, so a
     counter and a 0..16383 analog value are both readable in the same chart
@@ -66,9 +76,10 @@ def waveform_lanes(
     if not frames:
         return ()
     names = tuple(labels) if labels is not None else trace.columns
+    count = len(trace.columns) if max_lanes is None else max(0, max_lanes)
     lanes: list[WaveLane] = []
     for path, name in zip(
-        trace.columns[:max_lanes], names[:max_lanes], strict=False
+        trace.columns[:count], names[:count], strict=False
     ):
         values = [frame.values[path] for frame in frames]
         last = format_value(values[-1])
@@ -87,6 +98,64 @@ def waveform_lanes(
         levels = [0.5 if span == 0 else (value - low) / span for value in numbers]
         lanes.append(WaveLane(path, name, False, _line_points(levels), last))
     return tuple(lanes)
+
+
+@dataclass(slots=True)
+class Playback:
+    """A frozen trace window and the playhead moving through it.
+
+    Playback does not re-run the controller: it moves a cursor over frames that
+    were already recorded, so the machine state is untouched. The speed is a
+    multiplier on ``PLAYBACK_BASE_SECONDS`` per frame.
+    """
+
+    trace: Trace
+    index: int = 0
+    speed: float = 1.0
+    playing: bool = False
+
+    @property
+    def frames(self) -> tuple[Frame, ...]:
+        return self.trace.frames
+
+    @property
+    def frame(self) -> Frame | None:
+        if not self.frames:
+            return None
+        return self.frames[self.index]
+
+    @property
+    def delay_seconds(self) -> float:
+        """How long a frame stays on screen at the current speed."""
+        speed = self.speed if self.speed > 0 else 1.0
+        return max(0.02, PLAYBACK_BASE_SECONDS / speed)
+
+    def start(self) -> bool:
+        """Start or resume; restart from the beginning when at the end."""
+        if not self.frames:
+            self.playing = False
+            return False
+        if self.index >= len(self.frames) - 1:
+            self.index = 0
+        self.playing = True
+        return True
+
+    def stop(self) -> None:
+        self.playing = False
+
+    def seek(self, index: int) -> None:
+        if not self.frames:
+            self.index = 0
+            return
+        self.index = max(0, min(int(index), len(self.frames) - 1))
+
+    def advance(self) -> bool:
+        """Move one frame; return whether the playhead moved."""
+        if self.index >= len(self.frames) - 1:
+            self.playing = False
+            return False
+        self.index += 1
+        return True
 
 
 def trace_csv(trace: Trace) -> str:
