@@ -106,6 +106,31 @@ window). It is a soft PLC in the window, not a connection to RSLogix Emulate.
   `E-RUN-002`) stops the scan, shows the code and source span, and holds the
   outputs at their last values. Reset clears it.
 
+## The Chassis tab
+
+The third tab has a quick isometric view of the simulated I/O and an **Open 3D
+window** button for the full interactive view.
+
+- The tab itself draws the same I/O as an isometric quick view: a clicked BOOL
+  input pad drives the input image and updates the Simulate tab's checkbox;
+  Step or Run makes the program see it; output pads light from the scanned
+  image.
+- **Open 3D window** starts a separate native Tk process
+  (`gui/chassis_window.py`) with its own movable, resizable OS window. The
+  chassis is a real perspective scene: drag to orbit, wheel to zoom, click an
+  input pad to drive it, and use the window's Start, Step, Run/Pause and Reset
+  buttons. Its status line shows the same scan/fault status as the main window.
+- The two processes share a temporary directory: the Flet app atomically writes
+  `state.json` after every refresh, and the 3D window writes one JSON file per
+  command. There is no socket, no HTTP server and no external network exposure.
+- The 3D window is software-rendered with Tk's canvas (flat-shaded faces and a
+  painter's-algorithm camera), not a game engine. It is the same simulation as
+  the main window, with an independent camera; closing it leaves the simulation
+  and the quick view untouched.
+- The in-window quick view scales its canvas by
+  `page.media.device_pixel_ratio` so the isometric drawing lines up on high-DPI
+  displays. The native 3D window marks its process DPI-aware before creating Tk.
+
 ## Starter Lite and Emulate 500 (Windows, optional)
 
 With the `rockwell` extra installed, and `p2plc gui` started from an **elevated**

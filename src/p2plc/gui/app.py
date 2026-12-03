@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import Any
 
 import flet as ft
 import flet.canvas as cv
@@ -35,6 +38,7 @@ from ..rockwell import (
 )
 from ..sim import Fault, Trace
 from ..targets.micrologix.ladder import DataFile, SubroutineFile
+from .chassis import chassis_terminals, draw_chassis
 from .controller import (
     SAMPLE_PROGRAM,
     TARGET_IEC,
@@ -276,7 +280,38 @@ def main(page: ft.Page) -> None:
     sim_inputs = ft.Column([], spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
     sim_outputs = ft.Column([], spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
     output_values: dict[str, ft.Text] = {}
+    input_checks: dict[str, ft.Checkbox] = {}
     sim_watch = ft.ListView([], spacing=2, height=180, padding=0)
+
+    chassis_start_button = ft.FilledButton(content=ft.Text("Start simulation"))
+    open_3d_button = ft.FilledTonalButton(content=ft.Text("Open 3D window"))
+    chassis_step_button = ft.OutlinedButton(content=ft.Text("Step"), disabled=True)
+    chassis_run_button = ft.OutlinedButton(content=ft.Text("Run"), disabled=True)
+    chassis_reset_button = ft.OutlinedButton(content=ft.Text("Reset"), disabled=True)
+    chassis_status = ft.Text(
+        "Start the simulation in this tab or the Simulate tab.",
+        selectable=True,
+    )
+    chassis_canvas = cv.Canvas(shapes=[], expand=True)
+    chassis_overlay = ft.Stack([], expand=True)
+    chassis_stack = ft.Stack(
+        [chassis_canvas, chassis_overlay],
+        expand=True,
+        fit=ft.StackFit.EXPAND,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+    )
+    chassis_frame = ft.Container(
+        content=chassis_stack,
+        height=420,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+    )
+    chassis_size = {"width": 900.0, "height": 500.0}
+    chassis_dir = Path(tempfile.mkdtemp(prefix="p2plc_chassis_"))
+    chassis_state_path = chassis_dir / "state.json"
+    chassis_command_dir = chassis_dir / "commands"
+    chassis_command_dir.mkdir()
+    chassis_process: dict[str, subprocess.Popen[bytes] | None] = {"process": None}
+    chassis_active = {"running": True}
     simulation: dict[str, Simulation | None] = {"value": None}
     watch_values: dict[str, ft.Text] = {}
     running = threading.Event()
@@ -547,7 +582,54 @@ def main(page: ft.Page) -> None:
     def sim_set_status(text: str, colour: str) -> None:
         sim_status.value = text
         sim_status.color = colour
+        chassis_status.value = text
+        chassis_status.color = colour
         page.update()
+
+    def publish_chassis_state(
+        sim: Simulation | None, snapshot: dict[str, object]
+    ) -> None:
+        """Write the state the native 3D window polls through the temp directory."""
+        if sim is None:
+            state: dict[str, object] = {
+                "ready": False,
+                "running": False,
+                "scan": 0,
+                "status": sim_status.value,
+                "fault": None,
+                "inputs": [],
+                "outputs": [],
+            }
+        else:
+            def tag_state(tag: Any) -> dict[str, object]:
+                return {
+                    "path": tag.path,
+                    "name": tag.name,
+                    "kind": tag.io_kind,
+                    "channel": tag.channel,
+                    "is_bool": tag.is_bool,
+                    "value": snapshot.get(tag.path),
+                    "doc": tag.doc,
+                }
+
+            fault = sim.faulted
+            state = {
+                "ready": True,
+                "running": running.is_set(),
+                "scan": sim.runtime.scan_count,
+                "status": sim_status.value,
+                "fault": (
+                    None if fault is None else f"{fault.code}: {fault.message}"
+                ),
+                "inputs": [tag_state(tag) for tag in sim.inputs],
+                "outputs": [tag_state(tag) for tag in sim.outputs],
+            }
+        temporary = chassis_state_path.with_suffix(".tmp")
+        try:
+            temporary.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(temporary, chassis_state_path)
+        except OSError:
+            return
 
     def build_watch(sim: Simulation) -> None:
         """Lay the watch list out once; `refresh_sim` only changes the values."""
@@ -621,9 +703,98 @@ def main(page: ft.Page) -> None:
     def render_waves() -> None:
         draw_wave(wave_pane)
 
+    def on_chassis_canvas_resize(event: cv.CanvasResizeEvent) -> None:
+        """The canvas is the drawing space; its size is the geometry's size."""
+        chassis_size["width"] = float(event.width)
+        chassis_size["height"] = float(event.height)
+        render_chassis()
+        page.update()
+
+    def toggle_chassis_input(path: str) -> None:
+        sim = simulation["value"]
+        if sim is None:
+            return
+        drive_bool(path, not bool(sim.snapshot().get(path, False)))
+
+    def render_chassis() -> None:
+        """Draw the isometric chassis and its click targets from the live image.
+
+        Flet reports the canvas size in device pixels while it scales shape
+        coordinates by the page's device pixel ratio, so the geometry and the
+        hit areas are divided by that ratio.
+        """
+        sim = simulation["value"]
+        ratio = float(getattr(page.media, "device_pixel_ratio", 0) or 1.0)
+        if ratio <= 0:
+            ratio = 1.0
+        width = chassis_size["width"] / ratio
+        height = chassis_size["height"] / ratio
+        if width < 320 or height < 180:
+            chassis_canvas.shapes = []
+            chassis_overlay.controls.clear()
+            return
+        values = sim.snapshot() if sim is not None else {}
+        terminals = (
+            chassis_terminals(
+                sim.inputs,
+                sim.outputs,
+                values,
+                width=width,
+                height=height,
+            )
+            if sim is not None
+            else ()
+        )
+        draw_chassis(chassis_canvas, terminals, width=width, height=height)
+        controls: list[ft.Control] = []
+        for terminal in terminals:
+            tip = (
+                f"{terminal.name} ({terminal.label}) = "
+                f"{format_value(terminal.value)}"
+            )
+            if terminal.is_input and terminal.is_bool:
+                controls.append(
+                    ft.GestureDetector(
+                        content=ft.Container(
+                            bgcolor=ft.Colors.with_opacity(
+                                0.01, ft.Colors.BLACK
+                            ),
+                            tooltip=tip,
+                        ),
+                        on_tap=lambda _, path=terminal.path: (
+                            toggle_chassis_input(path)
+                        ),
+                        left=terminal.hit_left,
+                        top=terminal.hit_top,
+                        width=terminal.hit_width,
+                        height=terminal.hit_height,
+                    )
+                )
+            else:
+                controls.append(
+                    ft.Container(
+                        left=terminal.hit_left,
+                        top=terminal.hit_top,
+                        width=terminal.hit_width,
+                        height=terminal.hit_height,
+                        bgcolor=ft.Colors.with_opacity(0.01, ft.Colors.BLACK),
+                        tooltip=tip,
+                    )
+                )
+        chassis_overlay.controls = controls
+
+    def sync_chassis_controls() -> None:
+        chassis_step_button.disabled = sim_step_button.disabled
+        chassis_run_button.disabled = sim_run_button.disabled
+        content = sim_run_button.content
+        label = content.value if isinstance(content, ft.Text) else "Run"
+        chassis_run_button.content = ft.Text(label)
+        chassis_reset_button.disabled = sim_reset_button.disabled
+
     def refresh_sim() -> None:
         """Write the runtime's current memory image into the tables."""
         sim = simulation["value"]
+        snapshot: dict[str, object] = {}
         if sim is None:
             for value in watch_values.values():
                 value.value = ""
@@ -634,6 +805,8 @@ def main(page: ft.Page) -> None:
             trace_status.color = ft.Colors.GREY_600
         else:
             snapshot = sim.snapshot()
+            for path, check in input_checks.items():
+                check.value = bool(snapshot.get(path, False))
             for tag in sim.watches:
                 watch_values[tag.path].value = format_value(snapshot.get(tag.path))
             for tag in sim.outputs:
@@ -666,8 +839,11 @@ def main(page: ft.Page) -> None:
             else:
                 trace_status.value = "0 frames." if sim.recording else "Recording off."
                 trace_status.color = ft.Colors.GREY_600
+        publish_chassis_state(sim, snapshot)
         render_waves()
+        render_chassis()
         sync_playback_ui()
+        sync_chassis_controls()
         page.update()
 
     def on_wave_resize(event: cv.CanvasResizeEvent) -> None:
@@ -684,6 +860,14 @@ def main(page: ft.Page) -> None:
         if not wave and state is not None and state.playing:
             state.stop()
         refresh_sim()
+
+    def on_tab_change(event: object) -> None:
+        control = getattr(event, "control", None)
+        index = getattr(control, "selected_index", 0)
+        if index == 2:
+            render_chassis()
+            sync_chassis_controls()
+            page.update()
 
     def speed_from_key(key: str | None) -> float:
         try:
@@ -927,6 +1111,7 @@ def main(page: ft.Page) -> None:
         if sim is None:
             return
         sim.drive(path, value)
+        refresh_sim()
         sim_set_status(
             f"{path} = {format_value(value)}. Press Step, or Run to keep scanning.",
             ft.Colors.BLUE_400,
@@ -947,6 +1132,7 @@ def main(page: ft.Page) -> None:
             )
             return
         sim.drive(path, value)
+        refresh_sim()
         sim_set_status(
             f"{path} = {format_value(value)}. Press Step, or Run to keep scanning.",
             ft.Colors.BLUE_400,
@@ -954,6 +1140,7 @@ def main(page: ft.Page) -> None:
 
     def build_inputs(sim: Simulation) -> None:
         sim_inputs.controls.clear()
+        input_checks.clear()
         if not sim.inputs:
             sim_inputs.controls.append(
                 ft.Text("This program declares no inputs.", color=ft.Colors.GREY_600)
@@ -962,16 +1149,16 @@ def main(page: ft.Page) -> None:
         snapshot = sim.snapshot()
         for tag in sim.inputs:
             if tag.is_bool:
-                sim_inputs.controls.append(
-                    ft.Checkbox(
-                        label=tag.name,
-                        value=bool(snapshot.get(tag.path, False)),
-                        tooltip=tag.doc,
-                        on_change=lambda event, path=tag.path: drive_bool(
-                            path, bool(event.control.value)
-                        ),
-                    )
+                check = ft.Checkbox(
+                    label=tag.name,
+                    value=bool(snapshot.get(tag.path, False)),
+                    tooltip=tag.doc,
+                    on_change=lambda event, path=tag.path: drive_bool(
+                        path, bool(event.control.value)
+                    ),
                 )
+                input_checks[tag.path] = check
+                sim_inputs.controls.append(check)
             else:
                 sim_inputs.controls.append(
                     ft.TextField(
@@ -1184,6 +1371,76 @@ def main(page: ft.Page) -> None:
             ft.Colors.GREEN_400,
         )
 
+    def write_chassis_state_now() -> None:
+        sim = simulation["value"]
+        publish_chassis_state(sim, sim.snapshot() if sim is not None else {})
+
+    def on_open_3d(_: object) -> None:
+        process = chassis_process["process"]
+        if process is not None and process.poll() is None:
+            sim_set_status(
+                "The 3D chassis window is already open.", ft.Colors.BLUE_400
+            )
+            return
+        write_chassis_state_now()
+        executable = Path(sys.executable)
+        if sys.platform == "win32":
+            pythonw = executable.with_name("pythonw.exe")
+            if pythonw.exists():
+                executable = pythonw
+        try:
+            child = subprocess.Popen(
+                [
+                    str(executable),
+                    "-m",
+                    "p2plc.gui.chassis_window",
+                    str(chassis_state_path),
+                    str(chassis_command_dir),
+                ]
+            )
+        except OSError as exc:
+            sim_set_status(
+                f"Could not open the 3D chassis window: {exc}",
+                ft.Colors.RED_400,
+            )
+            return
+        chassis_process["process"] = child
+        sim_set_status(
+            "3D chassis window opened; drag to orbit and click an input pad.",
+            ft.Colors.GREEN_400,
+        )
+
+    async def chassis_commands_loop() -> None:
+        while chassis_active["running"]:
+            try:
+                files = sorted(chassis_command_dir.glob("*.json"))
+            except OSError:
+                files = []
+            for path in files:
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    data = {}
+                path.unlink(missing_ok=True)
+                action = data.get("action") if isinstance(data, dict) else None
+                if action == "toggle":
+                    toggled = data.get("path")
+                    sim = simulation["value"]
+                    if isinstance(toggled, str) and sim is not None:
+                        drive_bool(
+                            toggled,
+                            not bool(sim.snapshot().get(toggled, False)),
+                        )
+                elif action == "start":
+                    on_sim_start(None)
+                elif action == "step":
+                    on_sim_step(None)
+                elif action == "run":
+                    on_sim_run(None)
+                elif action == "reset":
+                    on_sim_reset(None)
+            await asyncio.sleep(0.05)
+
     def on_translate(_: object) -> None:
         parsed_io = parse_io_map(
             [part.strip() for part in (io_map.value or "").split(",") if part.strip()]
@@ -1368,8 +1625,19 @@ def main(page: ft.Page) -> None:
     playback_speed.on_select = on_speed
     live_button.on_click = on_live
     detach_button.on_click = on_detach
+    chassis_start_button.on_click = on_sim_start
+    chassis_step_button.on_click = on_sim_step
+    chassis_run_button.on_click = on_sim_run
+    chassis_reset_button.on_click = on_sim_reset
+    open_3d_button.on_click = on_open_3d
+    chassis_canvas.on_resize = on_chassis_canvas_resize
     def on_disconnect(_: object) -> None:
         running.clear()
+        chassis_active["running"] = False
+        process = chassis_process["process"]
+        if process is not None and process.poll() is None:
+            process.terminate()
+        shutil.rmtree(chassis_dir, ignore_errors=True)
         close_wave_window()
 
     page.on_disconnect = on_disconnect
@@ -1531,6 +1799,33 @@ def main(page: ft.Page) -> None:
         scroll=ft.ScrollMode.AUTO,
     )
 
+    chassis_view = ft.Column(
+        [
+            ft.Container(height=10),
+            ft.Row(
+                [
+                    chassis_start_button,
+                    chassis_step_button,
+                    chassis_run_button,
+                    chassis_reset_button,
+                    open_3d_button,
+                ],
+                wrap=True,
+                spacing=12,
+                run_spacing=8,
+            ),
+            chassis_status,
+            ft.Text(
+                "Click a blue input pad to drive it; outputs light on a scan.",
+                size=12,
+                color=ft.Colors.GREY_600,
+            ),
+            chassis_frame,
+        ],
+        expand=True,
+        spacing=14,
+    )
+
     main_view = ft.Column(
             [
                 ft.Row(
@@ -1546,20 +1841,26 @@ def main(page: ft.Page) -> None:
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Tabs(
-                    length=2,
+                    length=3,
                     selected_index=0,
                     expand=True,
+                    on_change=on_tab_change,
                     content=ft.Column(
                         [
                             ft.TabBar(
                                 tabs=[
                                     ft.Tab(label="Translate"),
                                     ft.Tab(label="Simulate"),
+                                    ft.Tab(label="Chassis"),
                                 ]
                             ),
                             ft.TabBarView(
                                 expand=True,
-                                controls=[translate_view, simulate_view],
+                                controls=[
+                                    translate_view,
+                                    simulate_view,
+                                    chassis_view,
+                                ],
                             ),
                         ],
                         expand=True,
@@ -1571,6 +1872,7 @@ def main(page: ft.Page) -> None:
             spacing=10,
         )
     page.add(main_view)
+    page.run_task(chassis_commands_loop)
     # Send the initial tree (which mounts the picker and preferences services)
     # before asking the client for the persisted recent-program list.
     page.update()
