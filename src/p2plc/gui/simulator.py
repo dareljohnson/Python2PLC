@@ -276,6 +276,8 @@ class SimTag:
     is_input: bool
     is_output: bool
     is_bool: bool
+    channel: int | None = None
+    io_kind: str | None = None
 
 
 @dataclass(slots=True)
@@ -357,6 +359,8 @@ def _sim_tag(path: str, tag: Tag) -> SimTag:
         is_input=kind in (IoKind.DI, IoKind.AI),
         is_output=kind in (IoKind.DO, IoKind.AO),
         is_bool=isinstance(tag.type, BoolType),
+        channel=tag.io.channel if tag.io is not None else None,
+        io_kind=kind.value if kind is not None else None,
     )
 
 

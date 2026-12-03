@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from p2plc.diagnostics import Err, Ok
+from p2plc.gui.chassis import chassis_terminals
 from p2plc.gui.controller import SAMPLE_PROGRAM
 from p2plc.gui.simulator import (
     PLAYBACK_BASE_SECONDS,
@@ -286,6 +287,36 @@ def test_a_trace_exports_as_csv_with_qualified_tags() -> None:
         columns=("pou.a", "pou.n"),
     )
     assert trace_csv(trace) == "scan,pou.a,pou.n\n0,True,3\n1,False,4\n"
+
+
+def test_io_tags_carry_their_chassis_channel() -> None:
+    result = start(SAMPLE_PROGRAM)
+    assert isinstance(result, Ok), result.diagnostics.items
+    tags = {tag.name: tag for tag in (*result.value.inputs, *result.value.outputs)}
+    assert tags["start_btn"].channel == 0
+    assert tags["start_btn"].io_kind == "DI"
+    assert tags["stop_btn"].channel == 1
+    assert tags["run_motor"].channel == 0
+    assert tags["run_motor"].io_kind == "DO"
+
+
+def test_the_chassis_lays_out_one_pad_per_io_tag() -> None:
+    result = start(SAMPLE_PROGRAM)
+    assert isinstance(result, Ok), result.diagnostics.items
+    sim = result.value
+    terminals = chassis_terminals(
+        sim.inputs,
+        sim.outputs,
+        sim.snapshot(),
+        width=1000.0,
+        height=500.0,
+    )
+    assert [terminal.label for terminal in terminals] == ["DI 0", "DI 1", "DO 0"]
+    assert all(terminal.hit_left >= 0 for terminal in terminals)
+    assert all(terminal.hit_top >= 0 for terminal in terminals)
+    assert chassis_terminals(
+        sim.inputs, sim.outputs, {}, width=100.0, height=100.0
+    ) == ()
 
 
 def test_a_waveform_snapshot_round_trips() -> None:

@@ -143,8 +143,10 @@ uses:
   its `INPUT` tags, read its `OUTPUT` tags, record a per-scan trace of the I/O as
   a table or a scrollable waveform with every traced lane, play it back at
   0.25x–4x, detach it into a separate movable window, save it as CSV, step or
-  run scans, and watch every tag — including timer and counter members such as
-  `parts.CV`.
+  run scans, watch every tag — including timer and counter members such as
+  `parts.CV` — and open a **Chassis** tab with a quick isometric view plus a
+  separate native **3D window** whose chassis can be orbited, zoomed, clicked to
+  drive inputs, and run/stepped from inside the window.
 
 It opens with the quick-start conveyor program, whose `R_TRIG` and `CTU` the L5X
 target now maps, so both targets produce output on the first press. Programs using
