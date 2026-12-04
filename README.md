@@ -146,7 +146,13 @@ uses:
   run scans, watch every tag — including timer and counter members such as
   `parts.CV` — and open a **Chassis** tab with a quick isometric view plus a
   separate native **3D window** whose chassis can be orbited, zoomed, clicked to
-  drive inputs, and run/stepped from inside the window.
+  drive inputs, and run/stepped from inside the window;
+- open **Ladder** to edit the generated MicroLogix 1100 main file and each
+  subroutine file as an RSLogix-style diagram — contacts, coils, instruction
+  boxes and `BST`/`NXB`/`BND` branches — with a program-file selector, a
+  palette, an instruction editor, add/delete rungs, **Save ladder…**, **Send to
+  Starter Lite**, and a separate movable **ladder window** that follows edits
+  live.
 
 It opens with the quick-start conveyor program, whose `R_TRIG` and `CTU` the L5X
 target now maps, so both targets produce output on the first press. Programs using
@@ -234,7 +240,10 @@ The build is deliberately narrow, and this list is what it does not do:
   programs, compiles, shows the artifact with clickable diagnostics and gutter
   markers, and runs the soft-PLC scan in its Simulate tab with a per-scan I/O
   trace, shown as a table or a scrollable waveform with playback and a
-  separately movable waveform window, and exportable as CSV. The trace is
+  separately movable waveform window, and exportable as CSV. The Ladder tab
+  edits the generated MicroLogix 1100 listing for sending and shows it in an
+  RSLogix-style diagram; those edits do not write back to the `.py` program.
+  The trace is
   capped at 1000 frames; the editor highlights the DSL as Python because there
   is no IEC grammar for it, and its issue markers are line-granular. On Windows
   the optional Rockwell buttons can load and run the generated `.RSS` in Emulate
