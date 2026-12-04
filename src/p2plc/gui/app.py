@@ -57,6 +57,17 @@ from .controller import (
     translate,
     write_program,
 )
+from .ladder_canvas import build_layout, draw_ladder
+from .ladder_editor import (
+    PALETTE,
+    Instruction,
+    LadderFile,
+    Rung,
+    ladder_files_text,
+    palette_entry,
+    parse_rungs,
+    short_rung,
+)
 from .simulator import (
     PLAYBACK_SPEEDS,
     TRACE_DISPLAY,
@@ -123,6 +134,9 @@ def main(page: ft.Page) -> None:
     page.window.height = 900
     page.window.min_width = 1120
     page.window.min_height = 700
+    # Fit the whole editor to the display; a fixed logical size is scaled by
+    # Windows DPI and can open larger than the screen at 125-150%.
+    page.window.maximized = True
 
     editor = fce.CodeEditor(
         value=SAMPLE_PROGRAM,
@@ -306,11 +320,103 @@ def main(page: ft.Page) -> None:
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
     )
     chassis_size = {"width": 900.0, "height": 500.0}
+
+    ladder_status = ft.Text(
+        "Translate with the MicroLogix 1100 target to load the generated ladder.",
+        size=12,
+        color=ft.Colors.GREY_600,
+        selectable=True,
+    )
+    ladder_reload_button = ft.OutlinedButton(
+        content=ft.Text("Reload from translation")
+    )
+    ladder_file = ft.Dropdown(
+        label="Program file",
+        width=260,
+        options=[],
+        value="0",
+    )
+    ladder_save_button = ft.OutlinedButton(content=ft.Text("Save ladder…"))
+    ladder_send_button = ft.FilledButton(content=ft.Text("Send to Starter Lite"))
+    ladder_detach_button = ft.OutlinedButton(
+        content=ft.Text("Open ladder window")
+    )
+    ladder_add_rung_button = ft.OutlinedButton(content=ft.Text("Add rung"))
+    ladder_delete_rung_button = ft.OutlinedButton(content=ft.Text("Delete rung"))
+    ladder_rung_list = ft.Column(
+        [], spacing=4, scroll=ft.ScrollMode.AUTO, expand=True
+    )
+    ladder_canvas = cv.Canvas(shapes=[])
+    ladder_hit = ft.Stack([], expand=True)
+    ladder_preview_stack = ft.Stack(
+        [ladder_canvas, ladder_hit],
+        width=900,
+        height=180,
+    )
+    ladder_preview = ft.Stack(
+        [
+            ft.Row(
+                [ladder_preview_stack],
+                scroll=ft.ScrollMode.AUTO,
+                spacing=0,
+            ),
+            # The right power rail belongs to the pane, not the scrolling rung.
+            ft.Container(
+                width=2,
+                bgcolor="#111111",
+                right=0,
+                top=12,
+                bottom=16,
+            ),
+        ],
+        expand=True,
+    )
+    ladder_preview_box = ft.Container(
+        content=ladder_preview,
+        height=230,
+        padding=8,
+        border_radius=8,
+        bgcolor=ft.Colors.GREY_100,
+        border=ft.Border.all(1, ft.Colors.GREY_400),
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+    )
+    ladder_mnemonic = ft.TextField(
+        label="Mnemonic", width=130, text_style=MONO
+    )
+    ladder_operands = ft.TextField(
+        label="Operands (space separated)", expand=True, text_style=MONO
+    )
+    ladder_apply_button = ft.FilledTonalButton(content=ft.Text("Apply"))
+    ladder_delete_instruction_button = ft.OutlinedButton(
+        content=ft.Text("Delete instruction")
+    )
+    ladder_left_button = ft.OutlinedButton(content=ft.Text("←"))
+    ladder_right_button = ft.OutlinedButton(content=ft.Text("→"))
+    ladder_goto_sub_button = ft.OutlinedButton(
+        content=ft.Text("Go to subroutine")
+    )
+    ladder_edit_status = ft.Text("", size=12, color=ft.Colors.GREY_600)
+    ladder_palette = ft.Column(
+        [], spacing=6, scroll=ft.ScrollMode.AUTO, expand=True
+    )
+    ladder_files: list[LadderFile] = [LadderFile(None, "main")]
+    ladder_active = {"file": 0}
+    ladder_rungs: list[Rung] = ladder_files[0].rungs
+    ladder_selection = {"rung": 0, "instruction": 0}
+    ladder_dirty = {"value": False}
+    # page.width can be stale until the first resize event; the event carries
+    # the logical width the Row is actually laid out in.
+    ladder_view_width = {"value": 0.0}
+
     chassis_dir = Path(tempfile.mkdtemp(prefix="p2plc_chassis_"))
     chassis_state_path = chassis_dir / "state.json"
     chassis_command_dir = chassis_dir / "commands"
     chassis_command_dir.mkdir()
     chassis_process: dict[str, subprocess.Popen[bytes] | None] = {"process": None}
+    ladder_window_process: dict[str, subprocess.Popen[bytes] | None] = {
+        "process": None
+    }
+    ladder_state_path = chassis_dir / "ladder.json"
     chassis_active = {"running": True}
     simulation: dict[str, Simulation | None] = {"value": None}
     watch_values: dict[str, ft.Text] = {}
@@ -791,6 +897,471 @@ def main(page: ft.Page) -> None:
         chassis_run_button.content = ft.Text(label)
         chassis_reset_button.disabled = sim_reset_button.disabled
 
+    def _ladder_rung() -> Rung | None:
+        if not 0 <= ladder_selection["rung"] < len(ladder_rungs):
+            return None
+        return ladder_rungs[ladder_selection["rung"]]
+
+    def _ladder_instruction() -> Instruction | None:
+        rung = _ladder_rung()
+        if rung is None or not 0 <= ladder_selection["instruction"] < len(
+            rung.instructions
+        ):
+            return None
+        return rung.instructions[ladder_selection["instruction"]]
+
+    def _is_end_rung() -> bool:
+        return (
+            ladder_active["file"] == 0
+            and ladder_selection["rung"] == len(ladder_rungs)
+        )
+
+    def _end_rung() -> Rung:
+        return Rung([Instruction("END")])
+
+    def _subroutine_file_index(number: str) -> int | None:
+        for index, file in enumerate(ladder_files):
+            if file.number is not None and str(file.number) == number:
+                return index
+        return None
+
+    def _jsr_target(instruction: Instruction | None) -> tuple[str, int | None]:
+        if instruction is None or instruction.mnemonic != "JSR":
+            return "", None
+        if not instruction.operands:
+            return "", None
+        number = instruction.operands[0]
+        return number, _subroutine_file_index(number)
+
+    def render_ladder_rungs() -> None:
+        ladder_rung_list.controls.clear()
+        if not ladder_rungs:
+            ladder_rung_list.controls.append(
+                ft.Text(
+                    "No ladder loaded. Translate with the MicroLogix 1100 "
+                    "target, then press Reload.",
+                    size=12,
+                    color=ft.Colors.GREY_600,
+                    width=206,
+                )
+            )
+        else:
+            for index, rung in enumerate(ladder_rungs):
+                selected = index == ladder_selection["rung"]
+                ladder_rung_list.controls.append(
+                    ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Text(
+                                    f"Rung {index + 1}",
+                                    size=12,
+                                    weight=(
+                                        ft.FontWeight.BOLD
+                                        if selected
+                                        else ft.FontWeight.NORMAL
+                                    ),
+                                ),
+                                ft.Text(
+                                    short_rung(rung),
+                                    size=10,
+                                    color=ft.Colors.GREY_500,
+                                    max_lines=2,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                            ],
+                            spacing=1,
+                        ),
+                        padding=6,
+                        border_radius=6,
+                        bgcolor=(
+                            ft.Colors.with_opacity(0.18, ft.Colors.BLUE)
+                            if selected
+                            else None
+                        ),
+                        on_click=lambda _, position=index: select_ladder_rung(
+                            position
+                        ),
+                    )
+                )
+        if ladder_active["file"] == 0:
+            selected = ladder_selection["rung"] == len(ladder_rungs)
+            ladder_rung_list.controls.append(
+                ft.Container(
+                    content=ft.Column(
+                        [
+                            ft.Text(
+                                "END",
+                                size=12,
+                                weight=(
+                                    ft.FontWeight.BOLD
+                                    if selected
+                                    else ft.FontWeight.NORMAL
+                                ),
+                            ),
+                            ft.Text(
+                                "Program end (fixed)",
+                                size=10,
+                                color=ft.Colors.GREY_500,
+                            ),
+                        ],
+                        spacing=1,
+                    ),
+                    padding=6,
+                    border_radius=6,
+                    bgcolor=(
+                        ft.Colors.with_opacity(0.18, ft.Colors.BLUE)
+                        if selected
+                        else None
+                    ),
+                    on_click=lambda _: select_ladder_rung(len(ladder_rungs)),
+                )
+            )
+        ladder_delete_rung_button.disabled = not ladder_rungs or _is_end_rung()
+
+    def render_ladder_preview() -> None:
+        page_width = float(
+            ladder_view_width["value"]
+            or getattr(page, "width", None)
+            or 1400
+        )
+        # Page padding (32) + two Row gaps (24) + the fixed side columns (470),
+        # plus a small margin so the box border never clips the right rail.
+        available = max(460.0, page_width - 526.0 - 24.0)
+        ladder_preview_box.width = available
+        viewport = max(420.0, available - 18.0)
+        rung = _ladder_rung()
+        if rung is None and _is_end_rung():
+            rung = _end_rung()
+        layout = build_layout(
+            rung if rung is not None else Rung(), width=viewport
+        )
+        draw_ladder(
+            ladder_canvas,
+            layout,
+            selected=ladder_selection["instruction"] if rung is not None else None,
+            viewport_width=viewport,
+        )
+        ladder_preview_stack.width = ladder_canvas.width
+        ladder_preview_stack.height = ladder_canvas.height
+        ladder_hit.controls.clear()
+        for placed in layout.placed:
+            ladder_hit.controls.append(
+                ft.Container(
+                    left=placed.x,
+                    top=placed.y,
+                    width=placed.width,
+                    height=placed.height,
+                    bgcolor=ft.Colors.with_opacity(0.001, ft.Colors.BLACK),
+                    border_radius=4,
+                    tooltip=placed.instruction.text,
+                    on_click=lambda _, position=placed.index: (
+                        select_ladder_instruction(position)
+                    ),
+                )
+            )
+
+    def render_ladder_editor() -> None:
+        instruction = _ladder_instruction()
+        if _is_end_rung():
+            ladder_mnemonic.value = "END"
+            ladder_operands.value = ""
+            ladder_apply_button.disabled = True
+            ladder_delete_instruction_button.disabled = True
+            ladder_left_button.disabled = True
+            ladder_right_button.disabled = True
+            ladder_goto_sub_button.disabled = True
+            ladder_edit_status.value = "END is the fixed program terminator."
+        elif instruction is None:
+            ladder_mnemonic.value = ""
+            ladder_operands.value = ""
+            ladder_apply_button.disabled = True
+            ladder_delete_instruction_button.disabled = True
+            ladder_left_button.disabled = True
+            ladder_right_button.disabled = True
+            ladder_goto_sub_button.disabled = True
+            ladder_edit_status.value = "Select a rung and an instruction."
+        else:
+            ladder_mnemonic.value = instruction.mnemonic
+            ladder_operands.value = " ".join(instruction.operands)
+            ladder_apply_button.disabled = False
+            ladder_delete_instruction_button.disabled = False
+            position = ladder_selection["instruction"]
+            rung = _ladder_rung()
+            count = len(rung.instructions) if rung is not None else 0
+            ladder_left_button.disabled = position <= 0
+            ladder_right_button.disabled = position >= count - 1
+            number, target = _jsr_target(instruction)
+            ladder_goto_sub_button.disabled = target is None
+            status = f"Instruction {position + 1} of {count}."
+            if number:
+                if target is None:
+                    status += f" JSR {number} has no loaded program file."
+                else:
+                    status += f" JSR → {ladder_files[target].label}."
+            ladder_edit_status.value = status
+
+    def publish_ladder_state() -> None:
+        active = ladder_files[ladder_active["file"]]
+        rungs = [rung.text for rung in ladder_rungs]
+        if active.number is None:
+            # LAD 2 always ends with END; it is supplied by the controller and
+            # is not an editable rung, but the full ladder view shows it.
+            rungs.append("END")
+        state = {
+            "title": project.value or "Program",
+            "file": active.label,
+            "rungs": rungs,
+            "selected_rung": ladder_selection["rung"],
+            "selected_instruction": ladder_selection["instruction"],
+            "dirty": ladder_dirty["value"],
+        }
+        temporary = ladder_state_path.with_suffix(".tmp")
+        try:
+            temporary.write_text(json.dumps(state), encoding="utf-8")
+            os.replace(temporary, ladder_state_path)
+        except OSError:
+            return
+
+    def render_ladder() -> None:
+        render_ladder_rungs()
+        render_ladder_preview()
+        render_ladder_editor()
+        publish_ladder_state()
+
+    def on_page_resize(event: ft.PageResizeEvent) -> None:
+        ladder_view_width["value"] = float(event.width)
+        render_ladder_preview()
+        page.update()
+
+    def select_ladder_file(index: int) -> None:
+        nonlocal ladder_rungs
+        if not 0 <= index < len(ladder_files):
+            return
+        ladder_active["file"] = index
+        ladder_rungs = ladder_files[index].rungs
+        ladder_selection["rung"] = 0
+        ladder_selection["instruction"] = 0
+        ladder_file.value = str(index)
+        render_ladder()
+        page.update()
+
+    def on_ladder_file_select(_: object) -> None:
+        raw = ladder_file.value
+        if raw is None:
+            return
+        try:
+            index = int(raw)
+        except ValueError:
+            return
+        select_ladder_file(index)
+
+    def go_to_ladder_subroutine(_: object) -> None:
+        number, target = _jsr_target(_ladder_instruction())
+        if target is None:
+            if number:
+                ladder_edit_status.value = f"No LAD {number} file is loaded."
+                ladder_edit_status.color = ft.Colors.ORANGE_400
+            else:
+                ladder_edit_status.value = "Select a JSR instruction first."
+                ladder_edit_status.color = ft.Colors.GREY_600
+            page.update()
+            return
+        select_ladder_file(target)
+
+    def select_ladder_rung(index: int) -> None:
+        limit = len(ladder_rungs) + (1 if ladder_active["file"] == 0 else 0)
+        if not 0 <= index < limit:
+            return
+        ladder_selection["rung"] = index
+        ladder_selection["instruction"] = 0
+        render_ladder()
+        page.update()
+
+    def select_ladder_instruction(index: int) -> None:
+        rung = _ladder_rung()
+        if rung is None or not 0 <= index < len(rung.instructions):
+            return
+        ladder_selection["instruction"] = index
+        render_ladder_preview()
+        render_ladder_editor()
+        page.update()
+
+    def apply_ladder_instruction(_: object) -> None:
+        instruction = _ladder_instruction()
+        if instruction is None:
+            return
+        mnemonic = (ladder_mnemonic.value or "").strip().upper()
+        if not mnemonic or not mnemonic.isalpha():
+            ladder_edit_status.value = "A mnemonic is uppercase letters, e.g. XIC."
+            ladder_edit_status.color = ft.Colors.RED_400
+            page.update()
+            return
+        instruction.mnemonic = mnemonic
+        instruction.operands = (ladder_operands.value or "").split()
+        ladder_dirty["value"] = True
+        ladder_edit_status.value = "Updated the instruction."
+        ladder_edit_status.color = ft.Colors.GREEN_400
+        render_ladder()
+        page.update()
+
+    def add_ladder_instruction(text: str) -> None:
+        if not ladder_rungs:
+            ladder_rungs.append(Rung())
+            ladder_selection["rung"] = 0
+        rung = _ladder_rung()
+        if rung is None:
+            return
+        rung.instructions.append(palette_entry(text))
+        ladder_selection["instruction"] = len(rung.instructions) - 1
+        ladder_dirty["value"] = True
+        render_ladder()
+        page.update()
+
+    def delete_ladder_instruction(_: object) -> None:
+        rung = _ladder_rung()
+        if rung is None or not rung.instructions:
+            return
+        rung.instructions.pop(ladder_selection["instruction"])
+        ladder_selection["instruction"] = min(
+            ladder_selection["instruction"], max(0, len(rung.instructions) - 1)
+        )
+        ladder_dirty["value"] = True
+        render_ladder()
+        page.update()
+
+    def move_ladder_instruction(delta: int) -> None:
+        rung = _ladder_rung()
+        if rung is None:
+            return
+        position = ladder_selection["instruction"]
+        target_index = position + delta
+        if not 0 <= target_index < len(rung.instructions):
+            return
+        rung.instructions[position], rung.instructions[target_index] = (
+            rung.instructions[target_index],
+            rung.instructions[position],
+        )
+        ladder_selection["instruction"] = target_index
+        ladder_dirty["value"] = True
+        render_ladder()
+        page.update()
+
+    def add_ladder_rung(_: object) -> None:
+        ladder_rungs.append(parse_rungs(["XIC B3:0/0 OTE B3:0/1"])[0])
+        ladder_selection["rung"] = len(ladder_rungs) - 1
+        ladder_selection["instruction"] = 0
+        ladder_dirty["value"] = True
+        render_ladder()
+        page.update()
+
+    def delete_ladder_rung(_: object) -> None:
+        if (
+            not ladder_rungs
+            or ladder_selection["rung"] >= len(ladder_rungs)
+        ):
+            return
+        ladder_rungs.pop(ladder_selection["rung"])
+        ladder_selection["rung"] = min(
+            ladder_selection["rung"], max(0, len(ladder_rungs) - 1)
+        )
+        ladder_selection["instruction"] = 0
+        ladder_dirty["value"] = True
+        render_ladder()
+        page.update()
+
+    def reload_ladder(force: bool = False) -> None:
+        nonlocal ladder_rungs
+        translation = current["value"]
+        if translation is None or target.value != TARGET_ML1100:
+            ladder_status.value = (
+                "Translate with the MicroLogix 1100 target first; the ladder "
+                "editor reads that artifact."
+            )
+            ladder_status.color = ft.Colors.ORANGE_400
+            page.update()
+            return
+        if ladder_dirty["value"] and not force:
+
+            def discard(_: object) -> None:
+                page.pop_dialog()
+                reload_ladder(True)
+
+            page.show_dialog(
+                ft.AlertDialog(
+                    modal=True,
+                    title=ft.Text("Discard ladder edits?"),
+                    content=ft.Text(
+                        "Reloading replaces the edited rungs with the "
+                        "translation's generated ladder."
+                    ),
+                    actions=[
+                        ft.TextButton(
+                            content=ft.Text("Cancel"),
+                            on_click=lambda _: page.pop_dialog(),
+                        ),
+                        ft.TextButton(
+                            content=ft.Text("Discard edits"),
+                            on_click=discard,
+                        ),
+                    ],
+                )
+            )
+            return
+        try:
+            main_rungs = parse_rungs(artifact_rungs(translation.preview))
+            subroutines = artifact_subroutines(translation.preview)
+        except RockwellError as exc:
+            ladder_status.value = str(exc)
+            ladder_status.color = ft.Colors.RED_400
+            page.update()
+            return
+        files = [LadderFile(None, "main", main_rungs)]
+        files.extend(
+            LadderFile(
+                subroutine.number,
+                subroutine.name,
+                parse_rungs(subroutine.rungs),
+            )
+            for subroutine in subroutines
+        )
+        ladder_files[:] = files
+        ladder_active["file"] = 0
+        ladder_file.options = [
+            ft.DropdownOption(key=str(index), text=file.label)
+            for index, file in enumerate(ladder_files)
+        ]
+        ladder_file.value = "0"
+        ladder_rungs = ladder_files[0].rungs
+        ladder_selection["rung"] = 0
+        ladder_selection["instruction"] = 0
+        ladder_dirty["value"] = False
+        render_ladder()
+        ladder_status.value = (
+            f"Loaded {len(main_rungs)} main-file rungs"
+            + (f" and {len(subroutines)} subroutine files" if subroutines else "")
+            + "; every file is editable from the Program file list."
+        )
+        ladder_status.color = ft.Colors.GREEN_400
+        page.update()
+
+    def build_ladder_palette() -> None:
+        ladder_palette.controls.clear()
+        for heading, entries in PALETTE:
+            ladder_palette.controls.append(
+                ft.Text(heading, weight=ft.FontWeight.BOLD, size=12)
+            )
+            row = ft.Row(spacing=4, run_spacing=2, wrap=True)
+            for name, text in entries:
+                row.controls.append(
+                    ft.TextButton(
+                        content=ft.Text(name, size=11),
+                        on_click=lambda _, template=text: (
+                            add_ladder_instruction(template)
+                        ),
+                    )
+                )
+            ladder_palette.controls.append(row)
+
     def refresh_sim() -> None:
         """Write the runtime's current memory image into the tables."""
         sim = simulation["value"]
@@ -868,6 +1439,12 @@ def main(page: ft.Page) -> None:
             render_chassis()
             sync_chassis_controls()
             page.update()
+        elif index == 3:
+            if not any(file.rungs for file in ladder_files):
+                reload_ladder()
+            else:
+                render_ladder()
+                page.update()
 
     def speed_from_key(key: str | None) -> float:
         try:
@@ -1410,6 +1987,45 @@ def main(page: ft.Page) -> None:
             ft.Colors.GREEN_400,
         )
 
+    def on_open_ladder_window(_: object) -> None:
+        process = ladder_window_process["process"]
+        if process is not None and process.poll() is None:
+            ladder_status.value = "The ladder window is already open."
+            ladder_status.color = ft.Colors.BLUE_400
+            page.update()
+            return
+        if not ladder_rungs:
+            ladder_status.value = "Load the ladder from a translation first."
+            ladder_status.color = ft.Colors.ORANGE_400
+            page.update()
+            return
+        publish_ladder_state()
+        executable = Path(sys.executable)
+        if sys.platform == "win32":
+            pythonw = executable.with_name("pythonw.exe")
+            if pythonw.exists():
+                executable = pythonw
+        try:
+            child = subprocess.Popen(
+                [
+                    str(executable),
+                    "-m",
+                    "p2plc.gui.ladder_window",
+                    str(ladder_state_path),
+                ]
+            )
+        except OSError as exc:
+            ladder_status.value = f"Could not open the ladder window: {exc}"
+            ladder_status.color = ft.Colors.RED_400
+            page.update()
+            return
+        ladder_window_process["process"] = child
+        ladder_status.value = (
+            "Ladder window opened; it follows edits made here."
+        )
+        ladder_status.color = ft.Colors.GREEN_400
+        page.update()
+
     async def chassis_commands_loop() -> None:
         while chassis_active["running"]:
             try:
@@ -1477,6 +2093,8 @@ def main(page: ft.Page) -> None:
                     default_rss_path(Path(outdir.value or "out"), result.value)
                 )
                 last_rss["path"] = None
+                if not ladder_dirty["value"]:
+                    reload_ladder(True)
         page.update()
 
     def on_save(_: object) -> None:
@@ -1584,6 +2202,104 @@ def main(page: ft.Page) -> None:
             export_worker, rungs, data_files, database_csv, subroutines, path
         )
 
+    async def on_save_ladder(_: object) -> None:
+        if not any(file.rungs for file in ladder_files):
+            ladder_status.value = "There are no edited rungs to save."
+            ladder_status.color = ft.Colors.ORANGE_400
+            page.update()
+            return
+        stem = (
+            program_file["value"].stem
+            if program_file["value"] is not None
+            else (project.value or "Program")
+        )
+        try:
+            chosen = await picker.save_file(
+                dialog_title="Save the edited ladder",
+                file_name=f"{stem}.LAD.txt",
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["txt"],
+            )
+        except Exception as exc:
+            ladder_status.value = f"Could not open the file picker: {exc}"
+            ladder_status.color = ft.Colors.RED_400
+            page.update()
+            return
+        if not chosen:
+            return
+        target_path = Path(chosen)
+        text = ladder_files_text(ladder_files)
+        try:
+            target_path.write_text(text, encoding="utf-8", newline="\n")
+        except OSError as exc:
+            ladder_status.value = f"Could not save the ladder: {exc}"
+            ladder_status.color = ft.Colors.RED_400
+        else:
+            ladder_status.value = f"Saved the edited ladder to {target_path.name}."
+            ladder_status.color = ft.Colors.GREEN_400
+        page.update()
+
+    def on_send_ladder(_: object) -> None:
+        translation = current["value"]
+        if translation is None or target.value != TARGET_ML1100:
+            ladder_status.value = "Translate with the MicroLogix 1100 target first."
+            ladder_status.color = ft.Colors.ORANGE_400
+            page.update()
+            return
+        if not ladder_files[0].rungs:
+            ladder_status.value = "The main program file has no rungs to send."
+            ladder_status.color = ft.Colors.ORANGE_400
+            page.update()
+            return
+        try:
+            data_files = artifact_data_files(translation.preview)
+            database_csv = artifact_database_csv(translation.preview)
+        except RockwellError as exc:
+            ladder_status.value = str(exc)
+            ladder_status.color = ft.Colors.RED_400
+            page.update()
+            return
+        subroutines: list[SubroutineFile] = []
+        for file in ladder_files:
+            if file.number is None:
+                continue
+            subroutines.append(
+                SubroutineFile(
+                    file.number,
+                    file.name,
+                    tuple(rung.text for rung in file.rungs),
+                )
+            )
+        raw = (rss_path.value or "").strip()
+        path = Path(raw) if raw else default_rss_path(
+            Path(outdir.value or "out"), translation
+        )
+        if path.suffix.lower() != ".rss":
+            path = path.with_suffix(".RSS")
+        rss_path.value = str(path)
+        rungs = tuple(rung.text for rung in ladder_files[0].rungs)
+        set_busy(True)
+        set_status(
+            f"Entering {len(rungs)} edited rungs in Starter Lite"
+            + (
+                f" and {len(subroutines)} subroutine files..."
+                if subroutines
+                else "..."
+            ),
+            ft.Colors.BLUE_400,
+        )
+        ladder_status.value = "Sending the edited ladder to Starter Lite..."
+        ladder_status.color = ft.Colors.BLUE_400
+        page.update()
+        page.run_thread(
+            export_worker,
+            rungs,
+            data_files,
+            database_csv,
+            tuple(subroutines),
+            path,
+        )
+
     def on_emulate(_: object) -> None:
         number = station_number()
         if number is None:
@@ -1631,16 +2347,33 @@ def main(page: ft.Page) -> None:
     chassis_reset_button.on_click = on_sim_reset
     open_3d_button.on_click = on_open_3d
     chassis_canvas.on_resize = on_chassis_canvas_resize
+    ladder_file.on_select = on_ladder_file_select
+    ladder_reload_button.on_click = lambda _: reload_ladder()
+    ladder_save_button.on_click = on_save_ladder
+    ladder_send_button.on_click = on_send_ladder
+    ladder_detach_button.on_click = on_open_ladder_window
+    ladder_add_rung_button.on_click = add_ladder_rung
+    ladder_delete_rung_button.on_click = delete_ladder_rung
+    ladder_apply_button.on_click = apply_ladder_instruction
+    ladder_delete_instruction_button.on_click = delete_ladder_instruction
+    ladder_left_button.on_click = lambda _: move_ladder_instruction(-1)
+    ladder_right_button.on_click = lambda _: move_ladder_instruction(1)
+    ladder_goto_sub_button.on_click = go_to_ladder_subroutine
+
     def on_disconnect(_: object) -> None:
         running.clear()
         chassis_active["running"] = False
         process = chassis_process["process"]
         if process is not None and process.poll() is None:
             process.terminate()
+        ladder_process = ladder_window_process["process"]
+        if ladder_process is not None and ladder_process.poll() is None:
+            ladder_process.terminate()
         shutil.rmtree(chassis_dir, ignore_errors=True)
         close_wave_window()
 
     page.on_disconnect = on_disconnect
+    page.on_resize = on_page_resize
 
     translate_view = ft.Column(
         [
@@ -1826,6 +2559,91 @@ def main(page: ft.Page) -> None:
         spacing=14,
     )
 
+    ladder_view = ft.Column(
+        [
+            ft.Container(height=10),
+            ft.Row(
+                [
+                    ladder_file,
+                    ladder_reload_button,
+                    ladder_save_button,
+                    ladder_send_button,
+                    ladder_detach_button,
+                ],
+                wrap=True,
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            ladder_status,
+            ft.Row(
+                [
+                    ft.Container(
+                        width=230,
+                        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                        content=ft.Column(
+                            [
+                                ft.Text("Rungs", weight=ft.FontWeight.BOLD),
+                                ladder_rung_list,
+                                ft.Row(
+                                    [
+                                        ladder_add_rung_button,
+                                        ladder_delete_rung_button,
+                                    ],
+                                    spacing=8,
+                                ),
+                            ],
+                            expand=True,
+                            spacing=6,
+                        ),
+                    ),
+                    ft.Column(
+                        [
+                            ft.Text("Rung preview", weight=ft.FontWeight.BOLD),
+                            ladder_preview_box,
+                            ft.Text("Instruction", weight=ft.FontWeight.BOLD),
+                            ft.Row(
+                                [ladder_mnemonic, ladder_operands],
+                                spacing=8,
+                            ),
+                            ft.Row(
+                                [
+                                    ladder_apply_button,
+                                    ladder_delete_instruction_button,
+                                    ladder_left_button,
+                                    ladder_right_button,
+                                    ladder_goto_sub_button,
+                                    ladder_edit_status,
+                                ],
+                                wrap=True,
+                                spacing=8,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                        ],
+                        expand=True,
+                        spacing=8,
+                    ),
+                    ft.Container(
+                        width=240,
+                        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                        content=ft.Column(
+                            [
+                                ft.Text("Palette", weight=ft.FontWeight.BOLD),
+                                ladder_palette,
+                            ],
+                            expand=True,
+                            spacing=6,
+                        ),
+                    ),
+                ],
+                expand=True,
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            ),
+        ],
+        expand=True,
+        spacing=12,
+    )
+
     main_view = ft.Column(
             [
                 ft.Row(
@@ -1841,7 +2659,7 @@ def main(page: ft.Page) -> None:
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Tabs(
-                    length=3,
+                    length=4,
                     selected_index=0,
                     expand=True,
                     on_change=on_tab_change,
@@ -1852,6 +2670,7 @@ def main(page: ft.Page) -> None:
                                     ft.Tab(label="Translate"),
                                     ft.Tab(label="Simulate"),
                                     ft.Tab(label="Chassis"),
+                                    ft.Tab(label="Ladder"),
                                 ]
                             ),
                             ft.TabBarView(
@@ -1860,6 +2679,7 @@ def main(page: ft.Page) -> None:
                                     translate_view,
                                     simulate_view,
                                     chassis_view,
+                                    ladder_view,
                                 ],
                             ),
                         ],
@@ -1871,6 +2691,8 @@ def main(page: ft.Page) -> None:
             expand=True,
             spacing=10,
         )
+    build_ladder_palette()
+    render_ladder()
     page.add(main_view)
     page.run_task(chassis_commands_loop)
     # Send the initial tree (which mounts the picker and preferences services)

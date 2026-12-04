@@ -131,15 +131,66 @@ window** button for the full interactive view.
   `page.media.device_pixel_ratio` so the isometric drawing lines up on high-DPI
   displays. The native 3D window marks its process DPI-aware before creating Tk.
 
+## The Ladder tab
+
+The fourth tab is an editable view of the MicroLogix 1100 ladder the translate
+step generated. It reads the main-file and subroutine `SOR … EOR` rungs from
+the translation artifact. It is not a second source of truth: edits here change
+what **Send to Starter Lite** enters, not the Python program.
+
+- **Reload from translation** re-reads the current ML1100 artifact's rungs. The
+  tab loads automatically after a successful translate. If the ladder has local
+  edits, reload asks before discarding them.
+- **Program file** lists `LAD 2 (main)` and every subroutine file in the
+  artifact (`LAD 3 (INC)`, …). Selecting one switches the rung list, canvas and
+  instruction editor to that file; each file keeps its own edits. A subroutine
+  keeps its generated `SBR`/body/`RET` rungs, and the palette includes `SBR` and
+  `RET` for building one by hand. Selecting a `JSR` names the program file its
+  operand addresses, and **Go to subroutine** switches to that file.
+- LAD 2 ends with the fixed `END` rung the controller supplies. It appears in
+  the rung list and the full ladder window but is not editable, saved or sent.
+- The rung list on the left selects a rung; the canvas preview and instruction
+  editor follow it. **Add rung** appends a starter rung; **Delete rung** removes
+  the selected one.
+- The preview draws RSLogix-style ladder symbols on a light canvas: both power
+  rails, `XIC`/`XIO` contacts, `OTE`/`OTL`/`OTU` coils (`L`/`U` inside the
+  coil), white instruction boxes with the mnemonic and operands, and real
+  `BST`/`NXB`/`BND` branch rails. The selected instruction gets a blue outline;
+  clicking an element selects it.
+- The instruction editor shows the mnemonic and space-separated operands, with
+  **Apply**, **Delete instruction**, and the arrow buttons to move the
+  instruction within the rung. The palette groups contacts, coils, compare,
+  timers/counters, math/move and program-control templates; clicking one appends
+  it to the selected rung.
+- **Save ladder…** writes the header and every edited file to a `.LAD.txt` file
+  through the native file dialog: the main rungs first, then a `Subroutine
+  program files` section with one `LAD n (NAME):` heading per subroutine.
+  **Send to Starter Lite** creates each subroutine program file, enters its
+  edited rungs, then enters the main file, with the artifact's data-file plan
+  and address/symbol CSV. A rung edit does not drop the files the translation
+  planned.
+- **Open ladder window** starts a separate native Tk process
+  (`gui/ladder_window.py`) showing the selected program file in a movable,
+  resizable OS window that opens at 88% of the screen; its status line names
+  that file. The main window atomically rewrites a JSON snapshot after every
+  edit (`ladder.json` in the same temporary directory as the chassis state);
+  the window polls that file every 120 ms and redraws. It is view-only, with
+  wheel/scrollbar navigation and a 55–180% zoom. There is no socket or HTTP
+  server.
+- The preview is drawn in logical pixels, so it matches the rest of the Flet
+  window at every display scale. Its width follows the page's resize event
+  rather than a startup `page.width`, which can be stale before the client has
+  mapped the window.
+
 ## Starter Lite and Emulate 500 (Windows, optional)
 
 With the `rockwell` extra installed, and `p2plc gui` started from an **elevated**
 terminal, two buttons close the loop for the MicroLogix 1100 target:
 
-- **Send to Starter Lite** takes the rungs from the current ladder preview,
-  creates a new ML1100 project, creates or grows the data files the rungs need,
-  imports the 13-field address/symbol CSV into the documentation database,
-  enters the rungs, runs **Edit → Verify Project**, and saves the `.RSS` with
+- **Send to Starter Lite** takes the edited main rungs and each edited
+  subroutine file, creates the project, creates or grows the data files the
+  rungs need, imports the address/symbol CSV, enters each subroutine and then
+  the main rungs, runs **Edit → Verify Project**, and saves the `.RSS` with
   **Save As**. The save must follow verification:
   Emulate 500 rejects a project without a compiled image. The step refuses to
   start if Starter Lite already has a project open (the new project would discard
@@ -174,7 +225,9 @@ uv run p2plc gui
 
 The `gui` extra is `flet[desktop]` plus Flet's `flet-code-editor`; Flet 1.0 split
 the desktop client out of the core package, and without it the window fails to
-start. `flet-code-editor` pins `flet==1.0.1` exactly, and its Flutter widget is
+start. The window opens maximized so the full tab layout fits the display; its
+minimum is 1120×700 logical pixels. `flet-code-editor` pins `flet==1.0.1`
+exactly, and its Flutter widget is
 compiled into that version's full desktop client, so no Flutter build is needed.
 The `rockwell` extra is `pywinauto`; it is only needed for the two MicroLogix
 buttons, and those buttons need the window to be started from an elevated
@@ -203,3 +256,6 @@ Ordered by value, and each is a separate decision rather than a promise:
 - It is not an IEC-aware IDE. The editor highlights the DSL as Python because
   `flet-code-editor` has no IEC 61131-3 grammar; its issues are line-granular;
   and one program is open at a time, without find/replace.
+- Ladder edits do not round-trip into Python. The Ladder tab edits the generated
+  MicroLogix listing for sending; the `.py` program remains the source of truth,
+  and a later Translate regenerates the rungs from it.
